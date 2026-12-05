@@ -1,0 +1,238 @@
+import React, { useEffect, useState } from 'react';
+import { Save, X } from 'lucide-react';
+import type { Category, Question, QuestionType, ToastKind } from '../types/exam';
+import { isDuplicateQuestion, validateQuestionInput } from '../utils/examLogic';
+
+interface EditQuestionModalProps {
+  question: Question | null;
+  allQuestions: Question[];
+  categories: Category[];
+  onClose: () => void;
+  onSave: (updated: Question) => void;
+  onNotify: (message: string, kind: ToastKind) => void;
+}
+
+export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
+  question,
+  allQuestions,
+  categories,
+  onClose,
+  onSave,
+  onNotify,
+}) => {
+  const [type, setType] = useState<QuestionType>('mcq');
+  const [subject, setSubject] = useState('');
+  const [categoryId, setCategoryId] = useState('cat_1');
+  const [prompt, setPrompt] = useState('');
+  const [options, setOptions] = useState<[string, string, string, string]>(['', '', '', '']);
+  const [correctIndex, setCorrectIndex] = useState(0);
+  const [explanation, setExplanation] = useState('');
+
+  useEffect(() => {
+    if (!question) return;
+    setType(question.type);
+    setSubject(question.subject);
+    setCategoryId(
+      categories.some((c) => c.id === question.categoryId)
+        ? question.categoryId
+        : categories[0]?.id || 'cat_1'
+    );
+    setPrompt(question.question);
+    setOptions([
+      question.options[0] || '',
+      question.options[1] || '',
+      question.options[2] || '',
+      question.options[3] || '',
+    ]);
+    setCorrectIndex(question.type === 'mcq' ? Math.max(0, question.correctIndex) : 0);
+    setExplanation(question.explanation || '');
+  }, [question, categories]);
+
+  if (!question) return null;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const subjectVal = subject.trim() || 'ទូទៅ';
+    const targetCatId = categories.some((c) => c.id === categoryId)
+      ? categoryId
+      : categories[0]?.id || 'cat_1';
+
+    const validationErr = validateQuestionInput({
+      type,
+      subject: subjectVal,
+      categoryId: targetCatId,
+      question: prompt,
+      options,
+      correctIndex: type === 'mcq' ? correctIndex : -1,
+      explanation,
+    });
+    if (validationErr) {
+      onNotify(validationErr, 'warning');
+      return;
+    }
+
+    if (isDuplicateQuestion(allQuestions, prompt, question.id)) {
+      onNotify('មានសំណួរដូចគ្នានេះរួចហើយនៅក្នុងឃ្លាំង!', 'warning');
+      return;
+    }
+
+    onSave({
+      ...question,
+      type,
+      subject: subjectVal,
+      categoryId: targetCatId,
+      question: prompt.trim(),
+      options: type === 'mcq' ? options.map((o) => o.trim()) : [],
+      correctIndex: type === 'mcq' ? correctIndex : -1,
+      explanation: explanation.trim(),
+    });
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-question-title"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
+          <h3 id="edit-question-title" className="font-bold text-lg">
+            កែសម្រួលសំណួរឡើងវិញ
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="បិទផ្ទាំងកែសម្រួល"
+            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label htmlFor="edit-q-type" className="block text-xs font-semibold mb-1">
+              ប្រភេទសំណួរ
+            </label>
+            <select
+              id="edit-q-type"
+              value={type}
+              onChange={(e) => setType(e.target.value as QuestionType)}
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            >
+              <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
+              <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="edit-q-subject" className="block text-xs font-semibold mb-1">
+              មុខវិជ្ជា
+            </label>
+            <input
+              id="edit-q-subject"
+              type="text"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-q-category" className="block text-xs font-semibold mb-1">
+              ប្រភេទវិញ្ញាសា
+            </label>
+            <select
+              id="edit-q-category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            >
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="edit-q-prompt" className="block text-xs font-semibold mb-1">
+            ខ្លឹមសារសំណួរ
+          </label>
+          <textarea
+            id="edit-q-prompt"
+            rows={3}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+          />
+        </div>
+
+        {type === 'mcq' && (
+          <div className="space-y-2.5">
+            <span className="block text-xs font-semibold">
+              ជម្រើសចម្លើយ (ជ្រើសរើសចម្លើយត្រឹមត្រូវខាងឆ្វេង)
+            </span>
+            {(['ក', 'ខ', 'គ', 'ឃ'] as const).map((khLabel, i) => (
+              <div key={khLabel} className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="edit-q-correct"
+                  checked={correctIndex === i}
+                  onChange={() => setCorrectIndex(i)}
+                  aria-label={`ជម្រើសត្រឹមត្រូវ ${khLabel}`}
+                  className="w-4 h-4 text-blue-600"
+                />
+                <input
+                  type="text"
+                  value={options[i]}
+                  onChange={(e) => {
+                    const next: [string, string, string, string] = [...options];
+                    next[i] = e.target.value;
+                    setOptions(next);
+                  }}
+                  placeholder={`ជម្រើស ${khLabel}`}
+                  className="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div>
+          <label htmlFor="edit-q-explanation" className="block text-xs font-semibold mb-1">
+            ការពន្យល់ចម្លើយ / អត្រាកំណែគំរូ
+          </label>
+          <textarea
+            id="edit-q-explanation"
+            rows={3}
+            value={explanation}
+            onChange={(e) => setExplanation(e.target.value)}
+            className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+          />
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-sm font-bold"
+          >
+            បោះបង់
+          </button>
+          <button
+            type="submit"
+            className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold flex items-center gap-1.5 shadow-sm"
+          >
+            <Save className="w-4 h-4" />
+            <span>រក្សាទុកការកែសម្រួល</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};

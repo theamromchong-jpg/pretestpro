@@ -1,0 +1,301 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ==================== GLOBAL PRIMITIVES ====================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'theam.romchong@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isApprovedUser() {
+      return isAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accessStatus == 'approved'
+      );
+    }
+
+    // ==================== ENTITY VALIDATION BLUEPRINTS ====================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'photoURL',
+          'role', 'accessStatus', 'requestReason', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL',
+          'role', 'accessStatus', 'requestReason', 'requestedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 256 &&
+        data.displayName is string && data.displayName.size() <= 120 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        (data.role == 'user' || data.role == 'admin') &&
+        (
+          data.accessStatus == 'none' ||
+          data.accessStatus == 'pending' ||
+          data.accessStatus == 'approved' ||
+          data.accessStatus == 'rejected'
+        ) &&
+        data.requestReason is string && data.requestReason.size() <= 500 &&
+        (!('requestedAt' in data) || data.requestedAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data, categoryId) {
+      return data.keys().hasAll(['id', 'name', 'visibility', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'visibility', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.id == categoryId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 150 &&
+        data.visibility == 'public' &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQuestion(data, questionId) {
+      return data.keys().hasAll([
+          'id', 'type', 'subject', 'categoryId', 'question',
+          'options', 'correctIndex', 'explanation', 'visibility',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'type', 'subject', 'categoryId', 'question',
+          'options', 'correctIndex', 'explanation', 'visibility',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == questionId &&
+        (data.type == 'mcq' || data.type == 'essay') &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        isValidId(data.categoryId) &&
+        data.question is string && data.question.size() >= 1 && data.question.size() <= 3000 &&
+        data.options is list &&
+        data.options.size() <= 4 &&
+        (
+          (data.type == 'essay' && data.options.size() == 0 && data.correctIndex == -1) ||
+          (
+            data.type == 'mcq' &&
+            data.options.size() >= 2 &&
+            data.options.size() <= 4 &&
+            data.options[0] is string && data.options[0].size() <= 500 &&
+            data.options[1] is string && data.options[1].size() <= 500 &&
+            (data.options.size() <= 2 || (data.options[2] is string && data.options[2].size() <= 500)) &&
+            (data.options.size() <= 3 || (data.options[3] is string && data.options[3].size() <= 500)) &&
+            data.correctIndex is int &&
+            data.correctIndex >= 0 &&
+            data.correctIndex < data.options.size()
+          )
+        ) &&
+        data.explanation is string && data.explanation.size() <= 5000 &&
+        data.visibility == 'public' &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'totalAnswered', 'totalCorrect',
+          'soundEnabled', 'darkMode', 'questionStates', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'totalAnswered', 'totalCorrect',
+          'soundEnabled', 'darkMode', 'questionStates', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.totalAnswered is int && data.totalAnswered >= 0 &&
+        data.totalCorrect is int && data.totalCorrect >= 0 &&
+        data.soundEnabled is bool &&
+        data.darkMode is bool &&
+        data.questionStates is map &&
+        data.questionStates.keys().size() <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    // ==================== COLLECTION RULES ====================
+
+    // Connection test doc
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+    }
+
+    // Users & Access Requests (Strict PII Protection + Anti-Escalation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        isOwner(userId) &&
+        incoming().email == request.auth.token.email &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isBootstrapAdmin() && incoming().role == 'admin' && incoming().accessStatus == 'approved') ||
+          (incoming().role == 'user' && (incoming().accessStatus == 'none' || incoming().accessStatus == 'pending'))
+        );
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Admin Approval & Role Management
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'accessStatus', 'displayName', 'photoURL', 'requestReason', 'requestedAt', 'updatedAt'
+            ])
+          ) ||
+          // Tier 2A: User Profile Sync (no role or accessStatus change)
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().accessStatus == existing().accessStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+          ) ||
+          // Tier 2B: User Submitting Access Request (none/rejected -> pending only)
+          (
+            isOwner(userId) &&
+            (existing().accessStatus == 'none' || existing().accessStatus == 'rejected') &&
+            incoming().accessStatus == 'pending' &&
+            incoming().role == existing().role &&
+            incoming().requestedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['accessStatus', 'requestReason', 'requestedAt', 'updatedAt'])
+          )
+        );
+    }
+
+    // Shared Exam Categories
+    match /categories/{categoryId} {
+      allow get: if isSignedIn() && isValidId(categoryId) && resource.data.visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming(), categoryId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isApprovedUser();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming(), categoryId) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']) &&
+        (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(categoryId) &&
+        (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
+    }
+
+    // Shared Questions Bank
+    match /questions/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId) && resource.data.visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser() &&
+        isValidId(questionId) &&
+        isValidQuestion(incoming(), questionId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          exists(/databases/$(database)/documents/categories/$(incoming().categoryId)) ||
+          existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        ) &&
+        isApprovedUser();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(questionId) &&
+        isValidQuestion(incoming(), questionId) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          exists(/databases/$(database)/documents/categories/$(incoming().categoryId)) ||
+          existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
+        ) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'type', 'subject', 'categoryId', 'question', 'options', 'correctIndex', 'explanation', 'updatedAt'
+        ]) &&
+        (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(questionId) &&
+        (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
+    }
+
+    // Private Per-User Progress & Preferences
+    match /userProgress/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProgress(incoming(), userId) &&
+        isOwner(userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProgress(incoming(), userId) &&
+        isOwner(userId) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalAnswered', 'totalCorrect', 'soundEnabled', 'darkMode', 'questionStates', 'updatedAt'
+        ]);
+    }
+  }
+}

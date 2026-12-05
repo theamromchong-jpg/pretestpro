@@ -99,6 +99,7 @@ test('filterQuestions filters by type, subject, categoryId, status and caps coun
 
 test('isDuplicateQuestion normalizes whitespace and casing', () => {
   assert.equal(isDuplicateQuestion(SAMPLE_QUESTIONS, '  1 + 1   = ? '), true);
+  assert.equal(isDuplicateQuestion(SAMPLE_QUESTIONS, '  1 + 1   = ? ', 'q1'), false);
   assert.equal(isDuplicateQuestion(SAMPLE_QUESTIONS, '2 + 2 = ?'), false);
 });
 

@@ -17,6 +17,7 @@ import {
   Pencil,
   PenTool,
   Ruler,
+  Spline,
   Square,
   ThumbsUp,
   Trash2,
@@ -26,6 +27,7 @@ import {
 import type {
   Category,
   GeoOverlayType,
+  OverlayState,
   PaperStyle,
   PenToolType,
   Question,
@@ -33,7 +35,9 @@ import type {
   ToastKind,
 } from '../types/exam';
 import { clampMinutes, filterQuestions, getUniqueSubjects } from '../utils/examLogic';
+import { clampOverlayScale, snapPointerToRulers } from '../utils/geometrySnap';
 import type { SoundEffect } from '../utils/sound';
+import { GeometryRulersOverlay } from './GeometryRulersOverlay';
 
 interface PenPracticeViewProps {
   questions: Question[];
@@ -45,13 +49,6 @@ interface PenPracticeViewProps {
   onPauseTimer: () => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
-}
-
-interface OverlayState {
-  open: boolean;
-  x: number;
-  y: number;
-  rotation: number;
 }
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
@@ -136,18 +133,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [penWidth, setPenWidth] = useState<number>(4);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
+  const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
+  const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
 
   // Interactive geometry overlays
   const [overlays, setOverlays] = useState<Record<GeoOverlayType, OverlayState>>({
-    ruler: { open: false, x: 64, y: 64, rotation: 0 },
-    setsquare: { open: false, x: 112, y: 112, rotation: 0 },
-    protractor: { open: false, x: 180, y: 80, rotation: 0 },
+    ruler: { open: false, x: 36, y: 36, rotation: 0, scale: 1 },
+    setsquare: { open: false, x: 580, y: 36, rotation: 0, scale: 1 },
+    protractor: { open: false, x: 40, y: 220, rotation: 0, scale: 1 },
+    frenchcurve: { open: false, x: 890, y: 120, rotation: 0, scale: 1 },
   });
+  const [overlayOrder, setOverlayOrder] = useState<GeoOverlayType[]>([
+    'ruler',
+    'setsquare',
+    'protractor',
+    'frenchcurve',
+  ]);
 
   // Canvas & pointer refs
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const snapDotRef = useRef<HTMLDivElement | null>(null);
   const isDrawingRef = useRef<boolean>(false);
+  const lockedSnapRef = useRef<{ overlayType: GeoOverlayType; edgeId: string } | null>(null);
   const startPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const snapshotRef = useRef<ImageData | null>(null);
@@ -320,6 +328,26 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     };
   };
 
+  const updateSnapDot = (pt: { x: number; y: number } | null) => {
+    const dot = snapDotRef.current;
+    if (!dot) return;
+    if (!pt) {
+      dot.style.opacity = '0';
+      return;
+    }
+    dot.style.opacity = '1';
+    dot.style.left = `${pt.x - 5}px`;
+    dot.style.top = `${pt.y - 5}px`;
+  };
+
+  const canSnapCurrentTool = () =>
+    snapToRuler &&
+    (tool === 'pen' ||
+      tool === 'pencil' ||
+      tool === 'highlighter' ||
+      tool === 'line' ||
+      tool === 'dashed');
+
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (palmRejection && e.pointerType === 'touch') return;
     const canvas = canvasRef.current;
@@ -331,7 +359,26 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     canvas.setPointerCapture(e.pointerId);
     saveUndoState();
 
-    const pos = getPointerPos(e);
+    const rawPos = getPointerPos(e);
+    let pos = { x: rawPos.x, y: rawPos.y };
+
+    lockedSnapRef.current = null;
+    if (canSnapCurrentTool()) {
+      const snap = snapPointerToRulers(pos, overlays, 26, null);
+      if (snap.snapped && snap.overlayType && snap.edgeId) {
+        lockedSnapRef.current = { overlayType: snap.overlayType, edgeId: snap.edgeId };
+        pos = snap.point;
+        setActiveSnapOverlay(snap.overlayType);
+        updateSnapDot(pos);
+      } else {
+        setActiveSnapOverlay(null);
+        updateSnapDot(null);
+      }
+    } else {
+      setActiveSnapOverlay(null);
+      updateSnapDot(null);
+    }
+
     startPtRef.current = pos;
     lastPtRef.current = pos;
     snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -353,7 +400,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       typeof nativeEv.getCoalescedEvents === 'function'
         ? nativeEv.getCoalescedEvents()
         : [nativeEv];
-    const pos = getPointerPos(e);
+    const rawPos = getPointerPos(e);
+    let pos = { x: rawPos.x, y: rawPos.y };
+
+    if (canSnapCurrentTool() && lockedSnapRef.current) {
+      const snap = snapPointerToRulers(pos, overlays, 26, lockedSnapRef.current);
+      if (snap.snapped) {
+        pos = snap.point;
+        updateSnapDot(pos);
+      }
+    }
 
     ctx.globalAlpha = 1.0;
     ctx.setLineDash([]);
@@ -373,7 +429,23 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       ctx.strokeStyle = penColor;
       const evList = events.length > 0 ? events : [nativeEv];
       for (const ev of evList) {
-        const pt = getPointerPos(ev);
+        const rawPt = getPointerPos(ev);
+        let ptX = rawPt.x;
+        let ptY = rawPt.y;
+
+        if (canSnapCurrentTool() && lockedSnapRef.current) {
+          const snapPt = snapPointerToRulers(
+            { x: rawPt.x, y: rawPt.y },
+            overlays,
+            26,
+            lockedSnapRef.current
+          );
+          if (snapPt.snapped) {
+            ptX = snapPt.point.x;
+            ptY = snapPt.point.y;
+          }
+        }
+
         if (tool === 'highlighter') {
           ctx.globalAlpha = 0.35;
           ctx.lineWidth = penWidth * 4;
@@ -382,16 +454,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           ctx.lineWidth = Math.max(1, penWidth * 0.6);
         } else {
           const pressureFactor =
-            ev.pointerType === 'pen' ? 0.45 + pt.pressure * 1.1 : 1;
+            ev.pointerType === 'pen' ? 0.45 + rawPt.pressure * 1.1 : 1;
           ctx.lineWidth = penWidth * pressureFactor;
         }
-        const midX = (lastPtRef.current.x + pt.x) / 2;
-        const midY = (lastPtRef.current.y + pt.y) / 2;
-        ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, midX, midY);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(midX, midY);
-        lastPtRef.current = pt;
+
+        if (lockedSnapRef.current) {
+          // Razor-straight/exact curve segment along the ruler edge
+          ctx.beginPath();
+          ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
+          ctx.lineTo(ptX, ptY);
+          ctx.stroke();
+          lastPtRef.current = { x: ptX, y: ptY };
+          updateSnapDot({ x: ptX, y: ptY });
+        } else {
+          const midX = (lastPtRef.current.x + ptX) / 2;
+          const midY = (lastPtRef.current.y + ptY) / 2;
+          ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, midX, midY);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(midX, midY);
+          lastPtRef.current = { x: ptX, y: ptY };
+        }
       }
       return;
     }
@@ -437,6 +520,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const handleCanvasPointerUp = () => {
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
+    lockedSnapRef.current = null;
+    setActiveSnapOverlay(null);
+    updateSnapDot(null);
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d', { willReadFrequently: true });
     if (ctx) {
@@ -446,17 +532,42 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   };
 
+  const bringOverlayToFront = (type: GeoOverlayType) => {
+    setOverlayOrder((prev) => [...prev.filter((t) => t !== type), type]);
+  };
+
   const toggleOverlay = (type: GeoOverlayType) => {
-    setOverlays((prev) => ({
-      ...prev,
-      [type]: { ...prev[type], open: !prev[type].open },
-    }));
+    setOverlays((prev) => {
+      const nextOpen = !prev[type].open;
+      return {
+        ...prev,
+        [type]: { ...prev[type], open: nextOpen },
+      };
+    });
+    bringOverlayToFront(type);
   };
 
   const rotateOverlay = (type: GeoOverlayType, delta: number) => {
+    bringOverlayToFront(type);
     setOverlays((prev) => ({
       ...prev,
       [type]: { ...prev[type], rotation: (prev[type].rotation + delta) % 360 },
+    }));
+  };
+
+  const scaleOverlay = (type: GeoOverlayType, delta: number) => {
+    bringOverlayToFront(type);
+    setOverlays((prev) => ({
+      ...prev,
+      [type]: { ...prev[type], scale: clampOverlayScale(prev[type].scale + delta) },
+    }));
+  };
+
+  const resetOverlayTransform = (type: GeoOverlayType) => {
+    bringOverlayToFront(type);
+    setOverlays((prev) => ({
+      ...prev,
+      [type]: { ...prev[type], rotation: 0, scale: 1 },
     }));
   };
 
@@ -464,6 +575,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     type: GeoOverlayType,
     e: React.PointerEvent<HTMLDivElement>
   ) => {
+    bringOverlayToFront(type);
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     overlayDragRef.current = {
@@ -778,6 +890,35 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <span>រ៉ាប័រទ័រ</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => toggleOverlay('frenchcurve')}
+            title="បន្ទាត់កោង / ប៉ារ៉ាបូល (French Curve)"
+            aria-pressed={overlays.frenchcurve.open}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+              overlays.frenchcurve.open
+                ? 'bg-amber-500 text-white'
+                : 'bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-slate-600'
+            }`}
+          >
+            <Spline className="w-3.5 h-3.5" />
+            <span>បន្ទាត់កោង</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSnapToRuler((prev) => !prev)}
+            title="បិទ/បើក ការគូសរត់ត្រង់តាមគែមបន្ទាត់"
+            aria-pressed={snapToRuler}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
+              snapToRuler
+                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                : 'bg-slate-100 dark:bg-slate-700 text-slate-500'
+            }`}
+          >
+            {snapToRuler ? 'គូសតាមបន្ទាត់: បើក' : 'គូសតាមបន្ទាត់: បិទ'}
+          </button>
+
           <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
 
           <button
@@ -898,223 +1039,31 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           onPointerMove={handleCanvasPointerMove}
           onPointerUp={handleCanvasPointerUp}
           onPointerCancel={handleCanvasPointerUp}
+          onLostPointerCapture={handleCanvasPointerUp}
           className="drawing-surface w-full h-full block"
         />
 
-        {/* Interactive Ruler (បន្ទាត់ម៉ែត្រ) */}
-        {overlays.ruler.open && (
-          <div
-            data-testid="geo-ruler"
-            onPointerDown={(e) => startOverlayDrag('ruler', e)}
-            onPointerMove={(e) => moveOverlayDrag('ruler', e)}
-            onPointerUp={endOverlayDrag}
-            style={{
-              left: `${overlays.ruler.x}px`,
-              top: `${overlays.ruler.y}px`,
-              transform: `rotate(${overlays.ruler.rotation}deg)`,
-              transformOrigin: 'center center',
-            }}
-            className="absolute z-20 cursor-move select-none"
-          >
-            <div className="relative w-[360px] h-14 bg-amber-200/80 dark:bg-amber-500/30 backdrop-blur-[2px] border border-amber-500 rounded-md shadow-md flex flex-col justify-between px-2 py-1">
-              <div className="flex justify-between items-end w-full h-4 border-b border-amber-600/40 text-[9px] font-mono font-bold text-slate-800 dark:text-amber-200">
-                <span>0cm</span>
-                <span>1</span>
-                <span>2</span>
-                <span>3</span>
-                <span>4</span>
-                <span>5</span>
-                <span>6</span>
-                <span>7</span>
-                <span>8</span>
-                <span>9</span>
-                <span>10</span>
-                <span>11</span>
-                <span>12cm</span>
-              </div>
-              <div className="flex items-center justify-between text-[10px] text-amber-900 dark:text-amber-200 font-bold">
-                <span>បន្ទាត់ម៉ែត្រ (អូសដើម្បីរំកិល)</span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="បង្វិលបន្ទាត់ម៉ែត្រទៅឆ្វេង"
-                    onClick={() => rotateOverlay('ruler', -5)}
-                    className="px-1.5 py-0.5 bg-white/80 dark:bg-slate-800 rounded text-xs"
-                  >
-                    ↺
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="បង្វិលបន្ទាត់ម៉ែត្រទៅស្តាំ"
-                    onClick={() => rotateOverlay('ruler', 5)}
-                    className="px-1.5 py-0.5 bg-white/80 dark:bg-slate-800 rounded text-xs"
-                  >
-                    ↻
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="បិទបន្ទាត់ម៉ែត្រ"
-                    onClick={() => toggleOverlay('ruler')}
-                    className="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs"
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        <GeometryRulersOverlay
+          overlays={overlays}
+          overlayOrder={overlayOrder}
+          activeSnapPoint={null}
+          activeSnapOverlay={activeSnapOverlay}
+          onStartDrag={startOverlayDrag}
+          onMoveDrag={moveOverlayDrag}
+          onEndDrag={endOverlayDrag}
+          onRotate={rotateOverlay}
+          onScale={scaleOverlay}
+          onResetTransform={resetOverlayTransform}
+          onClose={toggleOverlay}
+        />
 
-        {/* Interactive Set Square (បន្ទាត់កែង 90-45-45) */}
-        {overlays.setsquare.open && (
-          <div
-            data-testid="geo-setsquare"
-            onPointerDown={(e) => startOverlayDrag('setsquare', e)}
-            onPointerMove={(e) => moveOverlayDrag('setsquare', e)}
-            onPointerUp={endOverlayDrag}
-            style={{
-              left: `${overlays.setsquare.x}px`,
-              top: `${overlays.setsquare.y}px`,
-              transform: `rotate(${overlays.setsquare.rotation}deg)`,
-              transformOrigin: '20px 180px',
-            }}
-            className="absolute z-20 cursor-move select-none"
-          >
-            <div className="relative w-52 h-52">
-              <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-md">
-                <polygon
-                  points="10,190 190,190 10,10"
-                  fill="rgba(56, 189, 248, 0.25)"
-                  stroke="#0284c7"
-                  strokeWidth="2"
-                />
-                <polygon
-                  points="35,165 125,165 35,75"
-                  fill="rgba(255, 255, 255, 0.4)"
-                  stroke="#0284c7"
-                  strokeWidth="1"
-                />
-                <rect
-                  x="10"
-                  y="175"
-                  width="15"
-                  height="15"
-                  fill="none"
-                  stroke="#dc2626"
-                  strokeWidth="1.5"
-                />
-                <text x="42" y="155" fontSize="10" fontWeight="bold" fill="#0369a1">
-                  90° បន្ទាត់កែង
-                </text>
-              </svg>
-              <div className="absolute bottom-2 right-2 flex gap-1">
-                <button
-                  type="button"
-                  aria-label="បង្វិលបន្ទាត់កែងទៅឆ្វេង"
-                  onClick={() => rotateOverlay('setsquare', -5)}
-                  className="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold"
-                >
-                  ↺
-                </button>
-                <button
-                  type="button"
-                  aria-label="បង្វិលបន្ទាត់កែងទៅស្តាំ"
-                  onClick={() => rotateOverlay('setsquare', 5)}
-                  className="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold"
-                >
-                  ↻
-                </button>
-                <button
-                  type="button"
-                  aria-label="បិទបន្ទាត់កែង"
-                  onClick={() => toggleOverlay('setsquare')}
-                  className="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Interactive Protractor (រ៉ាប័រទ័រ 180°) */}
-        {overlays.protractor.open && (
-          <div
-            data-testid="geo-protractor"
-            onPointerDown={(e) => startOverlayDrag('protractor', e)}
-            onPointerMove={(e) => moveOverlayDrag('protractor', e)}
-            onPointerUp={endOverlayDrag}
-            style={{
-              left: `${overlays.protractor.x}px`,
-              top: `${overlays.protractor.y}px`,
-              transform: `rotate(${overlays.protractor.rotation}deg)`,
-              transformOrigin: 'center bottom',
-            }}
-            className="absolute z-20 cursor-move select-none"
-          >
-            <div className="relative w-72 h-40">
-              <svg viewBox="0 0 300 160" className="w-full h-full drop-shadow-md">
-                <path
-                  d="M 10,150 A 140,140 0 0,1 290,150 Z"
-                  fill="rgba(168, 85, 247, 0.2)"
-                  stroke="#7e22ce"
-                  strokeWidth="2"
-                />
-                <path
-                  d="M 60,150 A 90,90 0 0,1 240,150 Z"
-                  fill="rgba(255, 255, 255, 0.4)"
-                  stroke="#7e22ce"
-                  strokeWidth="1"
-                />
-                <line
-                  x1="150"
-                  y1="150"
-                  x2="150"
-                  y2="10"
-                  stroke="#7e22ce"
-                  strokeDasharray="3,3"
-                  strokeWidth="1"
-                />
-                <circle cx="150" cy="150" r="4" fill="#dc2626" />
-                <text x="142" y="26" fontSize="10" fontWeight="bold" fill="#6b21a8">
-                  90°
-                </text>
-                <text x="20" y="144" fontSize="9" fontWeight="bold" fill="#6b21a8">
-                  180°
-                </text>
-                <text x="262" y="144" fontSize="9" fontWeight="bold" fill="#6b21a8">
-                  0°
-                </text>
-              </svg>
-              <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1">
-                <button
-                  type="button"
-                  aria-label="បង្វិលរ៉ាប័រទ័រទៅឆ្វេង"
-                  onClick={() => rotateOverlay('protractor', -5)}
-                  className="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold"
-                >
-                  ↺
-                </button>
-                <button
-                  type="button"
-                  aria-label="បង្វិលរ៉ាប័រទ័រទៅស្តាំ"
-                  onClick={() => rotateOverlay('protractor', 5)}
-                  className="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold"
-                >
-                  ↻
-                </button>
-                <button
-                  type="button"
-                  aria-label="បិទរ៉ាប័រទ័រ"
-                  onClick={() => toggleOverlay('protractor')}
-                  className="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* High-frequency snap indicator dot (positioned directly via ref during stroke) */}
+        <div
+          ref={snapDotRef}
+          data-testid="ruler-snap-indicator"
+          style={{ opacity: 0 }}
+          className="pointer-events-none absolute z-30 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-blue-400/40"
+        />
       </div>
 
       {/* Self-Assessment & Next Controls */}

@@ -82,10 +82,16 @@ export function normalizeQuestionText(text: string): string {
   return text.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-export function isDuplicateQuestion(questions: Question[], questionText: string): boolean {
+export function isDuplicateQuestion(
+  questions: Question[],
+  questionText: string,
+  excludeQuestionId?: string
+): boolean {
   const normalized = normalizeQuestionText(questionText);
   if (!normalized) return false;
-  return questions.some((q) => normalizeQuestionText(q.question) === normalized);
+  return questions.some(
+    (q) => q.id !== excludeQuestionId && normalizeQuestionText(q.question) === normalized
+  );
 }
 
 export function scoreMixedExam(

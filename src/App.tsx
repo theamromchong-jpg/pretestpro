@@ -1,17 +1,44 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
 import * as XLSX from 'xlsx';
 import { DEFAULT_CATEGORIES, DEFAULT_QUESTIONS } from './data/defaultQuestions';
+import {
+  adminUpdateUserAccess,
+  auth,
+  batchImportToFirestore,
+  createCategoryInFirestore,
+  createQuestionInFirestore,
+  deleteCategoryInFirestore,
+  deleteQuestionInFirestore,
+  ensureUserProfile,
+  saveUserProgressToFirestore,
+  seedDefaultsToFirestore,
+  signInWithGoogle,
+  signOutUser,
+  submitAccessRequest,
+  subscribeAllUsersForAdmin,
+  subscribePublicCategories,
+  subscribePublicQuestions,
+  subscribeUserProfile,
+  subscribeUserProgress,
+  updateCategoryInFirestore,
+  updateQuestionInFirestore,
+} from './firebase';
 import type {
+  AccessStatus,
   AppDataState,
   BankSubTabId,
   Category,
   ConfirmDialogState,
   ExamResultSummary,
   Question,
+  QuestionStatus,
   TabId,
   TimerCommand,
   ToastKind,
   ToastMessage,
+  UserProfile,
+  UserRole,
 } from './types/exam';
 import { buildExcelExportRows } from './utils/examLogic';
 import { playSoundEffect, type SoundEffect } from './utils/sound';
@@ -76,6 +103,21 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [bankSubTab, setBankSubTab] = useState<BankSubTabId>('list');
 
+  // Firebase Auth & RBAC State
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [cloudCategories, setCloudCategories] = useState<Category[] | null>(null);
+  const [cloudQuestions, setCloudQuestions] = useState<
+    Omit<Question, 'status' | 'attempts' | 'correctCount'>[] | null
+  >(null);
+  const [cloudQuestionStates, setCloudQuestionStates] = useState<
+    Record<string, { status: QuestionStatus; attempts: number; correctCount: number }>
+  >({});
+  const [asyncError, setAsyncError] = useState<Error | null>(null);
+
   // Cross-view session launchers (from Mistakes Review)
   const [mcqOverride, setMcqOverride] = useState<{
     questions: Question[];
@@ -105,7 +147,153 @@ export default function App() {
     onConfirm: null,
   });
 
-  // Persist to localStorage
+  const progressSaveTimerRef = useRef<number | null>(null);
+  const skipNextProgressSaveRef = useRef<boolean>(false);
+
+  if (asyncError) {
+    throw asyncError;
+  }
+
+  const notify = useCallback((message: string, kind: ToastKind = 'info') => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev, { id, message, kind }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  // Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (!fbUser) {
+        setUserProfile(null);
+        setAdminUsers([]);
+        setCloudCategories(null);
+        setCloudQuestions(null);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const profile = await ensureUserProfile(fbUser);
+        setUserProfile(profile);
+      } catch (err) {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  const uid = firebaseUser?.uid || null;
+  const isAdmin = userProfile?.role === 'admin';
+  const hasBankAccess =
+    Boolean(userProfile) &&
+    (userProfile?.role === 'admin' || userProfile?.accessStatus === 'approved');
+
+  // Firestore Subscriptions (only when authenticated)
+  useEffect(() => {
+    if (!authReady || !uid) return;
+
+    const unsubProfile = subscribeUserProfile(
+      uid,
+      (profile) => {
+        if (profile) setUserProfile(profile);
+      },
+      (err) => setAsyncError(err)
+    );
+
+    const unsubCats = subscribePublicCategories(
+      (cats) => setCloudCategories(cats),
+      (err) => setAsyncError(err)
+    );
+
+    const unsubQuestions = subscribePublicQuestions(
+      (qs) => setCloudQuestions(qs),
+      (err) => setAsyncError(err)
+    );
+
+    const unsubProgress = subscribeUserProgress(
+      uid,
+      (progress) => {
+        if (!progress) return;
+        skipNextProgressSaveRef.current = true;
+        setCloudQuestionStates(progress.questionStates);
+        setAppData((prev) => ({
+          ...prev,
+          stats: progress.stats,
+          settings: progress.settings,
+          questions: prev.questions.map((q) => {
+            const st = progress.questionStates[q.id];
+            return st
+              ? {
+                  ...q,
+                  status: st.status,
+                  attempts: st.attempts,
+                  correctCount: st.correctCount,
+                }
+              : q;
+          }),
+        }));
+      },
+      (err) => setAsyncError(err)
+    );
+
+    return () => {
+      unsubProfile();
+      unsubCats();
+      unsubQuestions();
+      unsubProgress();
+    };
+  }, [authReady, uid]);
+
+  // Admin-only Users List Subscription
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin) {
+      setAdminUsers([]);
+      return;
+    }
+    const unsubUsers = subscribeAllUsersForAdmin(
+      (users) => setAdminUsers(users),
+      (err) => setAsyncError(err)
+    );
+    return unsubUsers;
+  }, [authReady, uid, isAdmin]);
+
+  // Merge cloud categories & questions cleanly into appData when authenticated
+  useEffect(() => {
+    if (!uid || cloudCategories === null || cloudQuestions === null) return;
+
+    setAppData((prev) => {
+      const mergedCategories =
+        cloudCategories.length > 0 ? cloudCategories : DEFAULT_CATEGORIES;
+
+      const baseQuestions =
+        cloudQuestions.length > 0
+          ? cloudQuestions.map((cq) => {
+              const existingLocal = prev.questions.find((pq) => pq.id === cq.id);
+              const cloudState = cloudQuestionStates[cq.id];
+              return {
+                ...cq,
+                status: cloudState?.status || existingLocal?.status || 'unlearned',
+                attempts: cloudState?.attempts ?? existingLocal?.attempts ?? 0,
+                correctCount:
+                  cloudState?.correctCount ?? existingLocal?.correctCount ?? 0,
+              };
+            })
+          : prev.questions;
+
+      return {
+        ...prev,
+        categories: mergedCategories,
+        questions: baseQuestions,
+      };
+    });
+  }, [uid, cloudCategories, cloudQuestions, cloudQuestionStates]);
+
+  // Persist locally
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
@@ -113,6 +301,31 @@ export default function App() {
       // Ignore quota errors
     }
   }, [appData]);
+
+  // Debounced sync of personal progress to Firestore (when signed in)
+  const scheduleProgressSync = useCallback(
+    (nextState: AppDataState) => {
+      if (!uid) return;
+      if (skipNextProgressSaveRef.current) {
+        skipNextProgressSaveRef.current = false;
+        return;
+      }
+      if (progressSaveTimerRef.current) {
+        window.clearTimeout(progressSaveTimerRef.current);
+      }
+      progressSaveTimerRef.current = window.setTimeout(() => {
+        void saveUserProgressToFirestore(
+          uid,
+          nextState.stats,
+          nextState.settings,
+          nextState.questions
+        ).catch((err) => {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
+      }, 1200);
+    },
+    [uid]
+  );
 
   // Apply light/dark theme class on <html>
   useEffect(() => {
@@ -124,13 +337,71 @@ export default function App() {
     }
   }, [appData.settings.darkMode]);
 
-  const notify = useCallback((message: string, kind: ToastKind = 'info') => {
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    setToasts((prev) => [...prev, { id, message, kind }]);
-    window.setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
-  }, []);
+  const handleSignInGoogle = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      await signInWithGoogle();
+      notify('បានចូលគណនី Google ដោយជោគជ័យ!', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user')) {
+        notify('មិនអាចចូលគណនី Google បានទេ។ សូមព្យាយាមម្តងទៀត!', 'error');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [notify]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOutUser();
+      if (bankSubTab === 'approvals') setBankSubTab('list');
+      notify('បានចាកចេញពីគណនីរួចរាល់', 'info');
+    } catch {
+      notify('មានបញ្ហាក្នុងការចាកចេញពីគណនី', 'error');
+    }
+  }, [bankSubTab, notify]);
+
+  const handleSubmitAccessRequest = useCallback(
+    async (reason: string) => {
+      if (!uid) return;
+      await submitAccessRequest(uid, reason);
+      notify('បានផ្ញើសំណើសុំសិទ្ធិទៅ Admin ដោយជោគជ័យ!', 'success');
+    },
+    [uid, notify]
+  );
+
+  const handleAdminUpdateUser = useCallback(
+    async (targetUid: string, accessStatus: AccessStatus, role?: UserRole) => {
+      await adminUpdateUserAccess(targetUid, accessStatus, role);
+      notify(
+        accessStatus === 'approved'
+          ? 'បានអនុម័តគណនីអ្នកប្រើប្រាស់រួចរាល់!'
+          : 'បានធ្វើបច្ចុប្បន្នភាពសិទ្ធិអ្នកប្រើប្រាស់!',
+        'success'
+      );
+    },
+    [notify]
+  );
+
+  const cloudCatIdSet = useMemo(
+    () => new Set((cloudCategories || []).map((c) => c.id)),
+    [cloudCategories]
+  );
+  const cloudQuestionIdSet = useMemo(
+    () => new Set((cloudQuestions || []).map((q) => q.id)),
+    [cloudQuestions]
+  );
+
+  const handleSeedCloudDefaults = useCallback(async () => {
+    if (!uid || !isAdmin) return;
+    const count = await seedDefaultsToFirestore(uid, cloudCatIdSet, cloudQuestionIdSet);
+    if (count === 0) {
+      notify('សំណួរគំរូទាំងអស់មាននៅលើ Cloud រួចហើយ!', 'info');
+    } else {
+      notify(`បានបញ្ចូលទិន្នន័យគំរូចំនួន ${count} ទៅ Cloud រួចរាល់!`, 'success');
+    }
+  }, [uid, isAdmin, cloudCatIdSet, cloudQuestionIdSet, notify]);
 
   const playSound = useCallback(
     (effect: SoundEffect) => {
@@ -195,88 +466,105 @@ export default function App() {
 
   const handleRecordMcqAnswer = useCallback(
     (questionId: string, isCorrect: boolean) => {
-      setAppData((prev) => ({
-        ...prev,
-        stats: {
-          totalAnswered: prev.stats.totalAnswered + 1,
-          totalCorrect: prev.stats.totalCorrect + (isCorrect ? 1 : 0),
-        },
-        questions: prev.questions.map((q) => {
-          if (q.id !== questionId) return q;
-          return {
-            ...q,
-            attempts: q.attempts + 1,
-            correctCount: q.correctCount + (isCorrect ? 1 : 0),
-            status: isCorrect ? 'learned' : 'review',
-          };
-        }),
-      }));
+      setAppData((prev) => {
+        const next: AppDataState = {
+          ...prev,
+          stats: {
+            totalAnswered: prev.stats.totalAnswered + 1,
+            totalCorrect: prev.stats.totalCorrect + (isCorrect ? 1 : 0),
+          },
+          questions: prev.questions.map((q) => {
+            if (q.id !== questionId) return q;
+            return {
+              ...q,
+              attempts: q.attempts + 1,
+              correctCount: q.correctCount + (isCorrect ? 1 : 0),
+              status: isCorrect ? 'learned' : 'review',
+            };
+          }),
+        };
+        scheduleProgressSync(next);
+        return next;
+      });
     },
-    []
+    [scheduleProgressSync]
   );
 
   const handleRatePenQuestion = useCallback(
     (questionId: string, isGood: boolean) => {
-      setAppData((prev) => ({
-        ...prev,
-        stats: {
-          totalAnswered: prev.stats.totalAnswered + 1,
-          totalCorrect: prev.stats.totalCorrect + (isGood ? 1 : 0),
-        },
-        questions: prev.questions.map((q) => {
-          if (q.id !== questionId) return q;
-          return {
-            ...q,
-            attempts: q.attempts + 1,
-            correctCount: q.correctCount + (isGood ? 1 : 0),
-            status: isGood ? 'learned' : 'review',
-          };
-        }),
-      }));
+      setAppData((prev) => {
+        const next: AppDataState = {
+          ...prev,
+          stats: {
+            totalAnswered: prev.stats.totalAnswered + 1,
+            totalCorrect: prev.stats.totalCorrect + (isGood ? 1 : 0),
+          },
+          questions: prev.questions.map((q) => {
+            if (q.id !== questionId) return q;
+            return {
+              ...q,
+              attempts: q.attempts + 1,
+              correctCount: q.correctCount + (isGood ? 1 : 0),
+              status: isGood ? 'learned' : 'review',
+            };
+          }),
+        };
+        scheduleProgressSync(next);
+        return next;
+      });
     },
-    []
+    [scheduleProgressSync]
   );
 
-  const handleCompleteExam = useCallback((summary: ExamResultSummary) => {
-    setAppData((prev) => {
-      const outcomeMap = new Map<string, boolean>();
-      for (const detail of summary.details) {
-        outcomeMap.set(detail.question.id, detail.isCorrect);
-      }
+  const handleCompleteExam = useCallback(
+    (summary: ExamResultSummary) => {
+      setAppData((prev) => {
+        const outcomeMap = new Map<string, boolean>();
+        for (const detail of summary.details) {
+          outcomeMap.set(detail.question.id, detail.isCorrect);
+        }
 
-      return {
-        ...prev,
-        stats: {
-          totalAnswered: prev.stats.totalAnswered + summary.totalQuestions,
-          totalCorrect: prev.stats.totalCorrect + summary.correctCount,
-        },
-        questions: prev.questions.map((q) => {
-          if (!outcomeMap.has(q.id)) return q;
-          const isCorrect = outcomeMap.get(q.id) === true;
-          return {
-            ...q,
-            attempts: q.attempts + 1,
-            correctCount:
-              q.type === 'mcq' && isCorrect ? q.correctCount + 1 : q.correctCount,
-            status: isCorrect ? 'learned' : 'review',
-          };
-        }),
-      };
-    });
-  }, []);
+        const next: AppDataState = {
+          ...prev,
+          stats: {
+            totalAnswered: prev.stats.totalAnswered + summary.totalQuestions,
+            totalCorrect: prev.stats.totalCorrect + summary.correctCount,
+          },
+          questions: prev.questions.map((q) => {
+            if (!outcomeMap.has(q.id)) return q;
+            const isCorrect = outcomeMap.get(q.id) === true;
+            return {
+              ...q,
+              attempts: q.attempts + 1,
+              correctCount:
+                q.type === 'mcq' && isCorrect ? q.correctCount + 1 : q.correctCount,
+              status: isCorrect ? 'learned' : 'review',
+            };
+          }),
+        };
+        scheduleProgressSync(next);
+        return next;
+      });
+    },
+    [scheduleProgressSync]
+  );
 
   const handleResolveMistake = useCallback(
     (questionId: string) => {
-      setAppData((prev) => ({
-        ...prev,
-        questions: prev.questions.map((q) =>
-          q.id === questionId ? { ...q, status: 'learned' } : q
-        ),
-      }));
+      setAppData((prev) => {
+        const next: AppDataState = {
+          ...prev,
+          questions: prev.questions.map((q) =>
+            q.id === questionId ? { ...q, status: 'learned' } : q
+          ),
+        };
+        scheduleProgressSync(next);
+        return next;
+      });
       playSound('correct');
       notify('បានដកសំណួរចេញពីបញ្ជីរំលឹករួចរាល់!', 'success');
     },
-    [playSound, notify]
+    [playSound, notify, scheduleProgressSync]
   );
 
   const handleExportExcel = useCallback(() => {
@@ -305,6 +593,9 @@ export default function App() {
   }, [appData.questions, appData.categories, appData.stats, notify]);
 
   const mistakeCount = appData.questions.filter((q) => q.status === 'review').length;
+  const pendingApprovalCount = adminUsers.filter(
+    (u) => u.accessStatus === 'pending'
+  ).length;
 
   return (
     <div className="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
@@ -315,12 +606,17 @@ export default function App() {
           setActiveTab(tab);
         }}
         mistakeCount={mistakeCount}
+        pendingApprovalCount={pendingApprovalCount}
         darkMode={appData.settings.darkMode}
         onToggleTheme={() =>
-          setAppData((prev) => ({
-            ...prev,
-            settings: { ...prev.settings, darkMode: !prev.settings.darkMode },
-          }))
+          setAppData((prev) => {
+            const next = {
+              ...prev,
+              settings: { ...prev.settings, darkMode: !prev.settings.darkMode },
+            };
+            scheduleProgressSync(next);
+            return next;
+          })
         }
         soundEnabled={appData.settings.soundEnabled}
         onToggleSound={() =>
@@ -330,10 +626,12 @@ export default function App() {
               nextSound ? 'បានបើកសំឡេងជូនដំណឹង' : 'បានបិទសំឡេងជូនដំណឹង',
               'info'
             );
-            return {
+            const next = {
               ...prev,
               settings: { ...prev.settings, soundEnabled: nextSound },
             };
+            scheduleProgressSync(next);
+            return next;
           })
         }
         calcOpen={calcOpen}
@@ -346,6 +644,11 @@ export default function App() {
           playSound('click');
           setTimerVisible((prev) => !prev);
         }}
+        authReady={authReady}
+        userProfile={userProfile}
+        authLoading={authLoading}
+        onSignInGoogle={handleSignInGoogle}
+        onSignOut={handleSignOut}
       />
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-10">
@@ -457,12 +760,58 @@ export default function App() {
             onChangeSubTab={setBankSubTab}
             questions={appData.questions}
             categories={appData.categories}
+            userProfile={userProfile}
+            authReady={authReady}
+            authLoading={authLoading}
+            adminUsers={adminUsers}
+            onSignInGoogle={handleSignInGoogle}
+            onSubmitAccessRequest={handleSubmitAccessRequest}
+            onAdminUpdateUser={handleAdminUpdateUser}
+            onSeedCloudDefaults={handleSeedCloudDefaults}
             onAddQuestion={(q) => {
               setAppData((prev) => ({
                 ...prev,
                 questions: [...prev.questions, q],
               }));
               playSound('correct');
+              if (uid && hasBankAccess) {
+                const cat = appData.categories.find((c) => c.id === q.categoryId);
+                const ensureCat =
+                  cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+                void createQuestionInFirestore(q, uid, ensureCat).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
+            }}
+            onEditQuestion={(updated) => {
+              setAppData((prev) => ({
+                ...prev,
+                questions: prev.questions.map((q) =>
+                  q.id === updated.id ? updated : q
+                ),
+              }));
+              playSound('correct');
+              notify('បានកែសម្រួលសំណួរដោយជោគជ័យ!', 'success');
+              if (uid && hasBankAccess) {
+                if (cloudQuestionIdSet.has(updated.id)) {
+                  void updateQuestionInFirestore(updated).catch((err) => {
+                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  });
+                } else {
+                  const cat = appData.categories.find(
+                    (c) => c.id === updated.categoryId
+                  );
+                  const ensureCat =
+                    cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+                  void createQuestionInFirestore(updated, uid, ensureCat).catch(
+                    (err) => {
+                      setAsyncError(
+                        err instanceof Error ? err : new Error(String(err))
+                      );
+                    }
+                  );
+                }
+              }
             }}
             onDeleteQuestion={(qId) => {
               setAppData((prev) => ({
@@ -470,6 +819,11 @@ export default function App() {
                 questions: prev.questions.filter((q) => q.id !== qId),
               }));
               notify('បានលុបសំណួររួចរាល់', 'info');
+              if (uid && hasBankAccess && cloudQuestionIdSet.has(qId)) {
+                void deleteQuestionInFirestore(qId).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
             }}
             onImportQuestions={(added, addedCategories) => {
               setAppData((prev) => ({
@@ -481,16 +835,44 @@ export default function App() {
                 questions: [...prev.questions, ...added],
               }));
               if (added.length > 0) playSound('correct');
+              if (uid && hasBankAccess && added.length > 0) {
+                const catsMap = new Map<string, Category>();
+                for (const c of addedCategories || []) {
+                  catsMap.set(c.id, c);
+                }
+                for (const q of added) {
+                  if (!cloudCatIdSet.has(q.categoryId) && !catsMap.has(q.categoryId)) {
+                    const existingCat = appData.categories.find(
+                      (c) => c.id === q.categoryId
+                    );
+                    if (existingCat) catsMap.set(existingCat.id, existingCat);
+                  }
+                }
+                void batchImportToFirestore(
+                  added,
+                  Array.from(catsMap.values()),
+                  uid
+                ).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
             }}
             onAddCategory={(name) => {
+              const newCat: Category = {
+                id: `cat_${Date.now()}`,
+                name,
+                createdBy: uid || undefined,
+              };
               setAppData((prev) => ({
                 ...prev,
-                categories: [
-                  ...prev.categories,
-                  { id: `cat_${Date.now()}`, name },
-                ],
+                categories: [...prev.categories, newCat],
               }));
               notify('បានបង្កើតប្រភេទវិញ្ញាសាថ្មី!', 'success');
+              if (uid && hasBankAccess) {
+                void createCategoryInFirestore(newCat, uid).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
             }}
             onEditCategory={(catId, name) => {
               setAppData((prev) => ({
@@ -500,6 +882,21 @@ export default function App() {
                 ),
               }));
               notify('បានកែប្រែឈ្មោះវិញ្ញាសារួចរាល់!', 'success');
+              if (uid && hasBankAccess) {
+                if (cloudCatIdSet.has(catId)) {
+                  void updateCategoryInFirestore(catId, name).catch((err) => {
+                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  });
+                } else {
+                  void createCategoryInFirestore({ id: catId, name }, uid).catch(
+                    (err) => {
+                      setAsyncError(
+                        err instanceof Error ? err : new Error(String(err))
+                      );
+                    }
+                  );
+                }
+              }
             }}
             onDeleteCategory={(catId) => {
               setAppData((prev) => ({
@@ -507,6 +904,11 @@ export default function App() {
                 categories: prev.categories.filter((c) => c.id !== catId),
               }));
               notify('បានលុបប្រភេទវិញ្ញាសា!', 'info');
+              if (uid && hasBankAccess && cloudCatIdSet.has(catId)) {
+                void deleteCategoryInFirestore(catId).catch((err) => {
+                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                });
+              }
             }}
             onExportExcel={handleExportExcel}
             onRequestConfirm={requestConfirm}

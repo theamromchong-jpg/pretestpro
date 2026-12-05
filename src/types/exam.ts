@@ -2,6 +2,23 @@ export type QuestionType = 'mcq' | 'essay';
 
 export type QuestionStatus = 'unlearned' | 'learned' | 'review';
 
+export type UserRole = 'user' | 'admin';
+
+export type AccessStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL: string;
+  role: UserRole;
+  accessStatus: AccessStatus;
+  requestReason: string;
+  requestedAt?: unknown;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type TabId =
   | 'dashboard'
   | 'mcq'
@@ -10,7 +27,13 @@ export type TabId =
   | 'mistakes'
   | 'bank';
 
-export type BankSubTabId = 'list' | 'ai' | 'manual' | 'categories' | 'excel';
+export type BankSubTabId =
+  | 'list'
+  | 'ai'
+  | 'manual'
+  | 'categories'
+  | 'excel'
+  | 'approvals';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -33,13 +56,22 @@ export type PenToolType =
   | 'parabola'
   | 'eraser';
 
-export type GeoOverlayType = 'ruler' | 'setsquare' | 'protractor';
+export type GeoOverlayType = 'ruler' | 'setsquare' | 'protractor' | 'frenchcurve';
+
+export interface OverlayState {
+  open: boolean;
+  x: number;
+  y: number;
+  rotation: number;
+  scale: number;
+}
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
 export interface Category {
   id: string;
   name: string;
+  createdBy?: string;
 }
 
 export interface Question {
@@ -54,6 +86,7 @@ export interface Question {
   status: QuestionStatus;
   attempts: number;
   correctCount: number;
+  createdBy?: string;
 }
 
 export interface ExamStats {
