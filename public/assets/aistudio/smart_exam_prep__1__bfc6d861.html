@@ -1,0 +1,515 @@
+<!-- ... existing code ... -->
+    <!-- Custom Confirm Modal (Replaces confirm) -->
+    <div id="confirm-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+<!-- ... existing code ... -->
+                <button id="confirm-ok" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-medium text-sm shadow-md shadow-rose-500/20 transition">យល់ព្រម</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Draggable Timer Widget -->
+    <div id="floating-timer-widget" class="fixed bottom-5 right-5 z-40 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-2 border-brand-500/40 dark:border-brand-400/40 rounded-2xl shadow-2xl p-3.5 w-64 select-none transition-shadow">
+        <div id="floating-timer-header" class="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-slate-100 dark:border-slate-700 cursor-move">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-brand-600 dark:text-brand-400">
+                <i data-lucide="alarm-clock" class="w-4 h-4"></i>
+                <span id="float-timer-label">នាឡិកាកំណត់ម៉ោង</span>
+            </div>
+            <div class="flex items-center gap-1">
+                <button onclick="toggleFloatTimerSettings()" title="កំណត់នាទី" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500">
+                    <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+                </button>
+                <button onclick="toggleFloatTimerMinimize()" title="បង្រួម/ពង្រីក" class="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500">
+                    <i id="float-min-icon" data-lucide="minus" class="w-3.5 h-3.5"></i>
+                </button>
+            </div>
+        </div>
+
+        <div id="floating-timer-body" class="space-y-2.5">
+            <!-- Digital Readout -->
+            <div class="flex items-center justify-between bg-slate-50 dark:bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-200/80 dark:border-slate-700">
+                <span id="float-timer-display" class="font-mono text-2xl font-black tracking-wider text-slate-800 dark:text-white">05:00</span>
+                <div class="flex items-center gap-1">
+                    <button id="float-btn-toggle" onclick="toggleFloatTimerRun()" class="p-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white shadow-sm transition" title="ចាប់ផ្តើម / ផ្អាក">
+                        <i id="float-play-icon" data-lucide="play" class="w-4 h-4 fill-current"></i>
+                    </button>
+                    <button onclick="resetFloatTimer()" class="p-2 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition" title="កំណត់ឡើងវិញ">
+                        <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Custom Minutes Setup Panel -->
+            <div id="float-timer-settings" class="space-y-2 pt-1">
+                <div class="flex items-center gap-1.5">
+                    <input type="number" id="float-custom-minutes" min="1" max="180" value="5" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold text-center focus:outline-none focus:ring-2 focus:ring-brand-500" placeholder="នាទី">
+                    <button onclick="applyCustomFloatMinutes()" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap transition">
+                        កំណត់នាទី
+                    </button>
+                </div>
+                <div class="grid grid-cols-4 gap-1">
+                    <button onclick="setQuickFloatMinutes(3)" class="py-1 rounded-md bg-slate-100 hover:bg-brand-100 dark:bg-slate-700 dark:hover:bg-brand-900/40 text-[11px] font-bold transition">3នាទី</button>
+                    <button onclick="setQuickFloatMinutes(5)" class="py-1 rounded-md bg-slate-100 hover:bg-brand-100 dark:bg-slate-700 dark:hover:bg-brand-900/40 text-[11px] font-bold transition">5នាទី</button>
+                    <button onclick="setQuickFloatMinutes(15)" class="py-1 rounded-md bg-slate-100 hover:bg-brand-100 dark:bg-slate-700 dark:hover:bg-brand-900/40 text-[11px] font-bold transition">15នាទី</button>
+                    <button onclick="setQuickFloatMinutes(30)" class="py-1 rounded-md bg-slate-100 hover:bg-brand-100 dark:bg-slate-700 dark:hover:bg-brand-900/40 text-[11px] font-bold transition">30នាទី</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Top Navigation Bar -->
+    <header class="sticky top-0 z-30 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+<!-- ... existing code ... -->
+            <!-- Quick Controls -->
+            <div class="flex items-center gap-2">
+                <!-- Toggle Floating Clock -->
+                <button onclick="toggleFloatingWidgetVisibility()" title="បង្ហាញ/លាក់ នាឡិកាអណ្ដែត" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 font-bold text-xs flex items-center gap-1.5 transition">
+                    <i data-lucide="alarm-clock" class="w-4 h-4"></i>
+                    <span class="hidden sm:inline">នាឡិកាអណ្ដែត</span>
+                </button>
+                <!-- Sound Toggle -->
+                <button id="btn-sound" onclick="toggleSound()" title="បិទ/បើកសំឡេង" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 transition relative">
+<!-- ... existing code ... -->
+                    <!-- Streak Badge -->
+                    <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 font-bold text-sm">
+                        <i data-lucide="flame" class="w-4 h-4 fill-current"></i>
+                        <span id="mcq-streak">0</span>
+                    </div>
+                    <!-- Custom Practice Minutes Setter -->
+                    <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-700 px-2.5 py-1 rounded-xl">
+                        <i data-lucide="clock" class="w-4 h-4 text-brand-500"></i>
+                        <input type="number" id="mcq-custom-mins" min="1" max="180" value="5" onchange="setMcqPracticeMinutes(this.value)" class="w-11 bg-transparent font-mono text-sm font-bold text-center focus:outline-none" title="កំណត់នាទីហ្វឹកហាត់">
+                        <span class="text-xs text-slate-500 dark:text-slate-300">នាទី</span>
+                        <span class="text-slate-300 dark:text-slate-600">|</span>
+                        <span id="mcq-timer" class="font-mono text-sm font-bold text-brand-600 dark:text-brand-400">05:00</span>
+                    </div>
+                </div>
+            </div>
+<!-- ... existing code ... -->
+            <!-- Prompt Selection Header -->
+            <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="px-3 py-1 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-xs font-bold">វិញ្ញាសាសរសេរ & គូសវាស</span>
+                        <span id="pen-counter" class="text-xs font-semibold text-slate-500">លំហាត់ទី 1</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <!-- Custom Minutes for Pen Practice -->
+                        <div class="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-700 px-2.5 py-1 rounded-xl">
+                            <i data-lucide="timer" class="w-3.5 h-3.5 text-amber-600"></i>
+                            <input type="number" id="pen-custom-mins" min="1" max="180" value="10" class="w-10 bg-transparent text-xs font-bold text-center focus:outline-none">
+                            <span class="text-[11px] text-slate-500 dark:text-slate-300">នាទី</span>
+                            <button onclick="startPenPracticeTimer()" class="px-2 py-0.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-bold transition">ចាប់ម៉ោង</button>
+                        </div>
+                        <button onclick="prevPenPrompt()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 transition" title="លំហាត់មុន">
+                            <i data-lucide="chevron-left" class="w-4 h-4"></i>
+                        </button>
+<!-- ... existing code ... -->
+                        <div>
+                            <label class="block text-xs font-bold mb-1.5 text-slate-600 dark:text-slate-300">៣. នាឡិកាកំណត់ម៉ោង (នាទី)</label>
+                            <div class="flex gap-2">
+                                <select id="exam-time-select" onchange="syncExamCustomTime(this.value)" class="flex-1 px-3 py-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm font-semibold focus:ring-2 focus:ring-brand-500">
+                                    <option value="1">1 នាទី (សាកល្បងលឿន)</option>
+                                    <option value="3">3 នាទី</option>
+                                    <option value="5" selected>5 នាទី</option>
+                                    <option value="10">10 នាទី</option>
+                                    <option value="15">15 នាទី</option>
+                                    <option value="30">30 នាទី</option>
+                                    <option value="45">45 នាទី</option>
+                                    <option value="60">60 នាទី (១ ម៉ោង)</option>
+                                </select>
+                                <input type="number" id="exam-custom-time-input" min="1" max="240" value="5" oninput="document.getElementById('exam-time-select').value=''" placeholder="នាទី" class="w-24 px-3 py-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm font-bold text-center focus:ring-2 focus:ring-brand-500" title="វាយបញ្ចូលចំនួននាទីដោយខ្លួនឯង">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+<!-- ... existing code ... -->
+        let quizScore = 0;
+        let quizStreak = 0;
+        let quizAnswered = false;
+        let quizTimerInterval = null;
+        let quizSeconds = 0;
+        let quizRemainingSeconds = 300;
+        let quizPracticeMinutes = 5;
+
+        function setMcqPracticeMinutes(mins) {
+            const val = Math.max(1, Math.min(180, parseInt(mins, 10) || 5));
+            quizPracticeMinutes = val;
+            quizRemainingSeconds = val * 60;
+            quizSeconds = 0;
+            updateMcqClockDisplay();
+            syncFloatingClock(quizRemainingSeconds, 'ហ្វឹកហាត់ពហុជ្រើសរើស');
+        }
+
+        function updateMcqClockDisplay() {
+            const mins = String(Math.floor(Math.max(0, quizRemainingSeconds) / 60)).padStart(2, '0');
+            const secs = String(Math.max(0, quizRemainingSeconds) % 60).padStart(2, '0');
+            document.getElementById('mcq-timer').textContent = `${mins}:${secs}`;
+        }
+
+        function startMCQ(subject = 'all', customList = null) {
+<!-- ... existing code ... -->
+            currentMcqIndex = 0;
+            quizScore = 0;
+            quizStreak = 0;
+            quizSeconds = 0;
+            const inputMins = parseInt(document.getElementById('mcq-custom-mins')?.value, 10) || 5;
+            quizPracticeMinutes = Math.max(1, inputMins);
+            quizRemainingSeconds = quizPracticeMinutes * 60;
+
+            document.getElementById('mcq-card').classList.remove('hidden');
+            document.getElementById('mcq-result-card').classList.add('hidden');
+            document.getElementById('mcq-streak').textContent = '0';
+
+            startQuizTimer();
+            renderCurrentMCQ();
+        }
+        function recordMistake(questionId) {
+            if (!questionId) return;
+            const exists = state.mistakes.find(m => m.id === questionId);
+            if (!exists) {
+                state.mistakes.unshift({
+                    id: questionId,
+                    addedAt: new Date().toISOString(),
+                    wrongCount: 1
+                });
+            } else {
+                exists.wrongCount = (exists.wrongCount || 1) + 1;
+                exists.addedAt = new Date().toISOString();
+            }
+            saveState();
+            updateMistakeBadge();
+        }
+
+        function updateMistakeBadge() {
+            const badge = document.getElementById('mistake-badge');
+            if (!badge) return;
+            const count = Array.isArray(state.mistakes) ? state.mistakes.length : 0;
+            badge.textContent = String(count);
+            if (count > 0) {
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+        function renderMistakes() {
+            updateMistakeBadge();
+            const container = document.getElementById('mistakes-list');
+            const emptyState = document.getElementById('mistakes-empty');
+            if (!container || !emptyState) return;
+
+            const validMistakes = (state.mistakes || [])
+                .map(m => {
+                    const q = state.questions.find(item => String(item.id) === String(m.id));
+                    return q ? { ...m, question: q } : null;
+                })
+                .filter(Boolean);
+
+            if (validMistakes.length === 0) {
+                container.innerHTML = '';
+                emptyState.classList.remove('hidden');
+                return;
+            }
+
+            emptyState.classList.add('hidden');
+            container.innerHTML = validMistakes.map((item, idx) => {
+                const q = item.question;
+                const isEssay = q.type === 'essay';
+                const correctLabel = !isEssay ? (q.options?.[q.correct] || '') : '';
+                return `
+                    <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-rose-200 dark:border-rose-900/50 shadow-sm space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <span class="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold">#${idx + 1} • ${escapeHtml(q.subject || 'ទូទៅ')}</span>
+                                <span class="px-2.5 py-1 rounded-lg ${isEssay ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300'} text-xs font-bold">
+                                    ${isEssay ? 'សរសេរតាមប៊ិក' : 'ពហុជ្រើសរើស'}
+                                </span>
+                                <span class="text-xs text-slate-500">ខុស/ត្រូវហាត់ ${item.wrongCount || 1} ដង</span>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                ${isEssay ? `
+                                    <button onclick="openEssayFromMistake('${String(q.id)}')" class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition">
+                                        ហាត់សរសេរម្តងទៀត
+                                    </button>
+                                ` : ''}
+                                <button onclick="resolveMistake('${String(q.id)}')" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition">
+                                    បានយល់ / ដកចេញ
+                                </button>
+                            </div>
+                        </div>
+                        <p class="font-bold text-slate-800 dark:text-white leading-relaxed">${escapeHtml(q.prompt || q.question || '')}</p>
+                        ${!isEssay && correctLabel ? `
+                            <div class="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 text-sm text-emerald-800 dark:text-emerald-200">
+                                <span class="font-bold">ចម្លើយត្រឹមត្រូវ៖</span> ${escapeHtml(correctLabel)}
+                            </div>
+                        ` : ''}
+                        ${q.explanation ? `
+                            <p class="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-900/50 p-3 rounded-xl">
+                                <span class="font-bold">ការពន្យល់ / អត្រាកំណែ៖</span> ${escapeHtml(q.explanation)}
+                            </p>
+                        ` : ''}
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function resolveMistake(questionId) {
+            state.mistakes = (state.mistakes || []).filter(m => String(m.id) !== String(questionId));
+            saveState();
+            renderMistakes();
+            updateDashboardUI();
+            playSound('correct');
+            showToast('បានដកសំណួរចេញពីបញ្ជីរំលឹករួចរាល់!', 'success');
+        }
+
+        function clearAllMistakes() {
+            customConfirm('សម្អាតបញ្ជីរំលឹកទាំងអស់', 'តើអ្នកចង់លុបសំណួរទាំងអស់ចេញពីបញ្ជីរំលឹកមែនទេ?', () => {
+                state.mistakes = [];
+                saveState();
+                renderMistakes();
+                updateDashboardUI();
+                showToast('បានសម្អាតបញ្ជីរំលឹករួចរាល់!', 'success');
+            });
+        }
+
+        function selfEvaluateEssay(isConfident) {
+            const essays = state.questions.filter(q => q.type === 'essay');
+            const currentEssay = essays[currentPenIndex];
+            if (!currentEssay) {
+                showToast('រកមិនឃើញលំហាត់សរសេរទេ។', 'warning');
+                return;
+            }
+
+            state.stats.totalAttempted = (state.stats.totalAttempted || 0) + 1;
+            if (isConfident) {
+                state.stats.totalCorrect = (state.stats.totalCorrect || 0) + 1;
+                state.mistakes = (state.mistakes || []).filter(m => String(m.id) !== String(currentEssay.id));
+                saveState();
+                updateMistakeBadge();
+                updateDashboardUI();
+                playSound('correct');
+                showToast('អបអរសាទរ! អ្នកបានវាយតម្លៃថា «ធ្វើបានល្អ»។', 'success');
+            } else {
+                recordMistake(currentEssay.id);
+                updateDashboardUI();
+                playSound('wrong');
+                showToast('បានបញ្ចូលលំហាត់នេះទៅក្នុង «រំលឹកសំណួរខុស» ដើម្បីហ្វឹកហាត់បន្ថែម!', 'warning');
+            }
+        }
+
+        function openEssayFromMistake(id) {
+            const essays = state.questions.filter(q => q.type === 'essay');
+            const idx = essays.findIndex(e => String(e.id) === String(id));
+            if (idx !== -1) {
+                currentPenIndex = idx;
+                switchTab('pen');
+                renderPenPrompt();
+            } else {
+                switchTab('pen');
+            }
+        }
+
+        function startTimedExam() {
+            const subject = document.getElementById('exam-subject-select').value;
+            const maxCount = parseInt(document.getElementById('exam-count-select').value, 10);
+            const customMins = parseInt(document.getElementById('exam-custom-time-input').value, 10);
+            const selectMins = parseInt(document.getElementById('exam-time-select').value, 10);
+            const minutes = Math.max(1, customMins || selectMins || 5);
+
+            let pool = state.questions.filter(q => q.type === 'mcq');
+<!-- ... existing code ... -->
+        function updateExamClockUI() {
+            const mins = String(Math.floor(Math.max(0, examRemainingSeconds) / 60)).padStart(2, '0');
+            const secs = String(Math.max(0, examRemainingSeconds) % 60).padStart(2, '0');
+            const display = document.getElementById('exam-countdown-display');
+            const clockBox = document.getElementById('exam-clock-box');
+            display.textContent = `${mins}:${secs}`;
+            syncFloatingClock(examRemainingSeconds, 'កំពុងប្រឡង');
+
+            // Turn red when under 30 seconds
+            if (examRemainingSeconds <= 30) {
+                clockBox.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-100 dark:bg-rose-900/50 text-rose-600 dark:text-rose-300 font-mono text-lg font-extrabold border border-rose-300 animate-pulse';
+            } else {
+                clockBox.className = 'flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 font-mono text-lg font-extrabold border border-amber-200 dark:border-amber-700';
+            }
+        }
+<!-- ... existing code ... -->
+        function confirmResetData() {
+            customConfirm('ស្តារទិន្នន័យដើមឡើងវិញ', 'សកម្មភាពនេះនឹងលុបសំណួរដែលអ្នកបានបញ្ចូល ហើយត្រឡប់ទៅរកមេរៀនគំរូដើមវិញ។ តើអ្នកយល់ព្រមទេ?', () => {
+                state.questions = [...DEFAULT_QUESTIONS];
+                state.mistakes = [];
+                state.stats = { totalCorrect: 0, totalAttempted: 0 };
+                saveState();
+                renderQuestionBank();
+                showToast('បានស្តារទិន្នន័យដើមឡើងវិញរួចរាល់!', 'success');
+            });
+        }
+
+        // ==================== 9.5 FLOATING TIMER WIDGET LOGIC ====================
+        let floatTimerSeconds = 300;
+        let floatTimerInitialSeconds = 300;
+        let floatTimerInterval = null;
+        let floatTimerRunning = false;
+
+        function syncFloatingClock(seconds, labelText) {
+            if (floatTimerRunning) return; // Don't override if user manually runs standalone timer
+            floatTimerSeconds = Math.max(0, seconds);
+            if (labelText) {
+                document.getElementById('float-timer-label').textContent = labelText;
+            }
+            renderFloatClockText();
+        }
+
+        function renderFloatClockText() {
+            const mins = String(Math.floor(Math.max(0, floatTimerSeconds) / 60)).padStart(2, '0');
+            const secs = String(Math.max(0, floatTimerSeconds) % 60).padStart(2, '0');
+            const el = document.getElementById('float-timer-display');
+            if (el) {
+                el.textContent = `${mins}:${secs}`;
+                if (floatTimerSeconds <= 30 && floatTimerSeconds > 0 && floatTimerRunning) {
+                    el.classList.add('text-rose-600', 'animate-pulse');
+                } else {
+                    el.classList.remove('text-rose-600', 'animate-pulse');
+                }
+            }
+        }
+
+        function setQuickFloatMinutes(mins, customLabel = 'នាឡិកាកំណត់ម៉ោង') {
+            clearInterval(floatTimerInterval);
+            floatTimerRunning = false;
+            floatTimerInitialSeconds = mins * 60;
+            floatTimerSeconds = floatTimerInitialSeconds;
+            document.getElementById('float-custom-minutes').value = mins;
+            document.getElementById('float-timer-label').textContent = customLabel;
+            document.getElementById('float-play-icon').setAttribute('data-lucide', 'play');
+            lucide.createIcons();
+            renderFloatClockText();
+        }
+
+        function applyCustomFloatMinutes() {
+            const mins = Math.max(1, Math.min(240, parseInt(document.getElementById('float-custom-minutes').value, 10) || 5));
+            setQuickFloatMinutes(mins);
+            playSound('click');
+            showToast(`បានកំណត់នាឡិកាអណ្ដែត ${mins} នាទី!`, 'info');
+        }
+
+        function toggleFloatTimerRun() {
+            playSound('click');
+            const icon = document.getElementById('float-play-icon');
+            if (floatTimerRunning) {
+                clearInterval(floatTimerInterval);
+                floatTimerRunning = false;
+                icon.setAttribute('data-lucide', 'play');
+                lucide.createIcons();
+            } else {
+                if (floatTimerSeconds <= 0) {
+                    floatTimerSeconds = floatTimerInitialSeconds;
+                }
+                floatTimerRunning = true;
+                icon.setAttribute('data-lucide', 'pause');
+                lucide.createIcons();
+
+                floatTimerInterval = setInterval(() => {
+                    floatTimerSeconds--;
+                    renderFloatClockText();
+                    if (floatTimerSeconds <= 0) {
+                        clearInterval(floatTimerInterval);
+                        floatTimerRunning = false;
+                        icon.setAttribute('data-lucide', 'play');
+                        lucide.createIcons();
+                        playSound('finish');
+                        showToast('នាឡិកាអណ្ដែត៖ អស់ម៉ោងកំណត់ហើយ!', 'warning');
+                    }
+                }, 1000);
+            }
+        }
+
+        function resetFloatTimer() {
+            clearInterval(floatTimerInterval);
+            floatTimerRunning = false;
+            floatTimerSeconds = floatTimerInitialSeconds;
+            document.getElementById('float-play-icon').setAttribute('data-lucide', 'play');
+            lucide.createIcons();
+            renderFloatClockText();
+            playSound('click');
+        }
+
+        function toggleFloatTimerSettings() {
+            document.getElementById('float-timer-settings').classList.toggle('hidden');
+            playSound('click');
+        }
+
+        function toggleFloatTimerMinimize() {
+            const body = document.getElementById('floating-timer-body');
+            const icon = document.getElementById('float-min-icon');
+            body.classList.toggle('hidden');
+            icon.setAttribute('data-lucide', body.classList.contains('hidden') ? 'maximize-2' : 'minus');
+            lucide.createIcons();
+        }
+
+        function toggleFloatingWidgetVisibility() {
+            const widget = document.getElementById('floating-timer-widget');
+            widget.classList.toggle('hidden');
+            playSound('click');
+        }
+
+        function initDraggableFloatingTimer() {
+            const widget = document.getElementById('floating-timer-widget');
+            const header = document.getElementById('floating-timer-header');
+            let isDragging = false;
+            let offsetX = 0, offsetY = 0;
+
+            const onStart = (clientX, clientY) => {
+                isDragging = true;
+                const rect = widget.getBoundingClientRect();
+                offsetX = clientX - rect.left;
+                offsetY = clientY - rect.top;
+                widget.style.bottom = 'auto';
+                widget.style.right = 'auto';
+                widget.style.left = rect.left + 'px';
+                widget.style.top = rect.top + 'px';
+            };
+
+            const onMove = (clientX, clientY) => {
+                if (!isDragging) return;
+                const maxX = window.innerWidth - widget.offsetWidth;
+                const maxY = window.innerHeight - widget.offsetHeight;
+                const nextX = Math.max(0, Math.min(maxX, clientX - offsetX));
+                const nextY = Math.max(0, Math.min(maxY, clientY - offsetY));
+                widget.style.left = nextX + 'px';
+                widget.style.top = nextY + 'px';
+            };
+
+            const onEnd = () => { isDragging = false; };
+
+            header.addEventListener('mousedown', (e) => onStart(e.clientX, e.clientY));
+            window.addEventListener('mousemove', (e) => onMove(e.clientX, e.clientY));
+            window.addEventListener('mouseup', onEnd);
+
+            header.addEventListener('touchstart', (e) => {
+                const t = e.touches[0];
+                onStart(t.clientX, t.clientY);
+            }, { passive: true });
+            window.addEventListener('touchmove', (e) => {
+                if (!isDragging) return;
+                const t = e.touches[0];
+                onMove(t.clientX, t.clientY);
+            }, { passive: true });
+            window.addEventListener('touchend', onEnd);
+        }
+
+        // ==================== 10. INITIALIZATION ====================
+        window.onload = function() {
+            loadState();
+            applyTheme();
+            initCanvas();
+            initDraggableFloatingTimer();
+            updateDashboardUI();
+
+            // Set initial sound icon
+            document.getElementById('icon-sound').setAttribute('data-lucide', state.soundEnabled ? 'volume-2' : 'volume-x');
+            lucide.createIcons();
+        };
+    </script>
+</body>
+</html>

@@ -1,0 +1,397 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Flame,
+  Play,
+  XCircle,
+} from 'lucide-react';
+import type { Category, Question, QuestionStatus, ToastKind } from '../types/exam';
+import { clampMinutes, filterQuestions, getUniqueSubjects } from '../utils/examLogic';
+import type { SoundEffect } from '../utils/sound';
+
+interface McqPracticeViewProps {
+  questions: Question[];
+  categories: Category[];
+  overrideSession: { questions: Question[]; token: number } | null;
+  onClearOverride: () => void;
+  onRecordAnswer: (questionId: string, isCorrect: boolean) => void;
+  onStartTimer: (minutes: number, label: string) => void;
+  onPauseTimer: () => void;
+  onPlaySound: (effect: SoundEffect) => void;
+  onNotify: (message: string, kind: ToastKind) => void;
+  onFinishModal: (score: number, total: number, onConfirm: () => void) => void;
+}
+
+const KHMER_LABELS = ['ក', 'ខ', 'គ', 'ឃ', 'ង'];
+
+export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
+  questions,
+  categories,
+  overrideSession,
+  onClearOverride,
+  onRecordAnswer,
+  onStartTimer,
+  onPauseTimer,
+  onPlaySound,
+  onNotify,
+  onFinishModal,
+}) => {
+  // Setup filters
+  const [subject, setSubject] = useState<string>('all');
+  const [categoryId, setCategoryId] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
+  const [countInput, setCountInput] = useState<string>('10');
+  const [minutesInput, setMinutesInput] = useState<string>('15');
+
+  // Active session state
+  const [sessionQuestions, setSessionQuestions] = useState<Question[] | null>(null);
+  const [currentIndex, setCurrentIndex] = useState<number>(0);
+  const [streak, setStreak] = useState<number>(0);
+  const [score, setScore] = useState<number>(0);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  const subjects = getUniqueSubjects(questions);
+
+  // Launch custom MCQ session when coming from Mistakes Review
+  useEffect(() => {
+    if (!overrideSession || overrideSession.questions.length === 0) return;
+    const mins = clampMinutes(minutesInput, 15, 180);
+    setSessionQuestions(overrideSession.questions);
+    setCurrentIndex(0);
+    setStreak(0);
+    setScore(0);
+    setSelectedIdx(null);
+    onStartTimer(mins, 'ហ្វឹកហាត់ MCQ');
+  }, [overrideSession]);
+
+  const handleStart = () => {
+    const count = Math.max(1, Math.min(100, parseInt(countInput, 10) || 10));
+    const mins = clampMinutes(minutesInput, 15, 180);
+    const filtered = filterQuestions(questions, {
+      type: 'mcq',
+      subject,
+      categoryId,
+      status: statusFilter,
+      count,
+    });
+
+    if (filtered.length === 0) {
+      onNotify('រកមិនឃើញសំណួរពហុជ្រើសរើសតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+      return;
+    }
+
+    onClearOverride();
+    setSessionQuestions(filtered);
+    setCurrentIndex(0);
+    setStreak(0);
+    setScore(0);
+    setSelectedIdx(null);
+    onStartTimer(mins, 'ហ្វឹកហាត់ MCQ');
+  };
+
+  const handleExit = () => {
+    onPauseTimer();
+    onClearOverride();
+    setSessionQuestions(null);
+    setSelectedIdx(null);
+  };
+
+  const handleSelectOption = (idx: number) => {
+    if (!sessionQuestions || selectedIdx !== null) return;
+    const currentQ = sessionQuestions[currentIndex];
+    const isCorrect = idx === currentQ.correctIndex;
+
+    setSelectedIdx(idx);
+    onRecordAnswer(currentQ.id, isCorrect);
+
+    if (isCorrect) {
+      onPlaySound('correct');
+      setStreak((prev) => prev + 1);
+      setScore((prev) => prev + 10);
+    } else {
+      onPlaySound('wrong');
+      setStreak(0);
+    }
+  };
+
+  const handleNext = () => {
+    if (!sessionQuestions) return;
+    if (currentIndex < sessionQuestions.length - 1) {
+      setCurrentIndex((prev) => prev + 1);
+      setSelectedIdx(null);
+    } else {
+      onPauseTimer();
+      onPlaySound('finish');
+      onFinishModal(score, sessionQuestions.length, handleExit);
+    }
+  };
+
+  if (!sessionQuestions) {
+    return (
+      <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+        <div className="flex items-center gap-3 mb-6">
+          <div className="p-3 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
+            <CheckCircle2 className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-xl font-bold">
+              កំណត់ការហ្វឹកហាត់សំណួរពហុជ្រើសរើស (MCQ)
+            </h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              ជ្រើសរើសលក្ខខណ្ឌខាងក្រោម ម៉ោងនឹងមិនទាន់ដើរទេ រហូតដល់អ្នកចុចចាប់ផ្តើម
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+          <div>
+            <label htmlFor="mcq-subject" className="block text-sm font-semibold mb-1.5">
+              មុខវិជ្ជា
+            </label>
+            <select
+              id="mcq-subject"
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            >
+              <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
+              {subjects.map((sub) => (
+                <option key={sub} value={sub}>
+                  {sub}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="mcq-category" className="block text-sm font-semibold mb-1.5">
+              ប្រភេទវិញ្ញាសា
+            </label>
+            <select
+              id="mcq-category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            >
+              <option value="all">គ្រប់ប្រភេទវិញ្ញាសា</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="mcq-status" className="block text-sm font-semibold mb-1.5">
+              ស្ថានភាពសិក្សា
+            </label>
+            <select
+              id="mcq-status"
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as QuestionStatus | 'all')
+              }
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            >
+              <option value="all">ទាំងអស់ (All)</option>
+              <option value="unlearned">មិនទាន់បានរៀន</option>
+              <option value="learned">បានរៀនរួច</option>
+              <option value="review">ត្រូវរំលឹកឡើងវិញ</option>
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mcq-count" className="block text-sm font-semibold mb-1.5">
+                ចំនួនសំណួរ
+              </label>
+              <input
+                id="mcq-count"
+                type="number"
+                min={1}
+                max={100}
+                value={countInput}
+                onChange={(e) => setCountInput(e.target.value)}
+                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="mcq-minutes" className="block text-sm font-semibold mb-1.5">
+                កំណត់នាទី
+              </label>
+              <input
+                id="mcq-minutes"
+                type="number"
+                min={1}
+                max={180}
+                value={minutesInput}
+                onChange={(e) => setMinutesInput(e.target.value)}
+                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleStart}
+          className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+        >
+          <Play className="w-5 h-5 fill-current" />
+          <span>ចាប់ផ្តើមហ្វឹកហាត់ឥឡូវនេះ</span>
+        </button>
+      </div>
+    );
+  }
+
+  const currentQ = sessionQuestions[currentIndex];
+  const total = sessionQuestions.length;
+  const catName =
+    categories.find((c) => c.id === currentQ.categoryId)?.name || 'ទូទៅ';
+  const hasAnswered = selectedIdx !== null;
+  const isCorrect = hasAnswered && selectedIdx === currentQ.correctIndex;
+
+  return (
+    <div className="max-w-3xl mx-auto space-y-4">
+      {/* Top Progress & Streak Bar */}
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={handleExit}
+            title="ចាកចេញ"
+            aria-label="ត្រឡប់ទៅផ្ទាំងកំណត់"
+            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300"
+          >
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div>
+            <span className="font-bold text-sm">
+              សំណួរទី {currentIndex + 1} / {total}
+            </span>
+            <div className="w-32 sm:w-48 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden mt-1">
+              <div
+                className="h-full bg-blue-600 transition-all duration-300"
+                style={{ width: `${((currentIndex + 1) / total) * 100}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <div className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-sm font-bold flex items-center gap-1.5 tabular-nums">
+            <Flame className="w-4 h-4 fill-current" />
+            <span>Streak: {streak}</span>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm font-bold tabular-nums">
+            ពិន្ទុ: {score}
+          </div>
+        </div>
+      </div>
+
+      {/* Question Card */}
+      <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-xs font-semibold">
+            {currentQ.subject}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium">
+            {catName}
+          </span>
+        </div>
+
+        <h3 className="text-lg sm:text-xl font-bold leading-relaxed mb-6">
+          {currentQ.question}
+        </h3>
+
+        {/* Options List */}
+        <div className="space-y-3">
+          {currentQ.options.map((opt, idx) => {
+            let optStyle =
+              'border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-500 bg-slate-50/50 dark:bg-slate-800/50';
+            if (hasAnswered) {
+              if (idx === currentQ.correctIndex) {
+                optStyle =
+                  'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-200';
+              } else if (idx === selectedIdx) {
+                optStyle =
+                  'border-rose-500 bg-rose-50 dark:bg-rose-900/30 text-rose-800 dark:text-rose-200';
+              } else {
+                optStyle =
+                  'border-slate-200 dark:border-slate-700 opacity-60 bg-slate-50/40 dark:bg-slate-800/40';
+              }
+            }
+
+            return (
+              <button
+                key={idx}
+                type="button"
+                disabled={hasAnswered}
+                onClick={() => handleSelectOption(idx)}
+                className={`w-full p-4 rounded-2xl border-2 text-left flex items-center gap-3.5 transition ${optStyle}`}
+              >
+                <span className="w-8 h-8 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center font-bold text-sm shrink-0">
+                  {KHMER_LABELS[idx] || idx + 1}
+                </span>
+                <span className="text-sm sm:text-base font-medium flex-1">{opt}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Instant Explanation Box */}
+        {hasAnswered && (
+          <div className="mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600">
+            <div className="flex items-center gap-2 font-bold text-sm mb-1.5">
+              {isCorrect ? (
+                <>
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    ចម្លើយត្រឹមត្រូវ! អស្ចារ្យណាស់!
+                  </span>
+                </>
+              ) : (
+                <>
+                  <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+                  <span className="text-rose-600 dark:text-rose-400">
+                    មិនត្រឹមត្រូវទេ! សំណួរនេះត្រូវបានកត់ត្រាទុកសម្រាប់រំលឹកឡើងវិញ។
+                  </span>
+                </>
+              )}
+            </div>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+              {currentQ.explanation || 'មិនមានការពន្យល់បន្ថែមទេ។'}
+            </p>
+          </div>
+        )}
+
+        {/* Next Button */}
+        {hasAnswered && (
+          <div className="mt-6 flex justify-end">
+            <button
+              type="button"
+              onClick={handleNext}
+              className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow transition flex items-center gap-2"
+            >
+              {currentIndex < total - 1 ? (
+                <>
+                  <span>សំណួរបន្ទាប់</span>
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              ) : (
+                <>
+                  <span>បញ្ចប់ការហ្វឹកហាត់</span>
+                  <Check className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

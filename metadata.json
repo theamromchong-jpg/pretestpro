@@ -1,0 +1,6 @@
+{
+  "name": "ត្រៀមប្រឡងឆ្លាតវៃ - Smart Exam Prep",
+  "description": "កម្មវិធីសិក្សា និងត្រៀមប្រឡងឆ្លាតវៃ៖ ហ្វឹកហាត់ពហុជ្រើសរើស សរសេរតាមប៊ិកលើក្ដារគូស ប្រឡងកំណត់ម៉ោង និងរំលឹកសំណួរខុស។",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,130 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Kantumruy Pro", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  code,
+  kbd,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(156, 163, 175, 0.5);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(107, 114, 128, 0.8);
+}
+
+/* Canvas Paper Backgrounds */
+.paper-blank {
+  background-color: #ffffff;
+}
+
+.paper-lined {
+  background-color: #ffffff;
+  background-image: linear-gradient(#e2e8f0 1px, transparent 1px);
+  background-size: 100% 32px;
+}
+
+.paper-grid {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+    linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.paper-dotted {
+  background-color: #ffffff;
+  background-image: radial-gradient(#cbd5e1 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
+}
+
+.paper-exam {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, transparent 48px, #0f172a 48px, #0f172a 50px, transparent 50px),
+    linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+  background-size: 100% 100%, 100% 30px;
+  background-position: 0 0, 0 28px;
+}
+
+/* Dark Mode Canvas Paper */
+.dark .paper-blank {
+  background-color: #1e293b;
+}
+
+.dark .paper-lined {
+  background-color: #1e293b;
+  background-image: linear-gradient(#334155 1px, transparent 1px);
+  background-size: 100% 32px;
+}
+
+.dark .paper-grid {
+  background-color: #1e293b;
+  background-image:
+    linear-gradient(to right, #334155 1px, transparent 1px),
+    linear-gradient(to bottom, #334155 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .paper-dotted {
+  background-color: #1e293b;
+  background-image: radial-gradient(#475569 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
+}
+
+.dark .paper-exam {
+  background-color: #1e293b;
+  background-image:
+    linear-gradient(to right, transparent 48px, #94a3b8 48px, #94a3b8 50px, transparent 50px),
+    linear-gradient(to bottom, #334155 1px, transparent 1px);
+  background-size: 100% 100%, 100% 30px;
+  background-position: 0 0, 0 28px;
+}
+
+/* Prevent touch scrolling on canvas */
+canvas.drawing-surface {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

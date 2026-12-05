@@ -1,0 +1,220 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildAIPrompt,
+  buildExcelExportRows,
+  calculateAccuracy,
+  clampMinutes,
+  evaluateMathExpression,
+  evaluateMathFunc,
+  filterQuestions,
+  formatClock,
+  getUniqueSubjects,
+  isDuplicateQuestion,
+  parseAIQuestionsJson,
+  parseExcelQuestionRows,
+  scoreMixedExam,
+  validateQuestionInput,
+} from './examLogic';
+import type { Category, Question } from '../types/exam';
+
+const SAMPLE_CATEGORIES: Category[] = [
+  { id: 'cat_1', name: 'បាក់ឌុប' },
+  { id: 'cat_2', name: 'គ្រូបង្រៀន' },
+];
+
+const SAMPLE_QUESTIONS: Question[] = [
+  {
+    id: 'q1',
+    type: 'mcq',
+    subject: 'គណិតវិទ្យា',
+    categoryId: 'cat_1',
+    question: '1 + 1 = ?',
+    options: ['1', '2', '3', '4'],
+    correctIndex: 1,
+    explanation: 'ស្មើ 2',
+    status: 'unlearned',
+    attempts: 0,
+    correctCount: 0,
+  },
+  {
+    id: 'q2',
+    type: 'mcq',
+    subject: 'រូបវិទ្យា',
+    categoryId: 'cat_2',
+    question: 'ខ្នាតកម្លាំង?',
+    options: ['Joule', 'Newton', 'Watt', 'Pascal'],
+    correctIndex: 1,
+    explanation: 'Newton',
+    status: 'review',
+    attempts: 1,
+    correctCount: 0,
+  },
+  {
+    id: 'q3',
+    type: 'essay',
+    subject: 'ធរណីមាត្រ',
+    categoryId: 'cat_1',
+    question: 'សង់ត្រីកោណ ABC',
+    options: [],
+    correctIndex: -1,
+    explanation: 'ប្រើដែកឈាន',
+    status: 'learned',
+    attempts: 1,
+    correctCount: 1,
+  },
+];
+
+test('formatClock & clampMinutes & calculateAccuracy work reliably', () => {
+  assert.equal(formatClock(900), '15:00');
+  assert.equal(formatClock(65), '01:05');
+  assert.equal(formatClock(-5), '00:00');
+  assert.equal(clampMinutes('25'), 25);
+  assert.equal(clampMinutes('0', 15), 15);
+  assert.equal(clampMinutes('999', 15, 180), 180);
+  assert.equal(calculateAccuracy(0, 0), 0);
+  assert.equal(calculateAccuracy(3, 4), 75);
+});
+
+test('filterQuestions filters by type, subject, categoryId, status and caps count', () => {
+  const onlyMcq = filterQuestions(SAMPLE_QUESTIONS, { type: 'mcq', count: 10 });
+  assert.equal(onlyMcq.length, 2);
+
+  const onlyCat1Essay = filterQuestions(SAMPLE_QUESTIONS, {
+    type: 'essay',
+    categoryId: 'cat_1',
+    status: 'learned',
+    count: 5,
+  });
+  assert.equal(onlyCat1Essay.length, 1);
+  assert.equal(onlyCat1Essay[0].id, 'q3');
+
+  const onlyReview = filterQuestions(SAMPLE_QUESTIONS, {
+    status: 'review',
+    count: 5,
+  });
+  assert.equal(onlyReview.length, 1);
+  assert.equal(onlyReview[0].id, 'q2');
+});
+
+test('isDuplicateQuestion normalizes whitespace and casing', () => {
+  assert.equal(isDuplicateQuestion(SAMPLE_QUESTIONS, '  1 + 1   = ? '), true);
+  assert.equal(isDuplicateQuestion(SAMPLE_QUESTIONS, '2 + 2 = ?'), false);
+});
+
+test('scoreMixedExam evaluates both MCQ and Essay responses cleanly', () => {
+  const summary = scoreMixedExam(SAMPLE_QUESTIONS, {
+    q1: 1, // correct MCQ
+    q2: 0, // wrong MCQ
+    q3: 'បានសង់តាមជំហាន', // non-empty Essay
+  });
+  assert.equal(summary.totalQuestions, 3);
+  assert.equal(summary.correctCount, 2);
+  assert.equal(summary.wrongCount, 1);
+  assert.equal(summary.percentage, 67);
+});
+
+test('buildAIPrompt & parseAIQuestionsJson strip markdown fences and deduplicate', () => {
+  const prompt = buildAIPrompt({
+    subject: 'គណិតវិទ្យា',
+    topic: 'លីមីត',
+    count: 3,
+    qtype: 'mcq',
+  });
+  assert.match(prompt, /គណិតវិទ្យា/);
+  assert.match(prompt, /លីមីត/);
+
+  const rawJson = `\`\`\`json
+  [
+    {"type":"mcq","subject":"គណិតវិទ្យា","question":"1 + 1 = ?","options":["1","2","3","4"],"correctIndex":1},
+    {"type":"mcq","subject":"គណិតវិទ្យា","question":"2 + 3 = ?","options":["4","5","6","7"],"correctIndex":1,"explanation":"2+3=5"}
+  ]
+  \`\`\``;
+
+  const parsed = parseAIQuestionsJson(rawJson, 'គណិតវិទ្យា', 'cat_1', SAMPLE_QUESTIONS, 1000);
+  assert.equal(parsed.added.length, 1);
+  assert.equal(parsed.duplicateCount, 1);
+  assert.equal(parsed.added[0].question, '2 + 3 = ?');
+  assert.equal(parsed.added[0].categoryId, 'cat_1');
+});
+
+test('buildExcelExportRows & parseExcelQuestionRows roundtrip and auto-create categories', () => {
+  const rows = buildExcelExportRows(SAMPLE_QUESTIONS, SAMPLE_CATEGORIES);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].Category, 'បាក់ឌុប');
+
+  const imported = parseExcelQuestionRows(
+    [
+      {
+        Type: 'mcq',
+        Subject: 'គីមីវិទ្យា',
+        Category: 'វិញ្ញាសាថ្មី',
+        Question: 'H2O ជាអ្វី?',
+        OptionA: 'អាស៊ីត',
+        OptionB: 'ទឹក',
+        OptionC: 'អំបិល',
+        OptionD: 'បាស',
+        CorrectIndex: 1,
+      },
+      {
+        Type: 'mcq',
+        Subject: 'គណិតវិទ្យា',
+        Category: 'បាក់ឌុប',
+        Question: '1   +   1 = ?',
+      },
+    ],
+    SAMPLE_QUESTIONS,
+    SAMPLE_CATEGORIES,
+    2000
+  );
+
+  assert.equal(imported.addedQuestions.length, 1);
+  assert.equal(imported.duplicateCount, 1);
+  assert.equal(imported.addedCategories.length, 1);
+  assert.equal(imported.addedCategories[0].name, 'វិញ្ញាសាថ្មី');
+});
+
+test('evaluateMathExpression & evaluateMathFunc compute arithmetic and trig safely without eval', () => {
+  assert.equal(evaluateMathExpression('2 + 3 * 4'), 14);
+  assert.equal(evaluateMathExpression('(2 + 3) * 4'), 20);
+  assert.equal(evaluateMathExpression('-5 + 12 / 3'), -1);
+  assert.equal(evaluateMathExpression('10 % 3'), 1);
+  assert.equal(evaluateMathFunc('sin', '30').result, 0.5);
+  assert.equal(evaluateMathFunc('cos', '60').result, 0.5);
+  assert.equal(evaluateMathFunc('sqrt', '81').result, 9);
+  assert.equal(evaluateMathFunc('sq', '7').result, 49);
+  assert.equal(evaluateMathFunc('log', '100').result, 2);
+  assert.throws(() => evaluateMathExpression('5 / 0'));
+  assert.throws(() => evaluateMathExpression('process.exit()'));
+});
+
+test('validateQuestionInput & getUniqueSubjects validate cleanly', () => {
+  assert.ok(
+    validateQuestionInput({
+      type: 'mcq',
+      subject: 'Math',
+      categoryId: 'cat_1',
+      question: '',
+      options: ['a', 'b', 'c', 'd'],
+      correctIndex: 0,
+      explanation: '',
+    })
+  );
+  assert.equal(
+    validateQuestionInput({
+      type: 'essay',
+      subject: 'គណិតវិទ្យា',
+      categoryId: 'cat_1',
+      question: 'ដោះស្រាយសមីការ',
+      options: ['', '', '', ''],
+      correctIndex: -1,
+      explanation: 'ចម្លើយគំរូ',
+    }),
+    null
+  );
+  assert.deepEqual(getUniqueSubjects(SAMPLE_QUESTIONS), [
+    'គណិតវិទ្យា',
+    'រូបវិទ្យា',
+    'ធរណីមាត្រ',
+  ]);
+});

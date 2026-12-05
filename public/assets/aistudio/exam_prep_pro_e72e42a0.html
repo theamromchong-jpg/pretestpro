@@ -1,0 +1,2908 @@
+<!DOCTYPE html>
+<html lang="km" class="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>កម្មវិធីហ្វឹកហាត់ត្រៀមប្រឡង - Exam Prep Pro</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Kantumruy Pro & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Kantumruy+Pro:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- SheetJS for Excel Export/Import -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <!-- Tone.js for Sound Effects -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['"Kantumruy Pro"', 'Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        primary: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Kantumruy Pro', 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            overscroll-behavior-y: contain;
+        }
+        /* Custom Scrollbar */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(156, 163, 175, 0.5);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(107, 114, 128, 0.8);
+        }
+
+        /* Canvas Paper Backgrounds */
+        .paper-blank {
+            background-color: #ffffff;
+        }
+        .paper-lined {
+            background-color: #ffffff;
+            background-image: linear-gradient(#e2e8f0 1px, transparent 1px);
+            background-size: 100% 32px;
+        }
+        .paper-grid {
+            background-color: #ffffff;
+            background-image: 
+                linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+                linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+        .paper-dotted {
+            background-color: #ffffff;
+            background-image: radial-gradient(#cbd5e1 1.5px, transparent 1.5px);
+            background-size: 20px 20px;
+        }
+        /* Standard Exam Paper (Margin Line + Horizontal Lines) */
+        .paper-exam {
+            background-color: #ffffff;
+            background-image: 
+                linear-gradient(to right, transparent 48px, #0f172a 48px, #0f172a 50px, transparent 50px),
+                linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+            background-size: 100% 100%, 100% 30px;
+            background-position: 0 0, 0 28px;
+        }
+
+        /* Dark Mode Canvas Paper */
+        .dark .paper-blank { background-color: #1e293b; }
+        .dark .paper-lined {
+            background-color: #1e293b;
+            background-image: linear-gradient(#334155 1px, transparent 1px);
+            background-size: 100% 32px;
+        }
+        .dark .paper-grid {
+            background-color: #1e293b;
+            background-image: 
+                linear-gradient(to right, #334155 1px, transparent 1px),
+                linear-gradient(to bottom, #334155 1px, transparent 1px);
+            background-size: 24px 24px;
+        }
+        .dark .paper-dotted {
+            background-color: #1e293b;
+            background-image: radial-gradient(#475569 1.5px, transparent 1.5px);
+            background-size: 20px 20px;
+        }
+        .dark .paper-exam {
+            background-color: #1e293b;
+            background-image: 
+                linear-gradient(to right, transparent 48px, #94a3b8 48px, #94a3b8 50px, transparent 50px),
+                linear-gradient(to bottom, #334155 1px, transparent 1px);
+            background-size: 100% 100%, 100% 30px;
+            background-position: 0 0, 0 28px;
+        }
+
+        /* Prevent touch scrolling on canvas */
+        canvas.drawing-surface {
+            touch-action: none;
+            cursor: crosshair;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+    <!-- Custom Modal Container -->
+    <div id="custom-modal" class="fixed inset-0 z-50 hidden bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-white dark:bg-slate-800 rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 dark:border-slate-700 transform transition-all">
+            <div class="flex items-center gap-3 mb-4">
+                <div id="modal-icon" class="p-2.5 rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
+                    <i data-lucide="info" class="w-6 h-6"></i>
+                </div>
+                <h3 id="modal-title" class="text-lg font-bold">ចំណងជើង</h3>
+            </div>
+            <p id="modal-message" class="text-slate-600 dark:text-slate-300 text-sm leading-relaxed mb-6">ខ្លឹមសារ</p>
+            <div id="modal-actions" class="flex justify-end gap-3">
+                <button id="modal-cancel" class="px-4 py-2 rounded-xl text-sm font-medium bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 transition">បោះបង់</button>
+                <button id="modal-confirm" class="px-4 py-2 rounded-xl text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition">យល់ព្រម</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Draggable Timer -->
+    <div id="floating-timer" class="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-40 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl select-none transition-shadow">
+        <!-- Drag Handle & Header -->
+        <div id="timer-drag-handle" class="flex items-center justify-between px-3.5 py-2 bg-slate-100/80 dark:bg-slate-700/80 rounded-t-2xl cursor-move border-b border-slate-200 dark:border-slate-600">
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                <i data-lucide="grip-horizontal" class="w-4 h-4 text-slate-400"></i>
+                <span id="timer-mode-label">នាឡិកាកំណត់ម៉ោង</span>
+            </div>
+            <button onclick="toggleTimerMinimize()" class="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg text-slate-500 dark:text-slate-300" title="បង្រួម/ពង្រីក">
+                <i id="timer-min-icon" data-lucide="minimize-2" class="w-3.5 h-3.5"></i>
+            </button>
+        </div>
+        <!-- Timer Body -->
+        <div id="timer-body" class="p-3.5 flex flex-col items-center">
+            <div id="timer-display" class="text-3xl font-bold font-mono tracking-wider text-blue-600 dark:text-blue-400 my-1">
+                15:00
+            </div>
+            <div id="timer-controls" class="flex items-center gap-2 mt-2">
+                <button onclick="toggleTimer()" id="timer-start-btn" class="p-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition" title="ចាប់ផ្តើម / ផ្អាក">
+                    <i data-lucide="play" class="w-4 h-4"></i>
+                </button>
+                <button onclick="resetTimer()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition" title="កំណត់ឡើងវិញ">
+                    <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                </button>
+                <div class="flex items-center bg-slate-100 dark:bg-slate-700 rounded-xl px-2 py-1">
+                    <input type="number" id="timer-custom-mins" value="15" min="1" max="180" class="w-10 bg-transparent text-center text-sm font-semibold focus:outline-none" onchange="setCustomTimer(this.value)">
+                    <span class="text-xs text-slate-500 dark:text-slate-400">នាទី</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Floating Draggable Scientific Calculator -->
+    <div id="floating-calculator" class="hidden fixed top-24 left-4 sm:left-10 z-40 w-72 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl select-none">
+        <div id="calc-drag-handle" class="flex items-center justify-between px-3.5 py-2 bg-slate-100/90 dark:bg-slate-700/90 rounded-t-2xl cursor-move border-b border-slate-200 dark:border-slate-600">
+            <div class="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                <i data-lucide="calculator" class="w-4 h-4 text-blue-600"></i>
+                <span>ម៉ាស៊ីនគិតលេខ</span>
+            </div>
+            <button onclick="toggleCalculator()" class="p-1 hover:bg-slate-200 dark:hover:bg-slate-600 rounded-lg text-slate-500">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+        <div class="p-3 space-y-2.5">
+            <div class="bg-slate-100 dark:bg-slate-900 p-2.5 rounded-xl text-right border border-slate-200 dark:border-slate-700">
+                <div id="calc-history" class="text-[11px] text-slate-400 h-4 overflow-hidden font-mono"></div>
+                <input type="text" id="calc-display" value="0" readonly class="w-full bg-transparent text-right text-xl font-bold font-mono outline-none text-slate-800 dark:text-white">
+            </div>
+            <!-- Scientific Row -->
+            <div class="grid grid-cols-5 gap-1 text-xs font-semibold">
+                <button onclick="calcFunc('sin')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">sin</button>
+                <button onclick="calcFunc('cos')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">cos</button>
+                <button onclick="calcFunc('tan')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">tan</button>
+                <button onclick="calcFunc('sqrt')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">√</button>
+                <button onclick="calcFunc('sq')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">x²</button>
+                <button onclick="calcInput('(')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">(</button>
+                <button onclick="calcInput(')')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">)</button>
+                <button onclick="calcInput('Math.PI')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">π</button>
+                <button onclick="calcFunc('log')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">log</button>
+                <button onclick="calcFunc('ln')" class="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-blue-100 dark:hover:bg-slate-600">ln</button>
+            </div>
+            <!-- Main Keypad -->
+            <div class="grid grid-cols-4 gap-1.5 text-sm font-bold">
+                <button onclick="calcClear()" class="p-2.5 rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400">AC</button>
+                <button onclick="calcBackspace()" class="p-2.5 rounded-xl bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">⌫</button>
+                <button onclick="calcInput('%')" class="p-2.5 rounded-xl bg-slate-200 dark:bg-slate-700">%</button>
+                <button onclick="calcInput('/')" class="p-2.5 rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">÷</button>
+
+                <button onclick="calcInput('7')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">7</button>
+                <button onclick="calcInput('8')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">8</button>
+                <button onclick="calcInput('9')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">9</button>
+                <button onclick="calcInput('*')" class="p-2.5 rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">×</button>
+
+                <button onclick="calcInput('4')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">4</button>
+                <button onclick="calcInput('5')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">5</button>
+                <button onclick="calcInput('6')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">6</button>
+                <button onclick="calcInput('-')" class="p-2.5 rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">−</button>
+
+                <button onclick="calcInput('1')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">1</button>
+                <button onclick="calcInput('2')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">2</button>
+                <button onclick="calcInput('3')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">3</button>
+                <button onclick="calcInput('+')" class="p-2.5 rounded-xl bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">+</button>
+
+                <button onclick="calcInput('0')" class="col-span-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">0</button>
+                <button onclick="calcInput('.')" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/60 hover:bg-slate-100">.</button>
+                <button onclick="calcEvaluate()" class="p-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white">=</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Top Navigation Bar -->
+    <header class="sticky top-0 z-30 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-700">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+            <!-- Brand -->
+            <div class="flex items-center gap-3 cursor-pointer" onclick="switchTab('dashboard')">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md">
+                    <i data-lucide="graduation-cap" class="w-6 h-6"></i>
+                </div>
+                <div>
+                    <h1 class="font-bold text-base sm:text-lg leading-tight bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 bg-clip-text text-transparent">ត្រៀមប្រឡង Pro</h1>
+                    <p class="text-[11px] text-slate-500 dark:text-slate-400 hidden sm:block">ប្រព័ន្ធហ្វឹកហាត់ និងវាស់ស្ទង់សមត្ថភាព</p>
+                </div>
+            </div>
+
+            <!-- Desktop Navigation -->
+            <nav class="hidden lg:flex items-center gap-1 bg-slate-100 dark:bg-slate-900/60 p-1.5 rounded-2xl border border-slate-200/60 dark:border-slate-700/60">
+                <button onclick="switchTab('dashboard')" data-tab="dashboard" class="nav-btn active px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i> ទំព័រដើម
+                </button>
+                <button onclick="switchTab('mcq')" data-tab="mcq" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition">
+                    <i data-lucide="check-circle-2" class="w-4 h-4"></i> ពហុជ្រើសរើស
+                </button>
+                <button onclick="switchTab('pen')" data-tab="pen" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition">
+                    <i data-lucide="pen-tool" class="w-4 h-4"></i> សរសេរ & គូសវាស
+                </button>
+                <button onclick="switchTab('exam')" data-tab="exam" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition">
+                    <i data-lucide="file-clock" class="w-4 h-4"></i> ប្រឡងកំណត់ម៉ោង
+                </button>
+                <button onclick="switchTab('mistakes')" data-tab="mistakes" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition relative">
+                    <i data-lucide="alert-circle" class="w-4 h-4"></i> រំលឹកសំណួរខុស
+                    <span id="nav-mistake-badge" class="hidden bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
+                </button>
+                <button onclick="switchTab('bank')" data-tab="bank" class="nav-btn px-3.5 py-2 rounded-xl text-sm font-medium flex items-center gap-2 transition">
+                    <i data-lucide="database" class="w-4 h-4"></i> ឃ្លាំងសំណួរ & AI
+            <!-- Right Controls (Calculator, Sound & Theme) -->
+            <div class="flex items-center gap-2">
+                <button onclick="toggleCalculator()" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition" title="ម៉ាស៊ីនគិតលេខ">
+                    <i data-lucide="calculator" class="w-5 h-5"></i>
+                </button>
+                <button onclick="toggleSound()" id="sound-toggle-btn" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition" title="បិទ/បើកសំឡេង">
+                    <i id="sound-icon" data-lucide="volume-2" class="w-5 h-5"></i>
+                </button>
+                <button onclick="toggleTheme()" class="p-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition" title="ប្តូរពន្លឺ/ងងឹត">
+                    <i id="theme-icon" data-lucide="moon" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Mobile Bottom Navigation -->
+    <nav class="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-700 flex justify-around py-1.5 px-1">
+        <button onclick="switchTab('dashboard')" data-tab="dashboard" class="mob-nav-btn active flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-blue-600 dark:text-blue-400">
+            <i data-lucide="layout-dashboard" class="w-5 h-5 mb-0.5"></i> ទំព័រដើម
+        </button>
+        <button onclick="switchTab('mcq')" data-tab="mcq" class="mob-nav-btn flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <i data-lucide="check-circle-2" class="w-5 h-5 mb-0.5"></i> ពហុជ្រើសរើស
+        </button>
+        <button onclick="switchTab('pen')" data-tab="pen" class="mob-nav-btn flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <i data-lucide="pen-tool" class="w-5 h-5 mb-0.5"></i> សរសេរ
+        </button>
+        <button onclick="switchTab('exam')" data-tab="exam" class="mob-nav-btn flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <i data-lucide="file-clock" class="w-5 h-5 mb-0.5"></i> ប្រឡង
+        </button>
+        <button onclick="switchTab('mistakes')" data-tab="mistakes" class="mob-nav-btn flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-slate-500 dark:text-slate-400 relative">
+            <i data-lucide="alert-circle" class="w-5 h-5 mb-0.5"></i> រំលឹក
+            <span id="mob-mistake-badge" class="hidden absolute top-1 right-2 w-2 h-2 bg-rose-500 rounded-full"></span>
+        </button>
+        <button onclick="switchTab('bank')" data-tab="bank" class="mob-nav-btn flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <i data-lucide="database" class="w-5 h-5 mb-0.5"></i> ឃ្លាំង
+        </button>
+    </nav>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-10">
+
+        <!-- ==================== 1. DASHBOARD VIEW ==================== -->
+        <section id="view-dashboard" class="tab-view space-y-6">
+            <!-- Welcome Banner -->
+            <div class="bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-3xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+                <div class="relative z-10 max-w-2xl">
+                    <span class="inline-block px-3 py-1 rounded-full bg-white/20 backdrop-blur-sm text-xs font-semibold mb-3">សូមស្វាគមន៍មកកាន់ការសិក្សា!</span>
+                    <h2 class="text-2xl sm:text-3xl font-bold mb-2">ត្រៀមខ្លួនឱ្យរួចរាល់សម្រាប់ការប្រឡងរបស់អ្នក</h2>
+                    <p class="text-blue-100 text-sm sm:text-base mb-6">តាមដានវឌ្ឍនភាព ហ្វឹកហាត់សំណួរពហុជ្រើសរើស សរសេរសម្រាយបញ្ជាក់ និងប្រឡងសាកល្បងជាមួយប្រព័ន្ធវិភាគស្វ័យប្រវត្តិ។</p>
+                    <div class="flex flex-wrap gap-3">
+                        <button onclick="switchTab('mcq')" class="px-5 py-2.5 rounded-xl bg-white text-blue-600 font-semibold text-sm hover:bg-blue-50 shadow transition flex items-center gap-2">
+                            <i data-lucide="play" class="w-4 h-4"></i> ចាប់ផ្តើមហ្វឹកហាត់
+                        </button>
+                        <button onclick="switchTab('exam')" class="px-5 py-2.5 rounded-xl bg-blue-500/40 hover:bg-blue-500/60 border border-white/30 text-white font-semibold text-sm backdrop-blur-sm transition flex items-center gap-2">
+                            <i data-lucide="timer" class="w-4 h-4"></i> ប្រឡងសាកល្បង
+                        </button>
+                    </div>
+                </div>
+                <i data-lucide="award" class="w-48 h-48 text-white/10 absolute -right-6 -bottom-6 rotate-12 pointer-events-none"></i>
+            </div>
+
+            <!-- 4 Key Statistics Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <!-- Total Questions -->
+                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                        <i data-lucide="layers" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">សំណួរសរុបក្នុងឃ្លាំង</p>
+                        <h3 id="stat-total-questions" class="text-2xl font-bold mt-0.5">0</h3>
+                    </div>
+                </div>
+
+                <!-- Completed Questions -->
+                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                        <i data-lucide="check-square" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">សំណួរដែលបានធ្វើរួច</p>
+                        <h3 id="stat-completed-questions" class="text-2xl font-bold mt-0.5">0</h3>
+                    </div>
+                </div>
+
+                <!-- Accuracy Rate -->
+                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4">
+                    <div class="w-12 h-12 rounded-2xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                        <i data-lucide="target" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">ភាគរយភាពត្រឹមត្រូវ</p>
+                        <h3 id="stat-accuracy" class="text-2xl font-bold mt-0.5">0%</h3>
+                    </div>
+                </div>
+
+                <!-- Mistakes to Review -->
+                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center gap-4 cursor-pointer hover:border-rose-400 transition" onclick="switchTab('mistakes')">
+                    <div class="w-12 h-12 rounded-2xl bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                        <i data-lucide="refresh-cw" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">សំណួរត្រូវរំលឹកឡើងវិញ</p>
+                        <h3 id="stat-mistakes" class="text-2xl font-bold mt-0.5 text-rose-600 dark:text-rose-400">0</h3>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Subject Progress & Quick Actions -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Subject Breakdown -->
+                <div class="lg:col-span-2 bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <div class="flex items-center justify-between mb-4">
+                        <h3 class="font-bold text-lg flex items-center gap-2">
+                            <i data-lucide="bar-chart-3" class="w-5 h-5 text-blue-600"></i> វឌ្ឍនភាពតាមមុខវិជ្ជា
+                        </h3>
+                    </div>
+                    <div id="dashboard-subject-list" class="space-y-4">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <!-- Quick Tools Card -->
+                <div class="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+                    <div>
+                        <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                            <i data-lucide="sparkles" class="w-5 h-5 text-amber-500"></i> មុខងាររហ័ស
+                        </h3>
+                        <div class="space-y-3">
+                            <button onclick="switchTab('pen')" class="w-full p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-700/50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center gap-3 text-left transition">
+                                <div class="p-2 rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400">
+                                    <i data-lucide="pen-tool" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="font-semibold text-sm">ក្តារសរសេរ & ដែកឈាន</div>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400">គាំទ្រ Stylus Pen និងក្រឡាសៀវភៅ</div>
+                                </div>
+                            </button>
+                            <button onclick="switchTab('bank')" class="w-full p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-700/50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center gap-3 text-left transition">
+                                <div class="p-2 rounded-lg bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400">
+                                    <i data-lucide="bot" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="font-semibold text-sm">បង្កើតសំណួរជាមួយ AI</div>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400">ចម្លងគំរូ Prompt សម្រាប់ Gemini/ChatGPT</div>
+                                </div>
+                            </button>
+                            <button onclick="exportExcel()" class="w-full p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-700/50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center gap-3 text-left transition">
+                                <div class="p-2 rounded-lg bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
+                                    <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
+                                </div>
+                                <div>
+                                    <div class="font-semibold text-sm">បម្រុងទុកទិន្នន័យ (Excel)</div>
+                                    <div class="text-xs text-slate-500 dark:text-slate-400">នាំចេញសំណួរ និងស្ថិតិទាំងអស់</div>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 2. MCQ PRACTICE VIEW ==================== -->
+        <section id="view-mcq" class="tab-view hidden space-y-6">
+            <!-- Setup Panel -->
+            <div id="mcq-setup-panel" class="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="p-3 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
+                        <i data-lucide="check-circle-2" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-xl font-bold">កំណត់ការហ្វឹកហាត់សំណួរពហុជ្រើសរើស (MCQ)</h2>
+                        <p class="text-sm text-slate-500 dark:text-slate-400">ជ្រើសរើសលក្ខខណ្ឌខាងក្រោម ម៉ោងនឹងមិនទាន់ដើរទេ រហូតដល់អ្នកចុចចាប់ផ្តើម</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">មុខវិជ្ជា</label>
+                        <select id="mcq-subject" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ប្រភេទវិញ្ញាសា</label>
+                        <select id="mcq-category" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ស្ថានភាពសិក្សា</label>
+                        <select id="mcq-status" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                            <option value="all">ទាំងអស់ (All)</option>
+                            <option value="unlearned">មិនទាន់បានរៀន</option>
+                            <option value="learned">បានរៀនរួច</option>
+                            <option value="review">ត្រូវរំលឹកឡើងវិញ</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-sm font-semibold mb-1.5">ចំនួនសំណួរ</label>
+                            <input type="number" id="mcq-count" value="10" min="1" max="100" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold mb-1.5">កំណត់នាទី</label>
+                            <input type="number" id="mcq-minutes" value="15" min="1" max="180" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="startMCQPractice()" class="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2">
+                    <i data-lucide="play" class="w-5 h-5"></i> ចាប់ផ្តើមហ្វឹកហាត់ឥឡូវនេះ
+                </button>
+            </div>
+
+            <!-- Active MCQ Session -->
+            <div id="mcq-active-panel" class="hidden max-w-3xl mx-auto space-y-4">
+                <!-- Top Progress & Streak Bar -->
+                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
+                    <div class="flex items-center gap-3">
+                        <button onclick="exitMCQPractice()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300" title="ចាកចេញ">
+                            <i data-lucide="arrow-left" class="w-5 h-5"></i>
+                        </button>
+                        <div>
+                            <span id="mcq-progress-text" class="font-bold text-sm">សំណួរទី 1 / 10</span>
+                            <div class="w-32 sm:w-48 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden mt-1">
+                                <div id="mcq-progress-bar" class="h-full bg-blue-600 transition-all duration-300" style="width: 10%"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <div class="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-sm font-bold flex items-center gap-1.5">
+                            <i data-lucide="flame" class="w-4 h-4 fill-current"></i> Streak: <span id="mcq-streak">0</span>
+                        </div>
+                        <div class="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm font-bold">
+                            ពិន្ទុ: <span id="mcq-score">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Question Card -->
+                <div class="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                    <div class="flex items-center gap-2 mb-3">
+                        <span id="mcq-q-subject" class="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-xs font-semibold">មុខវិជ្ជា</span>
+                        <span id="mcq-q-category" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium">វិញ្ញាសា</span>
+                    </div>
+                    <h3 id="mcq-q-text" class="text-lg sm:text-xl font-bold leading-relaxed mb-6">ខ្លឹមសារសំណួរ...</h3>
+
+                    <!-- Options List -->
+                    <div id="mcq-options-container" class="space-y-3">
+                        <!-- Options injected here -->
+                    </div>
+
+                    <!-- Instant Explanation Box -->
+                    <div id="mcq-explanation-box" class="hidden mt-6 p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/60 border border-slate-200 dark:border-slate-600">
+                        <div class="flex items-center gap-2 font-bold text-sm mb-1.5" id="mcq-feedback-header">
+                            <!-- Correct / Incorrect header -->
+                        </div>
+                        <p id="mcq-explanation-text" class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed"></p>
+                    </div>
+
+                    <!-- Next Button -->
+                    <div class="mt-6 flex justify-end">
+                        <button id="mcq-next-btn" onclick="nextMCQQuestion()" class="hidden px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow transition flex items-center gap-2">
+                            សំណួរបន្ទាប់ <i data-lucide="arrow-right" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 3. PEN & DRAWING PRACTICE VIEW ==================== -->
+        <section id="view-pen" class="tab-view hidden space-y-4">
+            <!-- Setup Panel -->
+            <div id="pen-setup-panel" class="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="p-3 rounded-2xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
+                        <i data-lucide="pen-tool" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-xl font-bold">កំណត់ការហ្វឹកហាត់សរសេរតាមប៊ិក & គូសវាស</h2>
+                        <p class="text-sm text-slate-500 dark:text-slate-400">គាំទ្រការសរសេរលើ Tablet (Stylus Pen) និងឧបករណ៍ធរណីមាត្រ</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">មុខវិជ្ជា</label>
+                        <select id="pen-subject" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ប្រភេទវិញ្ញាសា</label>
+                        <select id="pen-category" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ស្ថានភាពលំហាត់</label>
+                        <select id="pen-status" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                            <option value="all">ទាំងអស់</option>
+                            <option value="unlearned">មិនទាន់បានធ្វើ</option>
+                            <option value="learned">បានធ្វើរួច</option>
+                            <option value="review">ត្រូវហាត់បន្ថែម</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-sm font-semibold mb-1.5">ចំនួនលំហាត់</label>
+                            <input type="number" id="pen-count" value="5" min="1" max="50" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-semibold mb-1.5">កំណត់នាទី</label>
+                            <input type="number" id="pen-minutes" value="30" min="1" max="180" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <button onclick="startPenPractice()" class="w-full py-3.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2">
+                    <i data-lucide="edit-3" class="w-5 h-5"></i> បើកក្តារសរសេរលំហាត់
+                </button>
+            </div>
+
+            <!-- Active Pen Workspace -->
+            <div id="pen-active-panel" class="hidden space-y-3">
+                <!-- Question Header -->
+                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-start gap-3">
+                        <button onclick="exitPenPractice()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 shrink-0 mt-0.5">
+                            <i data-lucide="arrow-left" class="w-5 h-5"></i>
+                        </button>
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <span id="pen-progress-text" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">លំហាត់ទី 1 / 5</span>
+                                <span id="pen-q-subject" class="text-xs text-slate-500">គណិតវិទ្យា</span>
+                            </div>
+                            <h3 id="pen-q-text" class="font-bold text-base sm:text-lg mt-1">ប្រធានលំហាត់...</h3>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <button onclick="toggleSampleSolution()" class="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 transition">
+                            <i data-lucide="eye" class="w-4 h-4"></i> អត្រាកំណែគំរូ
+                        </button>
+                        <button onclick="downloadCanvasPNG()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition">
+                            <i data-lucide="download" class="w-4 h-4"></i> PNG
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Sample Solution Drawer (Collapsible) -->
+                <div id="pen-solution-box" class="hidden bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 rounded-2xl">
+                    <h4 class="font-bold text-sm text-amber-800 dark:text-amber-300 mb-1 flex items-center gap-1.5">
+                        <i data-lucide="book-open-check" class="w-4 h-4"></i> អត្រាកំណែ និងដំណោះស្រាយគំរូ៖
+                    </h4>
+                    <p id="pen-solution-text" class="text-sm text-slate-700 dark:text-slate-200 whitespace-pre-line leading-relaxed"></p>
+                </div>
+
+                <!-- Drawing Toolbar -->
+                <div class="bg-white dark:bg-slate-800 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-sm">
+                    <!-- Tools -->
+                    <div class="flex flex-wrap items-center gap-1">
+                        <button onclick="setTool('pen')" data-tool="pen" class="tool-btn active p-2 rounded-xl bg-blue-600 text-white" title="ប៊ិក (Pen)">
+                            <i data-lucide="pen" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('pencil')" data-tool="pencil" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ខ្មៅដៃ (Pencil)">
+                            <i data-lucide="pencil" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('highlighter')" data-tool="highlighter" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ហាយឡាយ (Highlighter)">
+                            <i data-lucide="highlighter" class="w-4 h-4"></i>
+                        </button>
+                        <div class="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1"></div>
+                        <button onclick="setTool('line')" data-tool="line" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="បន្ទាត់ត្រង់">
+                            <i data-lucide="minus" class="w-4 h-4 -rotate-45"></i>
+                        </button>
+                        <button onclick="setTool('dashed')" data-tool="dashed" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="បន្ទាត់ដាច់ៗ">
+                            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('arrow')" data-tool="arrow" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ព្រួញ">
+                            <i data-lucide="arrow-up-right" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('rect')" data-tool="rect" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ប្រអប់ចតុកោណ">
+                            <i data-lucide="square" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('compass')" data-tool="compass" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ដែកឈានគូសរង្វង់ (Compass)">
+                            <i data-lucide="compass" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="setTool('parabola')" data-tool="parabola" class="tool-btn px-2.5 py-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-xs font-bold" title="គូសប៉ារ៉ាបូល (Parabola)">
+                            ∪ ប៉ារ៉ាបូល
+                        </button>
+                        <div class="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1"></div>
+                        <button onclick="toggleGeoOverlay('ruler')" id="btn-geo-ruler" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 text-xs font-bold flex items-center gap-1" title="បន្ទាត់ម៉ែត្រ (Ruler)">
+                            <i data-lucide="ruler" class="w-3.5 h-3.5"></i> បន្ទាត់ម៉ែត្រ
+                        </button>
+                        <button onclick="toggleGeoOverlay('setsquare')" id="btn-geo-setsquare" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 text-xs font-bold flex items-center gap-1" title="បន្ទាត់កែង (Set Square)">
+                            <i data-lucide="triangle" class="w-3.5 h-3.5"></i> បន្ទាត់កែង
+                        </button>
+                        <button onclick="toggleGeoOverlay('protractor')" id="btn-geo-protractor" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 text-xs font-bold flex items-center gap-1" title="រ៉ាប័រទ័រ (Protractor)">
+                            <i data-lucide="gauge" class="w-3.5 h-3.5"></i> រ៉ាប័រទ័រ
+                        </button>
+                        <div class="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1"></div>
+                        <button onclick="setTool('eraser')" data-tool="eraser" class="tool-btn p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700" title="ជ័រលុប (Eraser)">
+                            <i data-lucide="eraser" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="togglePalmRejection()" id="btn-palm-rejection" class="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-bold flex items-center gap-1" title="ការពារបាតដៃប៉ះ (Huawei Pen Lite / Stylus Only)">
+                            <i data-lucide="pen-tool" class="w-3.5 h-3.5"></i> <span id="palm-status-text">Pen + Touch</span>
+                        </button>
+                    </div>
+
+                    <!-- Colors & Thickness -->
+                    <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-1 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl">
+                            <button onclick="setPenColor('#0f172a')" class="w-5 h-5 rounded-full bg-slate-900 border border-white shadow-sm"></button>
+                            <button onclick="setPenColor('#2563eb')" class="w-5 h-5 rounded-full bg-blue-600 border border-white shadow-sm"></button>
+                            <button onclick="setPenColor('#dc2626')" class="w-5 h-5 rounded-full bg-red-600 border border-white shadow-sm"></button>
+                            <button onclick="setPenColor('#16a34a')" class="w-5 h-5 rounded-full bg-green-600 border border-white shadow-sm"></button>
+                            <button onclick="setPenColor('#eab308')" class="w-5 h-5 rounded-full bg-yellow-500 border border-white shadow-sm"></button>
+                            <input type="color" id="custom-color-picker" value="#2563eb" onchange="setPenColor(this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0">
+                        </div>
+
+                        <select id="pen-width" onchange="setPenWidth(this.value)" class="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none">
+                            <option value="2">ស្តើង (2px)</option>
+                            <option value="4" selected>មធ្យម (4px)</option>
+                            <option value="8">ក្រាស់ (8px)</option>
+                            <option value="16">ធំ (16px)</option>
+                        </select>
+                    </div>
+
+                    <!-- Paper Style & Undo/Clear -->
+                    <div class="flex items-center gap-1.5">
+                        <select id="paper-style" onchange="changePaperStyle(this.value)" class="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none">
+                            <option value="paper-exam" selected>ក្រដាសប្រឡងស្តង់ដា</option>
+                            <option value="paper-grid">ក្រឡាការ៉ូ</option>
+                            <option value="paper-lined">បន្ទាត់ផ្តេក</option>
+                            <option value="paper-dotted">ក្រឡាចំណុច</option>
+                            <option value="paper-blank">ក្រដាសទទេ</option>
+                        </select>
+                        <button onclick="undoCanvas()" class="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200" title="ត្រឡប់ក្រោយ (Undo)">
+                            <i data-lucide="undo-2" class="w-4 h-4"></i>
+                        </button>
+                        <button onclick="clearCanvas()" class="p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400" title="លុបទាំងអស់">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Canvas Container with Interactive Geometry Tools Overlay -->
+                <div id="canvas-wrapper" class="relative w-full h-[480px] sm:h-[580px] rounded-2xl border-2 border-slate-200 dark:border-slate-700 overflow-hidden shadow-inner paper-exam">
+                    <canvas id="drawing-canvas" class="drawing-surface w-full h-full block"></canvas>
+
+                    <!-- Interactive Ruler (បន្ទាត់ម៉ែត្រ) -->
+                    <div id="geo-ruler" class="hidden absolute top-16 left-16 z-20 cursor-move select-none" style="transform: rotate(0deg); transform-origin: center center;">
+                        <div class="relative w-[360px] h-14 bg-amber-200/80 dark:bg-amber-500/30 backdrop-blur-[2px] border border-amber-500 rounded-md shadow-md flex flex-col justify-between px-2 py-1">
+                            <div class="flex justify-between items-end w-full h-4 border-b border-amber-600/40 text-[9px] font-mono font-bold text-slate-800 dark:text-amber-200">
+                                <span>0cm</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12cm</span>
+                            </div>
+                            <div class="flex items-center justify-between text-[10px] text-amber-900 dark:text-amber-200 font-bold">
+                                <span>បន្ទាត់ម៉ែត្រ (អូសដើម្បីរំកិល)</span>
+                                <div class="flex items-center gap-1">
+                                    <button onclick="rotateGeo('geo-ruler', -5)" class="px-1.5 py-0.5 bg-white/80 dark:bg-slate-800 rounded text-xs">↺</button>
+                                    <button onclick="rotateGeo('geo-ruler', 5)" class="px-1.5 py-0.5 bg-white/80 dark:bg-slate-800 rounded text-xs">↻</button>
+                                    <button onclick="toggleGeoOverlay('ruler')" class="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs">✕</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Interactive Set Square (បន្ទាត់កែង 90-45-45) -->
+                    <div id="geo-setsquare" class="hidden absolute top-28 left-28 z-20 cursor-move select-none" style="transform: rotate(0deg); transform-origin: 20px 180px;">
+                        <div class="relative w-52 h-52">
+                            <svg viewBox="0 0 200 200" class="w-full h-full drop-shadow-md">
+                                <polygon points="10,190 190,190 10,10" fill="rgba(56, 189, 248, 0.25)" stroke="#0284c7" stroke-width="2"/>
+                                <polygon points="35,165 125,165 35,75" fill="rgba(255, 255, 255, 0.4)" stroke="#0284c7" stroke-width="1"/>
+                                <rect x="10" y="175" width="15" height="15" fill="none" stroke="#dc2626" stroke-width="1.5"/>
+                                <text x="42" y="155" font-size="10" font-weight="bold" fill="#0369a1">90° បន្ទាត់កែង</text>
+                            </svg>
+                            <div class="absolute bottom-2 right-2 flex gap-1">
+                                <button onclick="rotateGeo('geo-setsquare', -5)" class="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold">↺</button>
+                                <button onclick="rotateGeo('geo-setsquare', 5)" class="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold">↻</button>
+                                <button onclick="toggleGeoOverlay('setsquare')" class="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs font-bold">✕</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Interactive Protractor (រ៉ាប័រទ័រ 180°) -->
+                    <div id="geo-protractor" class="hidden absolute top-20 right-16 z-20 cursor-move select-none" style="transform: rotate(0deg); transform-origin: center bottom;">
+                        <div class="relative w-72 h-40">
+                            <svg viewBox="0 0 300 160" class="w-full h-full drop-shadow-md">
+                                <path d="M 10,150 A 140,140 0 0,1 290,150 Z" fill="rgba(168, 85, 247, 0.2)" stroke="#7e22ce" stroke-width="2"/>
+                                <path d="M 60,150 A 90,90 0 0,1 240,150 Z" fill="rgba(255, 255, 255, 0.4)" stroke="#7e22ce" stroke-width="1"/>
+                                <line x1="150" y1="150" x2="150" y2="10" stroke="#7e22ce" stroke-dasharray="3,3" stroke-width="1"/>
+                                <circle cx="150" cy="150" r="4" fill="#dc2626"/>
+                                <text x="142" y="26" font-size="10" font-weight="bold" fill="#6b21a8">90°</text>
+                                <text x="20" y="144" font-size="9" font-weight="bold" fill="#6b21a8">180°</text>
+                                <text x="262" y="144" font-size="9" font-weight="bold" fill="#6b21a8">0°</text>
+                            </svg>
+                            <div class="absolute bottom-2 left-1/2 -translate-x-1/2 flex gap-1">
+                                <button onclick="rotateGeo('geo-protractor', -5)" class="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold">↺</button>
+                                <button onclick="rotateGeo('geo-protractor', 5)" class="px-1.5 py-0.5 bg-white/90 dark:bg-slate-800 border rounded text-xs font-bold">↻</button>
+                                <button onclick="toggleGeoOverlay('protractor')" class="px-1.5 py-0.5 bg-rose-500 text-white rounded text-xs font-bold">✕</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Self-Assessment & Next Controls -->
+                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold text-slate-500">វាយតម្លៃខ្លួនឯង៖</span>
+                        <button onclick="ratePenQuestion(true)" class="px-4 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition">
+                            <i data-lucide="thumbs-up" class="w-4 h-4"></i> ធ្វើបានល្អ
+                        </button>
+                        <button onclick="ratePenQuestion(false)" class="px-4 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition">
+                            <i data-lucide="alert-triangle" class="w-4 h-4"></i> ត្រូវហាត់បន្ថែម
+                        </button>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button onclick="prevPenQuestion()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-xs font-bold">មុន</button>
+                        <button onclick="nextPenQuestion()" class="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold">បន្ទាប់</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 4. TIMED EXAM VIEW ==================== -->
+        <section id="view-exam" class="tab-view hidden space-y-6">
+            <!-- Exam Setup -->
+            <div id="exam-setup-panel" class="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+                <div class="flex items-center gap-3 mb-6">
+                    <div class="p-3 rounded-2xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
+                        <i data-lucide="file-clock" class="w-6 h-6"></i>
+                    </div>
+                    <div>
+                        <h2 class="text-xl font-bold">កំណត់ការប្រឡងសាកល្បង (Timed Exam)</h2>
+                        <p class="text-sm text-slate-500 dark:text-slate-400">បរិយាកាសប្រឡងពិតប្រាកដ បញ្ជូនសន្លឹកកិច្ចការដោយស្វ័យប្រវត្តិពេលអស់ម៉ោង</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ប្រភេទវិញ្ញាសាប្រឡង</label>
+                        <select id="exam-category" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">មុខវិជ្ជា</label>
+                        <select id="exam-subject" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ប្រភេទសំណួរ</label>
+                        <select id="exam-qtype" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                            <option value="mixed">លាយគ្នា (ពហុជ្រើសរើស + សរសេរ)</option>
+                            <option value="mcq">ពហុជ្រើសរើសតែប៉ុណ្ណោះ (MCQ)</option>
+                            <option value="essay">សំណួរសរសេរតែប៉ុណ្ណោះ</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ស្ថានភាពសំណួរ</label>
+                        <select id="exam-status" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                            <option value="all">គ្រប់សំណួរទាំងអស់</option>
+                            <option value="unlearned">សំណួរថ្មី (មិនទាន់រៀន)</option>
+                            <option value="review">សំណួរធ្លាប់ខុស</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">ចំនួនសំណួរប្រឡង</label>
+                        <input type="number" id="exam-count" value="10" min="1" max="100" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-semibold mb-1.5">រយៈពេលប្រឡង (នាទី)</label>
+                        <input type="number" id="exam-minutes" value="20" min="1" max="240" class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                </div>
+
+                <button onclick="startTimedExam()" class="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2">
+                    <i data-lucide="shield-check" class="w-5 h-5"></i> ចាប់ផ្តើមប្រឡងឥឡូវនេះ
+                </button>
+            </div>
+
+            <!-- Active Exam Sheet -->
+            <div id="exam-active-panel" class="hidden max-w-4xl mx-auto space-y-6">
+                <!-- Exam Top Bar -->
+                <div class="sticky top-16 z-20 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between">
+                    <div>
+                        <h3 class="font-bold text-base">វិញ្ញាសាប្រឡងកំពុងដំណើរការ</h3>
+                        <p id="exam-answered-count" class="text-xs text-slate-500">បានឆ្លើយ 0 / 10 សំណួរ</p>
+                    </div>
+                    <button onclick="confirmSubmitExam()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow transition flex items-center gap-2">
+                        <i data-lucide="send" class="w-4 h-4"></i> បញ្ជូនសន្លឹកកិច្ចការ
+                    </button>
+                </div>
+
+                <!-- Questions List -->
+                <div id="exam-questions-list" class="space-y-6">
+                    <!-- Rendered dynamically -->
+                </div>
+            </div>
+
+            <!-- Exam Results View -->
+            <div id="exam-result-panel" class="hidden max-w-4xl mx-auto space-y-6">
+                <div class="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 text-center shadow-sm">
+                    <div class="w-16 h-16 rounded-2xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-4">
+                        <i data-lucide="trophy" class="w-8 h-8"></i>
+                    </div>
+                    <h2 class="text-2xl font-bold mb-1">លទ្ធផលនៃការប្រឡង</h2>
+                    <p class="text-sm text-slate-500 mb-6">ការផ្ទៀងផ្ទាត់ចម្លើយលម្អិតត្រូវបានបង្ហាញខាងក្រោម</p>
+                    
+                    <div class="grid grid-cols-3 gap-4 max-w-lg mx-auto mb-6">
+                        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/50">
+                            <div class="text-xs text-slate-500">ពិន្ទុសរុប</div>
+                            <div id="exam-res-score" class="text-2xl font-bold text-indigo-600 dark:text-indigo-400 mt-1">0/0</div>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/50">
+                            <div class="text-xs text-slate-500">ភាគរយ</div>
+                            <div id="exam-res-percent" class="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">0%</div>
+                        </div>
+                        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/50">
+                            <div class="text-xs text-slate-500">សំណួរខុស</div>
+                            <div id="exam-res-wrong" class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">0</div>
+                        </div>
+                    </div>
+
+                    <button onclick="resetExamView()" class="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition">
+                        ត្រឡប់ទៅផ្ទាំងប្រឡង
+                    </button>
+                </div>
+
+                <!-- Detailed Review -->
+                <div id="exam-review-list" class="space-y-4"></div>
+            </div>
+        </section>
+
+        <!-- ==================== 5. MISTAKES REVIEW VIEW ==================== -->
+        <section id="view-mistakes" class="tab-view hidden space-y-6">
+            <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h2 class="text-xl font-bold flex items-center gap-2">
+                        <i data-lucide="alert-circle" class="w-6 h-6 text-rose-500"></i> បញ្ជីសំណួរត្រូវរំលឹកឡើងវិញ (Mistakes Review)
+                    </h2>
+                    <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">ប្រមូលផ្តុំសំណួរដែលធ្លាប់ធ្វើខុស ឬមិនទាន់ស្ទាត់ ដើម្បីហាត់ធ្វើឡើងវិញឱ្យច្បាស់លាស់</p>
+                </div>
+                <button onclick="practiceAllMistakes()" id="btn-practice-mistakes" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow transition flex items-center gap-2 shrink-0">
+                    <i data-lucide="play" class="w-4 h-4"></i> ហាត់ធ្វើសំណួរខុសទាំងអស់
+                </button>
+            </div>
+
+            <div id="mistakes-list-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Mistake cards injected here -->
+            </div>
+        </section>
+
+        <!-- ==================== 6. QUESTION BANK, AI & EXCEL VIEW ==================== -->
+        <section id="view-bank" class="tab-view hidden space-y-6">
+            <!-- Sub-navigation Tabs inside Question Bank -->
+            <div class="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+                <button onclick="switchBankSubTab('list')" data-subtab="list" class="bank-sub-btn active px-4 py-2 rounded-xl text-sm font-bold bg-blue-600 text-white transition">
+                    បញ្ជីសំណួរទាំងអស់
+                </button>
+                <button onclick="switchBankSubTab('ai')" data-subtab="ai" class="bank-sub-btn px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition flex items-center gap-1.5">
+                    <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i> បង្កើត & នាំចូលពី AI
+                </button>
+                <button onclick="switchBankSubTab('manual')" data-subtab="manual" class="bank-sub-btn px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+                    + បន្ថែមសំណួរដោយដៃ
+                </button>
+                <button onclick="switchBankSubTab('categories')" data-subtab="categories" class="bank-sub-btn px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition">
+                    គ្រប់គ្រងប្រភេទវិញ្ញាសា
+                </button>
+                <button onclick="switchBankSubTab('excel')" data-subtab="excel" class="bank-sub-btn px-4 py-2 rounded-xl text-sm font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition flex items-center gap-1.5">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-500"></i> Excel នាំចេញ/នាំចូល
+                </button>
+            </div>
+
+            <!-- SUB-TAB 1: QUESTION LIST -->
+            <div id="bank-sub-list" class="bank-sub-view space-y-4">
+                <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-3">
+                    <div class="flex-1 min-w-[200px] relative">
+                        <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400"></i>
+                        <input type="text" id="bank-search" oninput="renderQuestionBankList()" placeholder="ស្វែងរកសំណួរ..." class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <select id="bank-filter-subject" onchange="renderQuestionBankList()" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    <select id="bank-filter-type" onchange="renderQuestionBankList()" class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                        <option value="all">គ្រប់ប្រភេទ</option>
+                        <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
+                        <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
+                    </select>
+                </div>
+                <div id="bank-questions-container" class="space-y-3"></div>
+            </div>
+
+            <!-- SUB-TAB 2: AI PROMPT GENERATOR & IMPORT -->
+            <div id="bank-sub-ai" class="bank-sub-view hidden grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Step 1: Generate Prompt -->
+                <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
+                    <div class="flex items-center gap-2 text-blue-600 dark:text-blue-400 font-bold">
+                        <span class="w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/50 flex items-center justify-center text-sm">១</span>
+                        <h3>បង្កើតគំរូពាក្យបញ្ជាសម្រាប់ AI (Gemini / ChatGPT)</h3>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">មុខវិជ្ជា</label>
+                            <input type="text" id="ai-subject" value="គណិតវិទ្យា" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none" oninput="updateAIPromptPreview()">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">ប្រភេទវិញ្ញាសា</label>
+                            <select id="ai-category" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none" onchange="updateAIPromptPreview()"></select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold mb-1">ប្រធានបទ / មេរៀន</label>
+                            <input type="text" id="ai-topic" value="លីមីត និងដេរីវេ" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none" oninput="updateAIPromptPreview()">
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-xs font-semibold mb-1">ប្រភេទសំណួរ</label>
+                                <select id="ai-qtype" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none" onchange="updateAIPromptPreview()">
+                                    <option value="mcq">ពហុជ្រើសរើស</option>
+                                    <option value="essay">សំណួរសរសេរ</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold mb-1">ចំនួនសំណួរ</label>
+                                <input type="number" id="ai-count" value="5" min="1" max="30" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none" oninput="updateAIPromptPreview()">
+                            </div>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">គំរូពាក្យបញ្ជា (Prompt)៖</label>
+                        <textarea id="ai-prompt-output" rows="7" readonly class="w-full p-3 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono leading-relaxed outline-none"></textarea>
+                    </div>
+                    <button onclick="copyAIPrompt()" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow transition flex items-center justify-center gap-2">
+                        <i data-lucide="copy" class="w-4 h-4"></i> COPY គំរូ AI ដើម្បីផ្ញើទៅ Gemini / ChatGPT
+                    </button>
+                </div>
+
+                <!-- Step 2: Paste & Import JSON -->
+                <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4 flex flex-col justify-between">
+                    <div class="space-y-4">
+                        <div class="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold">
+                            <span class="w-7 h-7 rounded-full bg-emerald-100 dark:bg-emerald-900/50 flex items-center justify-center text-sm">២</span>
+                            <h3>បិទភ្ជាប់ (Paste) លទ្ធផលពី AI ដើម្បីនាំចូល</h3>
+                        </div>
+                        <p class="text-xs text-slate-500 dark:text-slate-400">ចម្លងកូដ JSON ដែល AI បានបង្កើត រួចបិទភ្ជាប់ខាងក្រោម។ ប្រព័ន្ធនឹងត្រួតពិនិត្យសំណួរជាន់គ្នាដោយស្វ័យប្រវត្តិ។</p>
+                        <textarea id="ai-json-input" rows="11" placeholder='បិទភ្ជាប់លទ្ធផល JSON ពី AI នៅទីនេះ...' class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono outline-none focus:ring-2 focus:ring-emerald-500"></textarea>
+                    </div>
+                    <button onclick="importFromAI()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow transition flex items-center justify-center gap-2">
+                        <i data-lucide="download-cloud" class="w-4 h-4"></i> បិទភ្ជាប់ & នាំចូលភ្លាមៗ
+                    </button>
+                </div>
+            </div>
+
+            <!-- SUB-TAB 3: MANUAL ADD QUESTION -->
+            <div id="bank-sub-manual" class="bank-sub-view hidden max-w-2xl mx-auto bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
+                <h3 class="font-bold text-lg">បន្ថែមសំណួរថ្មីដោយដៃ</h3>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">ប្រភេទសំណួរ</label>
+                        <select id="man-type" onchange="toggleManualTypeFields()" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                            <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
+                            <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">មុខវិជ្ជា</label>
+                        <input type="text" id="man-subject" placeholder="ឧ. រូបវិទ្យា" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold mb-1">ប្រភេទវិញ្ញាសា</label>
+                        <select id="man-category" class="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></select>
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold mb-1">ខ្លឹមសារសំណួរ</label>
+                    <textarea id="man-question" rows="3" placeholder="សរសេរសំណួរនៅទីនេះ..." class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></textarea>
+                </div>
+
+                <!-- MCQ Specific Fields -->
+                <div id="man-mcq-fields" class="space-y-3">
+                    <label class="block text-xs font-semibold">ជម្រើសចម្លើយ (ជ្រើសរើសចម្លើយត្រឹមត្រូវខាងឆ្វេង)</label>
+                    <div class="flex items-center gap-2">
+                        <input type="radio" name="man-correct" value="0" checked class="w-4 h-4 text-blue-600">
+                        <input type="text" id="man-opt-0" placeholder="ជម្រើស ក" class="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="radio" name="man-correct" value="1" class="w-4 h-4 text-blue-600">
+                        <input type="text" id="man-opt-1" placeholder="ជម្រើស ខ" class="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="radio" name="man-correct" value="2" class="w-4 h-4 text-blue-600">
+                        <input type="text" id="man-opt-2" placeholder="ជម្រើស គ" class="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="radio" name="man-correct" value="3" class="w-4 h-4 text-blue-600">
+                        <input type="text" id="man-opt-3" placeholder="ជម្រើស ឃ" class="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-semibold mb-1">ការពន្យល់ចម្លើយ / អត្រាកំណែគំរូ</label>
+                    <textarea id="man-explanation" rows="3" placeholder="សរសេរការពន្យល់ ឬដំណោះស្រាយគំរូ..." class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"></textarea>
+                </div>
+
+                <button onclick="saveManualQuestion()" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow transition">
+                    រក្សាទុកសំណួរចូលឃ្លាំង
+                </button>
+            </div>
+
+            <!-- SUB-TAB 4: MANAGE EXAM CATEGORIES -->
+            <div id="bank-sub-categories" class="bank-sub-view hidden max-w-2xl mx-auto bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-5">
+                <h3 class="font-bold text-lg">គ្រប់គ្រងប្រភេទវិញ្ញាសាប្រឡង</h3>
+                
+                <!-- Add New Category -->
+                <div class="flex gap-2">
+                    <input type="text" id="new-category-name" placeholder="បញ្ចូលឈ្មោះវិញ្ញាសាថ្មី (ឧ. ប្រឡងបាក់ឌុប ២០២៦)..." class="flex-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                    <button onclick="addExamCategory()" class="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition shrink-0">
+                        + បង្កើតថ្មី
+                    </button>
+                </div>
+
+                <!-- Search Categories -->
+                <div class="relative">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400"></i>
+                    <input type="text" id="search-category-input" oninput="renderCategoriesList()" placeholder="ស្វែងរកប្រភេទវិញ្ញាសា..." class="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none">
+                </div>
+
+                <!-- List -->
+                <div id="categories-list-container" class="space-y-2"></div>
+            </div>
+
+            <!-- SUB-TAB 5: EXCEL EXPORT & IMPORT -->
+            <div id="bank-sub-excel" class="bank-sub-view hidden max-w-3xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 flex flex-col justify-between space-y-4">
+                    <div>
+                        <div class="w-12 h-12 rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
+                            <i data-lucide="download" class="w-6 h-6"></i>
+                        </div>
+                        <h3 class="font-bold text-lg mb-2">នាំចេញជាឯកសារ Excel (.xlsx)</h3>
+                        <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">ទាញយកសំណួរទាំងអស់ ប្រភេទវិញ្ញាសា និងស្ថិតិវឌ្ឍនភាពសិក្សារបស់អ្នកទុកជាឯកសារ Excel ដើម្បីរក្សាទុក ឬចែករំលែក។</p>
+                    </div>
+                    <button onclick="exportExcel()" class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow transition flex items-center justify-center gap-2">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> ទាញយកឯកសារ Excel
+                    </button>
+                </div>
+
+                <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 flex flex-col justify-between space-y-4">
+                    <div>
+                        <div class="w-12 h-12 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-4">
+                            <i data-lucide="upload" class="w-6 h-6"></i>
+                        </div>
+                        <h3 class="font-bold text-lg mb-2">នាំចូលពីឯកសារ Excel (.xlsx)</h3>
+                        <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">ជ្រើសរើសឯកសារ Excel ដែលបាននាំចេញពីមុន។ ប្រព័ន្ធនឹងផ្ទៀងផ្ទាត់សំណួរជាន់គ្នាដោយស្វ័យប្រវត្តិមុនពេលបញ្ចូល។</p>
+                    </div>
+                    <div>
+                        <input type="file" id="excel-file-input" accept=".xlsx, .xls" class="hidden" onchange="importExcel(event)">
+                        <button onclick="document.getElementById('excel-file-input').click()" class="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow transition flex items-center justify-center gap-2">
+                            <i data-lucide="folder-open" class="w-4 h-4"></i> ជ្រើសរើសឯកសារ Excel
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ==================== JAVASCRIPT LOGIC ==================== -->
+    <script>
+        // ==================== 1. STATE & INITIAL DATA ====================
+        const STORAGE_KEY = 'exam_prep_pro_data_v1';
+
+        const defaultData = {
+            categories: [
+                { id: 'cat_1', name: 'ប្រឡងសញ្ញាបត្រមធ្យមសិក្សាទុតិយភូមិ (បាក់ឌុប)' },
+                { id: 'cat_2', name: 'ប្រឡងប្រជែងគ្រូបង្រៀន' },
+                { id: 'cat_3', name: 'តេស្តវាស់ស្ទង់ប្រចាំខែ' }
+            ],
+            questions: [
+                {
+                    id: 'q_101',
+                    type: 'mcq',
+                    subject: 'គណិតវិទ្យា',
+                    categoryId: 'cat_1',
+                    question: 'គណនាលីមីត lim(x→0) (sin 3x) / x ស្មើនឹងប៉ុន្មាន?',
+                    options: ['1', '3', '0', 'គ្មានលីមីត'],
+                    correctIndex: 1,
+                    explanation: 'តាមរូបមន្តគ្រឹះ lim(u→0) (sin u)/u = 1។ ដូចនេះ lim(x→0) (sin 3x)/x = 3 × lim(x→0) (sin 3x)/(3x) = 3 × 1 = 3។',
+                    status: 'unlearned', // 'unlearned', 'learned', 'review'
+                    attempts: 0,
+                    correctCount: 0
+                },
+                {
+                    id: 'q_102',
+                    type: 'mcq',
+                    subject: 'រូបវិទ្យា',
+                    categoryId: 'cat_1',
+                    question: 'តើខ្នាតអន្តរជាតិ (SI) នៃកម្លាំងគឺជាអ្វី?',
+                    options: ['ស៊ូល (Joule)', 'វ៉ាត់ (Watt)', 'ញូតុន (Newton)', 'ប៉ាស្កាល់ (Pascal)'],
+                    correctIndex: 2,
+                    explanation: 'ខ្នាតអន្តរជាតិនៃកម្លាំងគឺ ញូតុន (N) ដែល 1 N = 1 kg·m/s²។',
+                    status: 'unlearned',
+                    attempts: 0,
+                    correctCount: 0
+                },
+                {
+                    id: 'q_103',
+                    type: 'mcq',
+                    subject: 'ប្រវត្តិវិទ្យា',
+                    categoryId: 'cat_2',
+                    question: 'តើប្រទេសកម្ពុជាទទួលបានឯករាជ្យពេញលេញពីបារាំងនៅថ្ងៃ ខែ ឆ្នាំណា?',
+                    options: ['៩ វិច្ឆិកា ១៩៥៣', '៩ វិច្ឆិកា ១៩៥៤', '២៣ តុលា ១៩៩១', '៧ មករា ១៩៧៩'],
+                    correctIndex: 0,
+                    explanation: 'ព្រះរាជាណាចក្រកម្ពុជាទទួលបានឯករាជ្យពេញបរិបូរណ៍ពីសាធារណរដ្ឋបារាំងនៅថ្ងៃទី ៩ ខែវិច្ឆិកា ឆ្នាំ ១៩៥៣ ក្រោមព្រះរាជបូជនីយកិច្ចរបស់ព្រះបាទសម្តេចព្រះ នរោត្តម សីហនុ។',
+                    status: 'unlearned',
+                    attempts: 0,
+                    correctCount: 0
+                },
+                {
+                    id: 'q_104',
+                    type: 'essay',
+                    subject: 'គណិតវិទ្យា',
+                    categoryId: 'cat_1',
+                    question: 'ចូរដោះស្រាយសមីការដឺក្រេទី២៖ x² - 5x + 6 = 0 រួចគូសក្រាហ្វតាងអនុគមន៍ y = x² - 5x + 6 ដោយសង្ខេប។',
+                    options: [],
+                    correctIndex: -1,
+                    explanation: 'ដំណោះស្រាយ៖\n1. រកឫសសមីការ៖ Δ = (-5)² - 4(1)(6) = 25 - 24 = 1 > 0\nx₁ = (5 - 1)/2 = 2 និង x₂ = (5 + 1)/2 = 3\n2. កំពូលប៉ារ៉ាបូល S(2.5, -0.25) បែរមុខឡើងលើ។',
+                    status: 'unlearned',
+                    attempts: 0,
+                    correctCount: 0
+                },
+                {
+                    id: 'q_105',
+                    type: 'essay',
+                    subject: 'ធរណីមាត្រ',
+                    categoryId: 'cat_3',
+                    question: 'ប្រើដែកឈាន និងបន្ទាត់ ដើម្បីសង់ត្រីកោណសម័ង្ស ABC ដែលមានជ្រុង 4cm រួចសង់រង្វង់ចារឹកក្រៅត្រីកោណនោះ។',
+                    options: [],
+                    correctIndex: -1,
+                    explanation: 'វិធីសាស្ត្រសង់៖\n1. គូសអង្កត់ AB ប្រវែង 4cm។\n2. ប្រើដែកឈានផ្ចិត A និង B កាំ 4cm គូសធ្នូកាត់គ្នាត្រង់ C។\n3. សង់មេដ្យាទ័រនៃជ្រុងទាំងពីរ កាត់គ្នាត្រង់ផ្ចិត O នៃរង្វង់ចារឹកក្រៅ។',
+                    status: 'unlearned',
+                    attempts: 0,
+                    correctCount: 0
+                }
+            ],
+            stats: {
+                totalAnswered: 0,
+                totalCorrect: 0
+            },
+            settings: {
+                soundEnabled: true,
+                darkMode: false
+            }
+        };
+
+        let appData = JSON.parse(localStorage.getItem(STORAGE_KEY)) || defaultData;
+
+        function saveData() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
+            updateDashboardStats();
+            updateMistakeBadges();
+        }
+
+        // ==================== 2. SOUND SYSTEM (TONE.JS) ====================
+        let synth = null;
+        function initAudio() {
+            if (!synth && typeof Tone !== 'undefined') {
+                synth = new Tone.PolySynth(Tone.Synth).toDestination();
+            }
+        }
+
+        function playSound(type) {
+            if (!appData.settings.soundEnabled) return;
+            try {
+                initAudio();
+                if (Tone.context.state !== 'running') Tone.start();
+                const now = Tone.now();
+                if (type === 'correct') {
+                    synth.triggerAttackRelease(['C5', 'E5', 'G5'], '16n', now);
+                } else if (type === 'wrong') {
+                    synth.triggerAttackRelease(['E3', 'Eb3'], '8n', now);
+                } else if (type === 'timeup') {
+                    synth.triggerAttackRelease(['A4', 'E4', 'A4', 'E4'], '8n', now);
+                } else if (type === 'click') {
+                    synth.triggerAttackRelease('C6', '32n', now);
+                }
+            } catch (e) {
+                // Fallback if audio context blocked
+            }
+        }
+
+        function toggleSound() {
+            appData.settings.soundEnabled = !appData.settings.soundEnabled;
+            saveData();
+            updateSoundUI();
+            showToast(appData.settings.soundEnabled ? 'បានបើកសំឡេងជូនដំណឹង' : 'បានបិទសំឡេងជូនដំណឹង', 'info');
+        }
+
+        function updateSoundUI() {
+            const icon = document.getElementById('sound-icon');
+            icon.setAttribute('data-lucide', appData.settings.soundEnabled ? 'volume-2' : 'volume-x');
+            lucide.createIcons();
+        }
+
+        // ==================== 3. THEME (LIGHT / DARK MODE) ====================
+        function toggleTheme() {
+            appData.settings.darkMode = !appData.settings.darkMode;
+            applyTheme();
+            saveData();
+        }
+
+        function applyTheme() {
+            const html = document.documentElement;
+            const icon = document.getElementById('theme-icon');
+            if (appData.settings.darkMode) {
+                html.classList.add('dark');
+                icon.setAttribute('data-lucide', 'sun');
+            } else {
+                html.classList.remove('dark');
+                icon.setAttribute('data-lucide', 'moon');
+            }
+            lucide.createIcons();
+        }
+
+        // ==================== 4. TOAST & CUSTOM MODAL ====================
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-600 text-white',
+                error: 'bg-rose-600 text-white',
+                warning: 'bg-amber-500 text-white',
+                info: 'bg-slate-800 dark:bg-slate-700 text-white'
+            };
+            const icons = {
+                success: 'check-circle',
+                error: 'x-circle',
+                warning: 'alert-triangle',
+                info: 'info'
+            };
+            toast.className = `${colors[type]} px-4 py-3 rounded-2xl shadow-lg flex items-center gap-3 text-sm font-medium pointer-events-auto transform transition-all duration-300 translate-y-0 opacity-100`;
+            toast.innerHTML = `<i data-lucide="${icons[type]}" class="w-5 h-5 shrink-0"></i><span>${message}</span>`;
+            container.appendChild(toast);
+            lucide.createIcons();
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+
+        function showModal({ title, message, type = 'info', confirmText = 'យល់ព្រម', cancelText = 'បោះបង់', showCancel = true, onConfirm }) {
+            const modal = document.getElementById('custom-modal');
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-message').textContent = message;
+            const confirmBtn = document.getElementById('modal-confirm');
+            const cancelBtn = document.getElementById('modal-cancel');
+
+            confirmBtn.textContent = confirmText;
+            cancelBtn.textContent = cancelText;
+            cancelBtn.style.display = showCancel ? 'inline-block' : 'none';
+
+            modal.classList.remove('hidden');
+
+            confirmBtn.onclick = () => {
+                modal.classList.add('hidden');
+                if (onConfirm) onConfirm();
+            };
+            cancelBtn.onclick = () => {
+                modal.classList.add('hidden');
+            };
+        }
+
+        // ==================== 5. FLOATING DRAGGABLE TIMER ====================
+        let timerSeconds = 15 * 60;
+        let timerInitialSeconds = 15 * 60;
+        let timerInterval = null;
+        let timerRunning = false;
+        let timerMinimized = false;
+        let onTimerCompleteCallback = null;
+
+        function formatTime(sec) {
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function updateTimerDisplay() {
+            const display = document.getElementById('timer-display');
+            display.textContent = formatTime(timerSeconds);
+            if (timerSeconds <= 60 && timerSeconds > 0) {
+                display.classList.add('text-rose-600', 'dark:text-rose-400', 'animate-pulse');
+                display.classList.remove('text-blue-600', 'dark:text-blue-400');
+            } else {
+                display.classList.remove('text-rose-600', 'dark:text-rose-400', 'animate-pulse');
+                display.classList.add('text-blue-600', 'dark:text-blue-400');
+            }
+        }
+
+        function setCustomTimer(mins, autoStart = false, label = 'នាឡិកាកំណត់ម៉ោង', callback = null) {
+            pauseTimer();
+            const m = Math.max(1, parseInt(mins) || 15);
+            timerInitialSeconds = m * 60;
+            timerSeconds = timerInitialSeconds;
+            document.getElementById('timer-custom-mins').value = m;
+            document.getElementById('timer-mode-label').textContent = label;
+            onTimerCompleteCallback = callback;
+            updateTimerDisplay();
+            if (autoStart) startTimer();
+        }
+
+        function startTimer() {
+            if (timerRunning) return;
+            timerRunning = true;
+            const btn = document.getElementById('timer-start-btn');
+            btn.innerHTML = `<i data-lucide="pause" class="w-4 h-4"></i>`;
+            lucide.createIcons();
+
+            timerInterval = setInterval(() => {
+                if (timerSeconds > 0) {
+                    timerSeconds--;
+                    updateTimerDisplay();
+                } else {
+                    pauseTimer();
+                    playSound('timeup');
+                    showToast('អស់ម៉ោងកំណត់ហើយ!', 'warning');
+                    if (onTimerCompleteCallback) {
+                        const cb = onTimerCompleteCallback;
+                        onTimerCompleteCallback = null;
+                        cb();
+                    }
+                }
+            }, 1000);
+        }
+
+        function pauseTimer() {
+            timerRunning = false;
+            clearInterval(timerInterval);
+            const btn = document.getElementById('timer-start-btn');
+            btn.innerHTML = `<i data-lucide="play" class="w-4 h-4"></i>`;
+            lucide.createIcons();
+        }
+
+        function toggleTimer() {
+            if (timerRunning) pauseTimer();
+            else startTimer();
+        }
+
+        function resetTimer() {
+            pauseTimer();
+            timerSeconds = timerInitialSeconds;
+            updateTimerDisplay();
+        }
+
+        function toggleTimerMinimize() {
+            timerMinimized = !timerMinimized;
+            const controls = document.getElementById('timer-controls');
+            const icon = document.getElementById('timer-min-icon');
+            if (timerMinimized) {
+                controls.classList.add('hidden');
+                icon.setAttribute('data-lucide', 'maximize-2');
+            } else {
+                controls.classList.remove('hidden');
+                icon.setAttribute('data-lucide', 'minimize-2');
+            }
+            lucide.createIcons();
+        }
+
+        // Make Timer Draggable (Mouse + Touch)
+        function initDraggableTimer() {
+            const timerEl = document.getElementById('floating-timer');
+            const handle = document.getElementById('timer-drag-handle');
+            let isDragging = false, startX, startY, initialLeft, initialTop;
+
+            const onStart = (clientX, clientY) => {
+                isDragging = true;
+                const rect = timerEl.getBoundingClientRect();
+                startX = clientX;
+                startY = clientY;
+                initialLeft = rect.left;
+                initialTop = rect.top;
+                timerEl.style.bottom = 'auto';
+                timerEl.style.right = 'auto';
+                timerEl.style.left = `${initialLeft}px`;
+                timerEl.style.top = `${initialTop}px`;
+            };
+
+            const onMove = (clientX, clientY) => {
+                if (!isDragging) return;
+                const dx = clientX - startX;
+                const dy = clientY - startY;
+                let newLeft = Math.max(8, Math.min(window.innerWidth - timerEl.offsetWidth - 8, initialLeft + dx));
+                let newTop = Math.max(8, Math.min(window.innerHeight - timerEl.offsetHeight - 8, initialTop + dy));
+                timerEl.style.left = `${newLeft}px`;
+                timerEl.style.top = `${newTop}px`;
+            };
+
+            const onEnd = () => { isDragging = false; };
+
+            handle.addEventListener('mousedown', e => onStart(e.clientX, e.clientY));
+            window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY));
+            window.addEventListener('mouseup', onEnd);
+
+            handle.addEventListener('touchstart', e => {
+                if (e.touches.length === 1) onStart(e.touches[0].clientX, e.touches[0].clientY);
+            }, { passive: true });
+            window.addEventListener('touchmove', e => {
+                if (isDragging && e.touches.length === 1) onMove(e.touches[0].clientX, e.touches[0].clientY);
+            }, { passive: true });
+            window.addEventListener('touchend', onEnd);
+        }
+
+        // ==================== 6. NAVIGATION & SELECT DROPDOWNS ====================
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-view').forEach(el => el.classList.add('hidden'));
+            document.getElementById(`view-${tabName}`).classList.remove('hidden');
+
+            // Desktop active state
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                if (btn.dataset.tab === tabName) {
+                    btn.classList.add('bg-white', 'dark:bg-slate-800', 'text-blue-600', 'dark:text-blue-400', 'shadow-sm');
+                } else {
+                    btn.classList.remove('bg-white', 'dark:bg-slate-800', 'text-blue-600', 'dark:text-blue-400', 'shadow-sm');
+                }
+            });
+
+            // Mobile active state
+            document.querySelectorAll('.mob-nav-btn').forEach(btn => {
+                if (btn.dataset.tab === tabName) {
+                    btn.classList.add('text-blue-600', 'dark:text-blue-400');
+                    btn.classList.remove('text-slate-500', 'dark:text-slate-400');
+                } else {
+                    btn.classList.remove('text-blue-600', 'dark:text-blue-400');
+                    btn.classList.add('text-slate-500', 'dark:text-slate-400');
+                }
+            });
+
+            populateDropdowns();
+            if (tabName === 'dashboard') updateDashboardStats();
+            if (tabName === 'mistakes') renderMistakesView();
+            if (tabName === 'bank') {
+                renderQuestionBankList();
+                renderCategoriesList();
+                updateAIPromptPreview();
+            }
+        }
+
+        function populateDropdowns() {
+            const subjects = [...new Set(appData.questions.map(q => q.subject))];
+            const subjectSelects = ['mcq-subject', 'pen-subject', 'exam-subject', 'bank-filter-subject'];
+            subjectSelects.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const current = el.value;
+                el.innerHTML = `<option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>` + 
+                    subjects.map(s => `<option value="${s}">${s}</option>`).join('');
+                if (subjects.includes(current)) el.value = current;
+            });
+
+            const catSelects = ['mcq-category', 'pen-category', 'exam-category', 'ai-category', 'man-category'];
+            catSelects.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                const current = el.value;
+                const includeAll = ['mcq-category', 'pen-category', 'exam-category'].includes(id);
+                el.innerHTML = (includeAll ? `<option value="all">គ្រប់ប្រភេទវិញ្ញាសា</option>` : '') +
+                    appData.categories.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+                if (appData.categories.some(c => c.id === current)) el.value = current;
+            });
+        }
+
+        // ==================== 7. DASHBOARD LOGIC ====================
+        function updateDashboardStats() {
+            const total = appData.questions.length;
+            const completed = appData.questions.filter(q => q.status === 'learned' || q.attempts > 0).length;
+            const mistakes = appData.questions.filter(q => q.status === 'review').length;
+            const accuracy = appData.stats.totalAnswered > 0 
+                ? Math.round((appData.stats.totalCorrect / appData.stats.totalAnswered) * 100) 
+                : 0;
+
+            document.getElementById('stat-total-questions').textContent = total;
+            document.getElementById('stat-completed-questions').textContent = completed;
+            document.getElementById('stat-accuracy').textContent = `${accuracy}%`;
+            document.getElementById('stat-mistakes').textContent = mistakes;
+
+            // Subject Breakdown
+            const container = document.getElementById('dashboard-subject-list');
+            const subjects = [...new Set(appData.questions.map(q => q.subject))];
+            if (subjects.length === 0) {
+                container.innerHTML = `<p class="text-sm text-slate-500">មិនទាន់មានទិន្នន័យសំណួរនៅឡើយទេ។</p>`;
+                return;
+            }
+
+            container.innerHTML = subjects.map(sub => {
+                const subQs = appData.questions.filter(q => q.subject === sub);
+                const subLearned = subQs.filter(q => q.status === 'learned').length;
+                const pct = Math.round((subLearned / subQs.length) * 100);
+                return `
+                    <div>
+                        <div class="flex justify-between text-sm font-medium mb-1">
+                            <span>${sub}</span>
+                            <span class="text-slate-500 dark:text-slate-400">${subLearned} / ${subQs.length} (${pct}%)</span>
+                        </div>
+                        <div class="w-full h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                            <div class="h-full bg-blue-600 rounded-full transition-all duration-500" style="width: ${pct}%"></div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function updateMistakeBadges() {
+            const count = appData.questions.filter(q => q.status === 'review').length;
+            const navBadge = document.getElementById('nav-mistake-badge');
+            const mobBadge = document.getElementById('mob-mistake-badge');
+            if (count > 0) {
+                navBadge.textContent = count;
+                navBadge.classList.remove('hidden');
+                mobBadge.classList.remove('hidden');
+            } else {
+                navBadge.classList.add('hidden');
+                mobBadge.classList.add('hidden');
+            }
+        }
+
+        // ==================== 8. MCQ PRACTICE LOGIC ====================
+        let mcqSession = {
+            questions: [],
+            currentIndex: 0,
+            streak: 0,
+            score: 0,
+            answered: false
+        };
+
+        function filterQuestions({ type, subject, category, status, count }) {
+            let list = appData.questions.filter(q => {
+                if (type && type !== 'all' && q.type !== type) return false;
+                if (subject && subject !== 'all' && q.subject !== subject) return false;
+                if (category && category !== 'all' && q.categoryId !== category) return false;
+                if (status && status !== 'all' && q.status !== status) return false;
+                return true;
+            });
+            // Shuffle
+            list = list.sort(() => Math.random() - 0.5);
+            return list.slice(0, count);
+        }
+
+        function startMCQPractice(customList = null) {
+            let list = customList;
+            let mins = parseInt(document.getElementById('mcq-minutes').value) || 15;
+
+            if (!list) {
+                const subject = document.getElementById('mcq-subject').value;
+                const category = document.getElementById('mcq-category').value;
+                const status = document.getElementById('mcq-status').value;
+                const count = parseInt(document.getElementById('mcq-count').value) || 10;
+                list = filterQuestions({ type: 'mcq', subject, category, status, count });
+            }
+
+            if (list.length === 0) {
+                showToast('រកមិនឃើញសំណួរពហុជ្រើសរើសតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+                return;
+            }
+
+            mcqSession = { questions: list, currentIndex: 0, streak: 0, score: 0, answered: false };
+            document.getElementById('mcq-setup-panel').classList.add('hidden');
+            document.getElementById('mcq-active-panel').classList.remove('hidden');
+
+            // Start timer now!
+            setCustomTimer(mins, true, 'ហ្វឹកហាត់ MCQ', () => {
+                showToast('អស់ម៉ោងហ្វឹកហាត់ MCQ ហើយ!', 'warning');
+            });
+
+            renderMCQQuestion();
+        }
+
+        function renderMCQQuestion() {
+            const q = mcqSession.questions[mcqSession.currentIndex];
+            const total = mcqSession.questions.length;
+            mcqSession.answered = false;
+
+            document.getElementById('mcq-progress-text').textContent = `សំណួរទី ${mcqSession.currentIndex + 1} / ${total}`;
+            document.getElementById('mcq-progress-bar').style.width = `${((mcqSession.currentIndex + 1) / total) * 100}%`;
+            document.getElementById('mcq-streak').textContent = mcqSession.streak;
+            document.getElementById('mcq-score').textContent = mcqSession.score;
+
+            const cat = appData.categories.find(c => c.id === q.categoryId);
+            document.getElementById('mcq-q-subject').textContent = q.subject;
+            document.getElementById('mcq-q-category').textContent = cat ? cat.name : 'ទូទៅ';
+            document.getElementById('mcq-q-text').textContent = q.question;
+
+            document.getElementById('mcq-explanation-box').classList.add('hidden');
+            document.getElementById('mcq-next-btn').classList.add('hidden');
+
+            const khmerLabels = ['ក', 'ខ', 'គ', 'ឃ', 'ង'];
+            const container = document.getElementById('mcq-options-container');
+            container.innerHTML = q.options.map((opt, idx) => `
+                <button onclick="selectMCQOption(${idx})" id="mcq-opt-${idx}" class="w-full p-4 rounded-2xl border-2 border-slate-200 dark:border-slate-700 hover:border-blue-500 dark:hover:border-blue-500 text-left flex items-center gap-3.5 transition bg-slate-50/50 dark:bg-slate-800/50">
+                    <span class="w-8 h-8 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center justify-center font-bold text-sm shrink-0">${khmerLabels[idx] || idx + 1}</span>
+                    <span class="text-sm sm:text-base font-medium">${opt}</span>
+                </button>
+            `).join('');
+        }
+
+        function selectMCQOption(selectedIdx) {
+            if (mcqSession.answered) return;
+            mcqSession.answered = true;
+
+            const q = mcqSession.questions[mcqSession.currentIndex];
+            const isCorrect = selectedIdx === q.correctIndex;
+
+            // Update global stats & question status
+            const dbQ = appData.questions.find(item => item.id === q.id);
+            appData.stats.totalAnswered++;
+            if (dbQ) dbQ.attempts++;
+
+            if (isCorrect) {
+                playSound('correct');
+                mcqSession.streak++;
+                mcqSession.score += 10;
+                appData.stats.totalCorrect++;
+                if (dbQ) {
+                    dbQ.correctCount++;
+                    dbQ.status = 'learned';
+                }
+            } else {
+                playSound('wrong');
+                mcqSession.streak = 0;
+                if (dbQ) {
+                    dbQ.status = 'review'; // Auto-record mistake!
+                }
+            }
+            saveData();
+
+            document.getElementById('mcq-streak').textContent = mcqSession.streak;
+            document.getElementById('mcq-score').textContent = mcqSession.score;
+
+            // Style Options
+            q.options.forEach((_, idx) => {
+                const btn = document.getElementById(`mcq-opt-${idx}`);
+                btn.disabled = true;
+                if (idx === q.correctIndex) {
+                    btn.classList.remove('border-slate-200', 'dark:border-slate-700');
+                    btn.classList.add('border-emerald-500', 'bg-emerald-50', 'dark:bg-emerald-900/30', 'text-emerald-800', 'dark:text-emerald-200');
+                } else if (idx === selectedIdx && !isCorrect) {
+                    btn.classList.remove('border-slate-200', 'dark:border-slate-700');
+                    btn.classList.add('border-rose-500', 'bg-rose-50', 'dark:bg-rose-900/30', 'text-rose-800', 'dark:text-rose-200');
+                }
+            });
+
+            // Show Explanation
+            const expBox = document.getElementById('mcq-explanation-box');
+            const header = document.getElementById('mcq-feedback-header');
+            header.innerHTML = isCorrect
+                ? `<i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-600"></i> <span class="text-emerald-600 dark:text-emerald-400">ចម្លើយត្រឹមត្រូវ! អស្ចារ្យណាស់!</span>`
+                : `<i data-lucide="x-circle" class="w-5 h-5 text-rose-600"></i> <span class="text-rose-600 dark:text-rose-400">មិនត្រឹមត្រូវទេ! សំណួរនេះត្រូវបានកត់ត្រាទុកសម្រាប់រំលឹកឡើងវិញ។</span>`;
+            document.getElementById('mcq-explanation-text').textContent = q.explanation || 'មិនមានការពន្យល់បន្ថែមទេ។';
+            expBox.classList.remove('hidden');
+
+            const nextBtn = document.getElementById('mcq-next-btn');
+            nextBtn.innerHTML = mcqSession.currentIndex < mcqSession.questions.length - 1
+                ? `សំណួរបន្ទាប់ <i data-lucide="arrow-right" class="w-4 h-4"></i>`
+                : `បញ្ចប់ការហ្វឹកហាត់ <i data-lucide="check" class="w-4 h-4"></i>`;
+            nextBtn.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function nextMCQQuestion() {
+            if (mcqSession.currentIndex < mcqSession.questions.length - 1) {
+                mcqSession.currentIndex++;
+                renderMCQQuestion();
+            } else {
+                pauseTimer();
+                showModal({
+                    title: 'បញ្ចប់ការហ្វឹកហាត់ MCQ!',
+                    message: `អ្នកទទួលបានពិន្ទុសរុប ${mcqSession.score} ពិន្ទុ ពីសំណួរទាំង ${mcqSession.questions.length}។`,
+                    showCancel: false,
+                    onConfirm: exitMCQPractice
+                });
+            }
+        }
+
+        function exitMCQPractice() {
+            pauseTimer();
+            document.getElementById('mcq-active-panel').classList.add('hidden');
+            document.getElementById('mcq-setup-panel').classList.remove('hidden');
+        }
+
+        // ==================== 9. PEN & DRAWING PRACTICE LOGIC ====================
+        let penSession = {
+            questions: [],
+            currentIndex: 0
+        };
+
+        // Canvas Drawing State
+        let canvas, ctx;
+        let isDrawing = false;
+        let currentTool = 'pen';
+        let penColor = '#0f172a';
+        let penWidth = 4;
+        let startPt = { x: 0, y: 0 };
+        let snapshot = null;
+        let undoStack = [];
+        let palmRejectionOnlyPen = false; // Huawei Pen Lite / Stylus Only mode
+        let lastPoint = null;
+
+        function resizeCanvas() {
+            if (!canvas) return;
+            const wrapper = document.getElementById('canvas-wrapper');
+            if (!wrapper) return;
+            const rect = wrapper.getBoundingClientRect();
+            const width = rect.width || wrapper.clientWidth || 800;
+            const height = rect.height || wrapper.clientHeight || 500;
+            if (canvas.width === width && canvas.height === height) return;
+
+            let tempImage = null;
+            if (canvas.width > 0 && canvas.height > 0 && ctx) {
+                try {
+                    tempImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                } catch (e) {}
+            }
+
+            canvas.width = width;
+            canvas.height = height;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+
+            if (tempImage) {
+                ctx.putImageData(tempImage, 0, 0);
+            }
+        }
+
+        function startPenPractice(customList = null) {
+            let list = customList;
+            let mins = parseInt(document.getElementById('pen-minutes').value) || 30;
+
+            if (!list) {
+                const subject = document.getElementById('pen-subject').value;
+                const category = document.getElementById('pen-category').value;
+                const status = document.getElementById('pen-status').value;
+                const count = parseInt(document.getElementById('pen-count').value) || 5;
+                list = filterQuestions({ type: 'essay', subject, category, status, count });
+            }
+
+            if (list.length === 0) {
+                showToast('រកមិនឃើញលំហាត់សរសេរតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+                return;
+            }
+
+            penSession = { questions: list, currentIndex: 0 };
+            document.getElementById('pen-setup-panel').classList.add('hidden');
+            document.getElementById('pen-active-panel').classList.remove('hidden');
+
+            setTimeout(() => {
+                resizeCanvas();
+                clearCanvas();
+            }, 50);
+
+            setCustomTimer(mins, true, 'ហ្វឹកហាត់សរសេរ', () => {
+                showToast('អស់ម៉ោងហ្វឹកហាត់សរសេរហើយ!', 'warning');
+            });
+
+            renderPenQuestion();
+        }
+
+        function renderPenQuestion() {
+            const q = penSession.questions[penSession.currentIndex];
+            const total = penSession.questions.length;
+            document.getElementById('pen-progress-text').textContent = `លំហាត់ទី ${penSession.currentIndex + 1} / ${total}`;
+            document.getElementById('pen-q-subject').textContent = q.subject;
+            document.getElementById('pen-q-text').textContent = q.question;
+            document.getElementById('pen-solution-text').textContent = q.explanation || 'មិនមានអត្រាកំណែគំរូទេ។';
+            document.getElementById('pen-solution-box').classList.add('hidden');
+            undoStack = [];
+            if (ctx && canvas) clearCanvas();
+        }
+
+        function toggleSampleSolution() {
+            document.getElementById('pen-solution-box').classList.toggle('hidden');
+        }
+
+        function ratePenQuestion(isGood) {
+            const q = penSession.questions[penSession.currentIndex];
+            const dbQ = appData.questions.find(item => item.id === q.id);
+            appData.stats.totalAnswered++;
+            if (dbQ) {
+                dbQ.attempts++;
+                if (isGood) {
+                    dbQ.status = 'learned';
+                    dbQ.correctCount++;
+                    appData.stats.totalCorrect++;
+                    playSound('correct');
+                    showToast('អស្ចារ្យ! បានកត់ត្រាថាធ្វើបានល្អ', 'success');
+                } else {
+                    dbQ.status = 'review';
+                    playSound('wrong');
+                    showToast('បានកត់ត្រាទុកក្នុងបញ្ជីត្រូវហាត់បន្ថែម', 'warning');
+                }
+            }
+            saveData();
+        }
+
+        function prevPenQuestion() {
+            if (penSession.currentIndex > 0) {
+                penSession.currentIndex--;
+                renderPenQuestion();
+            }
+        }
+
+        function downloadCanvasPNG() {
+            const link = document.createElement('a');
+            link.download = `ExamPrep_Work_${Date.now()}.png`;
+            link.href = canvas.toDataURL('image/png');
+            link.click();
+            showToast('បានទាញយកសន្លឹកកិច្ចការជារូបភាព PNG!', 'success');
+        }
+
+        function initCanvas() {
+            canvas = document.getElementById('drawing-canvas');
+            ctx = canvas.getContext('2d');
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+
+            // Pointer Events (Optimized for Huawei M-Pencil / Pen Lite, Stylus, Touch & Mouse)
+            canvas.addEventListener('pointerdown', handlePointerDown);
+            canvas.addEventListener('pointermove', handlePointerMove);
+            canvas.addEventListener('pointerup', handlePointerUp);
+            canvas.addEventListener('pointercancel', handlePointerUp);
+
+            // Initialize Draggable Geometry Tools
+            makeElementDraggable('geo-ruler');
+            makeElementDraggable('geo-setsquare');
+            makeElementDraggable('geo-protractor');
+        }
+
+        function togglePalmRejection() {
+            palmRejectionOnlyPen = !palmRejectionOnlyPen;
+            const btn = document.getElementById('btn-palm-rejection');
+            const label = document.getElementById('palm-status-text');
+            if (palmRejectionOnlyPen) {
+                btn.classList.add('bg-emerald-600', 'text-white');
+                btn.classList.remove('bg-slate-100', 'dark:bg-slate-700');
+                label.textContent = 'Huawei Pen Only';
+                showToast('បានបើកមុខងារ Huawei Pen / Stylus Only (ការពារបាតដៃប៉ះ)', 'success');
+            } else {
+                btn.classList.remove('bg-emerald-600', 'text-white');
+                btn.classList.add('bg-slate-100', 'dark:bg-slate-700');
+                label.textContent = 'Pen + Touch';
+                showToast('អនុញ្ញាតទាំងប៊ិក Stylus និងម្រាមដៃ', 'info');
+            }
+        }
+
+        function saveUndoState() {
+            if (undoStack.length > 20) undoStack.shift();
+            undoStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+        }
+
+        function undoCanvas() {
+            if (undoStack.length > 0) {
+                const imgData = undoStack.pop();
+                ctx.putImageData(imgData, 0, 0);
+            }
+        }
+
+        function clearCanvas() {
+            saveUndoState();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function getPointerPos(e) {
+            const rect = canvas.getBoundingClientRect();
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top,
+                pressure: e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5
+            };
+        }
+
+        function handlePointerDown(e) {
+            // Huawei Pen Lite / Stylus Palm Rejection Check
+            if (palmRejectionOnlyPen && e.pointerType === 'touch') return;
+
+            isDrawing = true;
+            canvas.setPointerCapture(e.pointerId);
+            saveUndoState();
+            const pos = getPointerPos(e);
+            startPt = pos;
+            lastPoint = pos;
+            snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+            ctx.beginPath();
+            ctx.moveTo(pos.x, pos.y);
+        }
+
+        function handlePointerMove(e) {
+            if (!isDrawing) return;
+            if (palmRejectionOnlyPen && e.pointerType === 'touch') return;
+
+            // Use coalesced events for ultra-smooth Huawei Pen Lite strokes
+            const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+            const pos = getPointerPos(e);
+
+            // Configure tool styles
+            ctx.globalAlpha = 1.0;
+            ctx.setLineDash([]);
+            ctx.globalCompositeOperation = 'source-over';
+
+            if (currentTool === 'eraser') {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.lineWidth = penWidth * 4;
+                ctx.lineTo(pos.x, pos.y);
+                ctx.stroke();
+                return;
+            }
+
+            if (currentTool === 'pen' || currentTool === 'pencil' || currentTool === 'highlighter') {
+                ctx.strokeStyle = penColor;
+                events.forEach(ev => {
+                    const pt = getPointerPos(ev);
+                    if (currentTool === 'highlighter') {
+                        ctx.globalAlpha = 0.35;
+                        ctx.lineWidth = penWidth * 4;
+                    } else if (currentTool === 'pencil') {
+                        ctx.globalAlpha = 0.75;
+                        ctx.lineWidth = Math.max(1, penWidth * 0.6);
+                    } else {
+                        // Huawei Pen Lite / Stylus pressure sensitivity
+                        const pressureFactor = ev.pointerType === 'pen' ? (0.45 + pt.pressure * 1.1) : 1;
+                        ctx.lineWidth = penWidth * pressureFactor;
+                    }
+                    // Smooth quadratic curve interpolation
+                    const midX = (lastPoint.x + pt.x) / 2;
+                    const midY = (lastPoint.y + pt.y) / 2;
+                    ctx.quadraticCurveTo(lastPoint.x, lastPoint.y, midX, midY);
+                    ctx.stroke();
+                    ctx.beginPath();
+                    ctx.moveTo(midX, midY);
+                    lastPoint = pt;
+                });
+                return;
+            }
+
+            // Geometric Shape Tools (Restore snapshot first for live preview)
+            ctx.putImageData(snapshot, 0, 0);
+            ctx.strokeStyle = penColor;
+            ctx.lineWidth = penWidth;
+
+            if (currentTool === 'line') {
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.lineTo(pos.x, pos.y);
+                ctx.stroke();
+            } else if (currentTool === 'dashed') {
+                ctx.setLineDash([8, 6]);
+                ctx.beginPath();
+                ctx.moveTo(startPt.x, startPt.y);
+                ctx.lineTo(pos.x, pos.y);
+                ctx.stroke();
+            } else if (currentTool === 'rect') {
+                ctx.strokeRect(startPt.x, startPt.y, pos.x - startPt.x, pos.y - startPt.y);
+            } else if (currentTool === 'arrow') {
+                drawArrow(ctx, startPt.x, startPt.y, pos.x, pos.y, penWidth);
+            } else if (currentTool === 'compass') {
+                // Compass: Center at startPt, radius to pos
+                const radius = Math.hypot(pos.x - startPt.x, pos.y - startPt.y);
+                ctx.beginPath();
+                ctx.arc(startPt.x, startPt.y, radius, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.fillStyle = penColor;
+                ctx.beginPath();
+                ctx.arc(startPt.x, startPt.y, 3, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (currentTool === 'parabola') {
+                // Parabola: Vertex at startPt, passing through pos
+                drawParabola(ctx, startPt.x, startPt.y, pos.x, pos.y);
+            }
+        }
+
+        function drawParabola(context, vx, vy, px, py) {
+            const dx = px - vx;
+            const dy = py - vy;
+            if (Math.abs(dx) < 2) return;
+            // y - vy = a * (x - vx)^2  =>  a = dy / (dx^2)
+            const a = dy / (dx * dx);
+            const span = Math.abs(dx) * 1.3;
+            context.beginPath();
+            for (let x = vx - span; x <= vx + span; x += 2) {
+                const y = vy + a * Math.pow(x - vx, 2);
+                if (x === vx - span) context.moveTo(x, y);
+                else context.lineTo(x, y);
+            }
+            context.stroke();
+            // Draw vertex dot
+            context.fillStyle = penColor;
+            context.beginPath();
+            context.arc(vx, vy, 3, 0, Math.PI * 2);
+            context.fill();
+        }
+
+        function handlePointerUp(e) {
+            if (!isDrawing) return;
+            isDrawing = false;
+            ctx.globalAlpha = 1.0;
+            ctx.setLineDash([]);
+            ctx.globalCompositeOperation = 'source-over';
+        }
+
+        function drawArrow(context, fromx, fromy, tox, toy, width) {
+            const headlen = 10 + width * 1.5;
+            const angle = Math.atan2(toy - fromy, tox - fromx);
+            context.beginPath();
+            context.moveTo(fromx, fromy);
+            context.lineTo(tox, toy);
+            context.lineTo(tox - headlen * Math.cos(angle - Math.PI / 6), toy - headlen * Math.sin(angle - Math.PI / 6));
+            context.moveTo(tox, toy);
+            context.lineTo(tox - headlen * Math.cos(angle + Math.PI / 6), toy - headlen * Math.sin(angle + Math.PI / 6));
+            context.stroke();
+        }
+
+        function setTool(tool) {
+            currentTool = tool;
+            document.querySelectorAll('.tool-btn').forEach(btn => {
+                if (btn.dataset.tool === tool) {
+                    btn.classList.add('bg-blue-600', 'text-white');
+                } else {
+                    btn.classList.remove('bg-blue-600', 'text-white');
+                }
+            });
+        }
+
+        function setPenColor(color) {
+            penColor = color;
+            document.getElementById('custom-color-picker').value = color;
+        }
+
+        function setPenWidth(w) {
+            penWidth = parseInt(w);
+        }
+
+        function changePaperStyle(styleClass) {
+            const wrapper = document.getElementById('canvas-wrapper');
+            wrapper.classList.remove('paper-exam', 'paper-blank', 'paper-lined', 'paper-grid', 'paper-dotted');
+            wrapper.classList.add(styleClass);
+        }
+
+        // Interactive Geometry Overlay Controls (Ruler, Set Square, Protractor)
+        const geoRotations = { 'geo-ruler': 0, 'geo-setsquare': 0, 'geo-protractor': 0 };
+
+        function toggleGeoOverlay(type) {
+            const el = document.getElementById(`geo-${type}`);
+            const btn = document.getElementById(`btn-geo-${type}`);
+            if (!el) return;
+            el.classList.toggle('hidden');
+            if (!el.classList.contains('hidden')) {
+                btn.classList.add('bg-amber-500', 'text-white');
+                btn.classList.remove('bg-slate-100', 'dark:bg-slate-700');
+            } else {
+                btn.classList.remove('bg-amber-500', 'text-white');
+                btn.classList.add('bg-slate-100', 'dark:bg-slate-700');
+            }
+        }
+
+        function rotateGeo(id, delta) {
+            geoRotations[id] = (geoRotations[id] + delta) % 360;
+            const el = document.getElementById(id);
+            if (el) el.style.transform = `rotate(${geoRotations[id]}deg)`;
+        }
+
+        function makeElementDraggable(id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            let dragging = false, sx, sy, il, it;
+
+            el.addEventListener('pointerdown', e => {
+                if (e.target.tagName === 'BUTTON') return;
+                dragging = true;
+                el.setPointerCapture(e.pointerId);
+                sx = e.clientX;
+                sy = e.clientY;
+                il = el.offsetLeft;
+                it = el.offsetTop;
+            });
+            el.addEventListener('pointermove', e => {
+                if (!dragging) return;
+                el.style.left = `${il + (e.clientX - sx)}px`;
+                el.style.top = `${it + (e.clientY - sy)}px`;
+            });
+            el.addEventListener('pointerup', () => { dragging = false; });
+        }
+
+        // ==================== SCIENTIFIC CALCULATOR LOGIC ====================
+        let calcExpression = '';
+
+        function toggleCalculator() {
+            const calc = document.getElementById('floating-calculator');
+            calc.classList.toggle('hidden');
+            lucide.createIcons();
+        }
+
+        function calcInput(val) {
+            if (calcExpression === '0' && !isNaN(val)) calcExpression = '';
+            calcExpression += val;
+            document.getElementById('calc-display').value = calcExpression.replace(/Math\.PI/g, 'π');
+        }
+
+        function calcClear() {
+            calcExpression = '';
+            document.getElementById('calc-display').value = '0';
+            document.getElementById('calc-history').textContent = '';
+        }
+
+        function calcBackspace() {
+            calcExpression = calcExpression.slice(0, -1);
+            document.getElementById('calc-display').value = calcExpression || '0';
+        }
+
+        function calcFunc(fn) {
+            try {
+                const currentVal = calcExpression ? eval(calcExpression) : 0;
+                let res = 0;
+                if (fn === 'sin') res = Math.sin(currentVal * Math.PI / 180);
+                else if (fn === 'cos') res = Math.cos(currentVal * Math.PI / 180);
+                else if (fn === 'tan') res = Math.tan(currentVal * Math.PI / 180);
+                else if (fn === 'sqrt') res = Math.sqrt(currentVal);
+                else if (fn === 'sq') res = Math.pow(currentVal, 2);
+                else if (fn === 'log') res = Math.log10(currentVal);
+                else if (fn === 'ln') res = Math.log(currentVal);
+
+                res = Math.round(res * 1e10) / 1e10;
+                document.getElementById('calc-history').textContent = `${fn}(${currentVal})`;
+                calcExpression = String(res);
+                document.getElementById('calc-display').value = calcExpression;
+            } catch (e) {
+                document.getElementById('calc-display').value = 'Error';
+                calcExpression = '';
+            }
+        }
+
+        function calcEvaluate() {
+            try {
+                if (!calcExpression) return;
+                document.getElementById('calc-history').textContent = calcExpression.replace(/Math\.PI/g, 'π') + ' =';
+                const result = eval(calcExpression);
+                const rounded = Math.round(result * 1e10) / 1e10;
+                calcExpression = String(rounded);
+                document.getElementById('calc-display').value = calcExpression;
+            } catch (e) {
+                document.getElementById('calc-display').value = 'Error';
+                calcExpression = '';
+            }
+        }
+
+        function nextPenQuestion() {
+            if (penSession.currentIndex < penSession.questions.length - 1) {
+                penSession.currentIndex++;
+                renderPenQuestion();
+            } else {
+                showToast('អ្នកបានបញ្ចប់លំហាត់ទាំងអស់ហើយ!', 'success');
+            }
+        }
+
+        function exitPenPractice() {
+            pauseTimer();
+            document.getElementById('pen-active-panel').classList.add('hidden');
+            document.getElementById('pen-setup-panel').classList.remove('hidden');
+        }
+
+        // ==================== 10. TIMED EXAM LOGIC ====================
+        let examSession = {
+            questions: [],
+            answers: {} // qId -> selectedIdx or text
+        };
+
+        function startTimedExam() {
+            const category = document.getElementById('exam-category').value;
+            const subject = document.getElementById('exam-subject').value;
+            const qtype = document.getElementById('exam-qtype').value;
+            const status = document.getElementById('exam-status').value;
+            const count = parseInt(document.getElementById('exam-count').value) || 10;
+            const mins = parseInt(document.getElementById('exam-minutes').value) || 20;
+
+            const typeFilter = qtype === 'mixed' ? 'all' : qtype;
+            const list = filterQuestions({ type: typeFilter, subject, category, status, count });
+
+            if (list.length === 0) {
+                showToast('រកមិនឃើញសំណួរប្រឡងតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+                return;
+            }
+
+            examSession = { questions: list, answers: {} };
+            document.getElementById('exam-setup-panel').classList.add('hidden');
+            document.getElementById('exam-result-panel').classList.add('hidden');
+            document.getElementById('exam-active-panel').classList.remove('hidden');
+
+            renderExamQuestions();
+            updateExamProgress();
+
+            // Auto-submit when timer reaches 00:00
+            setCustomTimer(mins, true, 'កំពុងប្រឡង', () => {
+                submitExam(true);
+            });
+        }
+
+        function renderExamQuestions() {
+            const container = document.getElementById('exam-questions-list');
+            const khmerLabels = ['ក', 'ខ', 'គ', 'ឃ'];
+
+            container.innerHTML = examSession.questions.map((q, index) => {
+                if (q.type === 'mcq') {
+                    return `
+                        <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-xs font-bold text-indigo-600 dark:text-indigo-400">សំណួរទី ${index + 1} • ${q.subject}</span>
+                                <span class="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">ពហុជ្រើសរើស</span>
+                            </div>
+                            <p class="font-bold text-base mb-4">${q.question}</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                ${q.options.map((opt, oIdx) => `
+                                    <label class="flex items-center gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700/50 cursor-pointer transition">
+                                        <input type="radio" name="exam_q_${q.id}" value="${oIdx}" onchange="recordExamAnswer('${q.id}', ${oIdx})" class="w-4 h-4 text-indigo-600">
+                                        <span class="text-sm font-medium"><b>${khmerLabels[oIdx]}.</b> ${opt}</span>
+                                    </label>
+                                `).join('')}
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    return `
+                        <div class="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-xs font-bold text-purple-600 dark:text-purple-400">សំណួរទី ${index + 1} • ${q.subject}</span>
+                                <span class="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">សំណួរសរសេរ</span>
+                            </div>
+                            <p class="font-bold text-base mb-4">${q.question}</p>
+                            <textarea rows="4" oninput="recordExamAnswer('${q.id}', this.value)" placeholder="សរសេរចម្លើយរបស់អ្នកនៅទីនេះ..." class="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:ring-2 focus:ring-indigo-500"></textarea>
+                        </div>
+                    `;
+                }
+            }).join('');
+        }
+
+        function recordExamAnswer(qId, val) {
+            if (val === '' || val === null || val === undefined) {
+                delete examSession.answers[qId];
+            } else {
+                examSession.answers[qId] = val;
+            }
+            updateExamProgress();
+        }
+
+        function updateExamProgress() {
+            const answered = Object.keys(examSession.answers).length;
+            const total = examSession.questions.length;
+            document.getElementById('exam-answered-count').textContent = `បានឆ្លើយ ${answered} / ${total} សំណួរ`;
+        }
+
+        function confirmSubmitExam() {
+            showModal({
+                title: 'បញ្ជាក់ការបញ្ជូនសន្លឹកកិច្ចការ',
+                message: 'តើអ្នកពិតជាចង់បញ្ជូនសន្លឹកកិច្ចការប្រឡងឥឡូវនេះមែនទេ?',
+                confirmText: 'បញ្ជូនឥឡូវនេះ',
+                onConfirm: () => submitExam(false)
+            });
+        }
+
+        function submitExam(isAuto = false) {
+            pauseTimer();
+            let correctCount = 0;
+            let wrongCount = 0;
+            const reviewHtml = [];
+            const khmerLabels = ['ក', 'ខ', 'គ', 'ឃ'];
+
+            examSession.questions.forEach((q, idx) => {
+                const userAns = examSession.answers[q.id];
+                const dbQ = appData.questions.find(item => item.id === q.id);
+                appData.stats.totalAnswered++;
+                if (dbQ) dbQ.attempts++;
+
+                if (q.type === 'mcq') {
+                    const isCorrect = userAns !== undefined && parseInt(userAns) === q.correctIndex;
+                    if (isCorrect) {
+                        correctCount++;
+                        appData.stats.totalCorrect++;
+                        if (dbQ) { dbQ.status = 'learned'; dbQ.correctCount++; }
+                    } else {
+                        wrongCount++;
+                        if (dbQ) dbQ.status = 'review';
+                    }
+
+                    reviewHtml.push(`
+                        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border-l-4 ${isCorrect ? 'border-emerald-500' : 'border-rose-500'} shadow-sm">
+                            <div class="flex justify-between items-start gap-2 mb-2">
+                                <span class="font-bold text-sm">សំណួរទី ${idx + 1}: ${q.question}</span>
+                                <span class="text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${isCorrect ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}">
+                                    ${isCorrect ? 'ត្រឹមត្រូវ' : 'ខុស'}
+                                </span>
+                            </div>
+                            <p class="text-xs text-slate-500 mb-1">ចម្លើយរបស់អ្នក៖ <b>${userAns !== undefined ? khmerLabels[userAns] + '. ' + q.options[userAns] : 'មិនបានឆ្លើយ'}</b></p>
+                            <p class="text-xs text-emerald-600 dark:text-emerald-400 mb-2">ចម្លើយត្រឹមត្រូវ៖ <b>${khmerLabels[q.correctIndex]}. ${q.options[q.correctIndex]}</b></p>
+                            <p class="text-xs bg-slate-50 dark:bg-slate-700/50 p-3 rounded-xl text-slate-600 dark:text-slate-300">${q.explanation || ''}</p>
+                        </div>
+                    `);
+                } else {
+                    const hasAnswered = userAns && userAns.trim().length > 0;
+                    if (hasAnswered) {
+                        correctCount++;
+                        appData.stats.totalCorrect++;
+                        if (dbQ) dbQ.status = 'learned';
+                    } else {
+                        wrongCount++;
+                        if (dbQ) dbQ.status = 'review';
+                    }
+                    reviewHtml.push(`
+                        <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border-l-4 border-purple-500 shadow-sm">
+                            <div class="font-bold text-sm mb-2">សំណួរទី ${idx + 1} (សរសេរ): ${q.question}</div>
+                            <p class="text-xs text-slate-500 mb-2">ចម្លើយរបស់អ្នក៖ <span class="italic">${hasAnswered ? userAns : 'មិនបានសរសេរ'}</span></p>
+                            <div class="text-xs bg-amber-50 dark:bg-amber-950/40 p-3 rounded-xl text-slate-700 dark:text-slate-200 whitespace-pre-line"><b>អត្រាកំណែគំរូ៖</b>\n${q.explanation || ''}</div>
+                        </div>
+                    `);
+                }
+            });
+
+            saveData();
+            const total = examSession.questions.length;
+            const pct = Math.round((correctCount / total) * 100);
+
+            document.getElementById('exam-active-panel').classList.add('hidden');
+            document.getElementById('exam-result-panel').classList.remove('hidden');
+            document.getElementById('exam-res-score').textContent = `${correctCount}/${total}`;
+            document.getElementById('exam-res-percent').textContent = `${pct}%`;
+            document.getElementById('exam-res-wrong').textContent = wrongCount;
+            document.getElementById('exam-review-list').innerHTML = reviewHtml.join('');
+
+            if (isAuto) showToast('អស់ម៉ោងប្រឡង! ប្រព័ន្ធបានបញ្ជូនសន្លឹកកិច្ចការដោយស្វ័យប្រវត្តិ។', 'info');
+        }
+
+        function resetExamView() {
+            document.getElementById('exam-result-panel').classList.add('hidden');
+            document.getElementById('exam-setup-panel').classList.remove('hidden');
+        }
+
+        // ==================== 11. MISTAKES REVIEW LOGIC ====================
+        function renderMistakesView() {
+            const mistakes = appData.questions.filter(q => q.status === 'review');
+            const container = document.getElementById('mistakes-list-container');
+            const btnAll = document.getElementById('btn-practice-mistakes');
+
+            if (mistakes.length === 0) {
+                btnAll.classList.add('hidden');
+                container.innerHTML = `
+                    <div class="col-span-full bg-white dark:bg-slate-800 p-10 rounded-3xl border border-slate-200 dark:border-slate-700 text-center">
+                        <div class="w-14 h-14 rounded-2xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 mx-auto flex items-center justify-center mb-3">
+                            <i data-lucide="check-circle" class="w-8 h-8"></i>
+                        </div>
+                        <h3 class="font-bold text-lg">អស្ចារ្យ! មិនមានសំណួរខុសដែលត្រូវរំលឹកទេ</h3>
+                        <p class="text-sm text-slate-500 mt-1">អ្នកបានធ្វើសំណួរទាំងអស់យ៉ាងស្ទាត់ជំនាញ។</p>
+                    </div>
+                `;
+                lucide.createIcons();
+                return;
+            }
+
+            btnAll.classList.remove('hidden');
+            container.innerHTML = mistakes.map(q => `
+                <div class="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between gap-4">
+                    <div>
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <span class="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400">${q.subject}</span>
+                            <span class="text-xs text-slate-400">${q.type === 'mcq' ? 'ពហុជ្រើសរើស' : 'សរសេរតាមប៊ិក'}</span>
+                        </div>
+                        <p class="font-bold text-sm leading-relaxed">${q.question}</p>
+                    </div>
+                    <div class="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+                        <button onclick="retrySingleMistake('${q.id}')" class="flex-1 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5">
+                            <i data-lucide="rotate-cw" class="w-3.5 h-3.5"></i> ហាត់ធ្វើឡើងវិញ
+                        </button>
+                        <button onclick="removeFromMistakes('${q.id}')" class="px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition" title="យល់ច្បាស់ហើយ ដកចេញ">
+                            <i data-lucide="check" class="w-4 h-4"></i> យល់ច្បាស់ហើយ
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+            lucide.createIcons();
+        }
+
+        function retrySingleMistake(qId) {
+            const q = appData.questions.find(item => item.id === qId);
+            if (!q) return;
+            if (q.type === 'mcq') {
+                switchTab('mcq');
+                startMCQPractice([q]);
+            } else {
+                switchTab('pen');
+                startPenPractice([q]);
+            }
+        }
+
+        function practiceAllMistakes() {
+            const mcqMistakes = appData.questions.filter(q => q.status === 'review' && q.type === 'mcq');
+            const penMistakes = appData.questions.filter(q => q.status === 'review' && q.type === 'essay');
+            if (mcqMistakes.length > 0) {
+                switchTab('mcq');
+                startMCQPractice(mcqMistakes);
+            } else if (penMistakes.length > 0) {
+                switchTab('pen');
+                startPenPractice(penMistakes);
+            }
+        }
+
+        function removeFromMistakes(qId) {
+            const q = appData.questions.find(item => item.id === qId);
+            if (q) {
+                q.status = 'learned';
+                saveData();
+                renderMistakesView();
+                showToast('បានដកសំណួរចេញពីបញ្ជីរំលឹករួចរាល់!', 'success');
+            }
+        }
+
+        // ==================== 12. QUESTION BANK, AI, CATEGORIES & EXCEL ====================
+        function switchBankSubTab(subName) {
+            document.querySelectorAll('.bank-sub-view').forEach(el => el.classList.add('hidden'));
+            document.getElementById(`bank-sub-${subName}`).classList.remove('hidden');
+
+            document.querySelectorAll('.bank-sub-btn').forEach(btn => {
+                if (btn.dataset.subtab === subName) {
+                    btn.classList.add('bg-blue-600', 'text-white');
+                    btn.classList.remove('bg-slate-100', 'dark:bg-slate-800', 'text-slate-600', 'dark:text-slate-300');
+                } else {
+                    btn.classList.remove('bg-blue-600', 'text-white');
+                    btn.classList.add('bg-slate-100', 'dark:bg-slate-800', 'text-slate-600', 'dark:text-slate-300');
+                }
+            });
+            lucide.createIcons();
+        }
+
+        function renderQuestionBankList() {
+            const search = (document.getElementById('bank-search').value || '').toLowerCase();
+            const subFilter = document.getElementById('bank-filter-subject').value;
+            const typeFilter = document.getElementById('bank-filter-type').value;
+
+            const filtered = appData.questions.filter(q => {
+                if (subFilter !== 'all' && q.subject !== subFilter) return false;
+                if (typeFilter !== 'all' && q.type !== typeFilter) return false;
+                if (search && !q.question.toLowerCase().includes(search) && !q.subject.toLowerCase().includes(search)) return false;
+                return true;
+            });
+
+            const container = document.getElementById('bank-questions-container');
+            if (filtered.length === 0) {
+                container.innerHTML = `<div class="bg-white dark:bg-slate-800 p-8 rounded-2xl text-center text-sm text-slate-500">មិនមានសំណួរត្រូវនឹងការស្វែងរកទេ។</div>`;
+                return;
+            }
+
+            container.innerHTML = filtered.map(q => {
+                const cat = appData.categories.find(c => c.id === q.categoryId);
+                return `
+                    <div class="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-4">
+                        <div class="space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">${q.subject}</span>
+                                <span class="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">${cat ? cat.name : 'ទូទៅ'}</span>
+                                <span class="text-xs px-2 py-0.5 rounded ${q.type === 'mcq' ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-300' : 'bg-purple-50 text-purple-600 dark:bg-purple-900/30 dark:text-purple-300'}">${q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}</span>
+                            </div>
+                            <p class="font-semibold text-sm">${q.question}</p>
+                        </div>
+                        <button onclick="deleteQuestion('${q.id}')" class="p-2 rounded-xl text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-900/30 shrink-0" title="លុបសំណួរ">
+                            <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function deleteQuestion(qId) {
+            showModal({
+                title: 'លុបសំណួរ',
+                message: 'តើអ្នកពិតជាចង់លុបសំណួរនេះចេញពីឃ្លាំងមែនទេ?',
+                confirmText: 'លុបចោល',
+                onConfirm: () => {
+                    appData.questions = appData.questions.filter(q => q.id !== qId);
+                    saveData();
+                    renderQuestionBankList();
+                    populateDropdowns();
+                    showToast('បានលុបសំណួររួចរាល់', 'info');
+                }
+            });
+        }
+
+        // Duplicate Check Helper
+        function isDuplicateQuestion(questionText) {
+            const normalized = questionText.trim().toLowerCase().replace(/\s+/g, ' ');
+            return appData.questions.some(q => q.question.trim().toLowerCase().replace(/\s+/g, ' ') === normalized);
+        }
+
+        // AI Prompt Generator & Importer
+        function updateAIPromptPreview() {
+            const subject = document.getElementById('ai-subject').value || 'ទូទៅ';
+            const topic = document.getElementById('ai-topic').value || 'ទូទៅ';
+            const count = document.getElementById('ai-count').value || 5;
+            const qtype = document.getElementById('ai-qtype').value;
+
+            const formatExample = qtype === 'mcq'
+                ? `[{"type":"mcq","subject":"${subject}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
+                : `[{"type":"essay","subject":"${subject}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
+
+            const promptText = `សូមបង្កើតសំណួរត្រៀមប្រឡងជាភាសាខ្មែរ ចំនួន ${count} សំណួរ សម្រាប់មុខវិជ្ជា "${subject}" លើប្រធានបទ "${topic}"។
+សូមឆ្លើយតបជាទម្រង់ JSON Array សុទ្ធសាធ (កុំដាក់អក្សរពន្យល់ក្រៅពី JSON) តាមគំរូខាងក្រោម៖
+${formatExample}`;
+
+            document.getElementById('ai-prompt-output').value = promptText;
+        }
+
+        function copyAIPrompt() {
+            const textarea = document.getElementById('ai-prompt-output');
+            textarea.select();
+            document.execCommand('copy');
+            showToast('បានចម្លងគំរូពាក្យបញ្ជា AI រួចរាល់! សូមបិទភ្ជាប់ក្នុង Gemini ឬ ChatGPT។', 'success');
+        }
+
+        function importFromAI() {
+            const raw = document.getElementById('ai-json-input').value.trim();
+            const categoryId = document.getElementById('ai-category').value || (appData.categories[0]?.id || 'cat_1');
+
+            if (!raw) {
+                showToast('សូមបិទភ្ជាប់ទិន្នន័យ JSON ពី AI ជាមុនសិន!', 'warning');
+                return;
+            }
+
+            try {
+                // Clean markdown code blocks if AI included ```json ... ```
+                const cleaned = raw.replace(/^```json\s*/i, '').replace(/^```\s*/i, '').replace(/```\s*$/i, '').trim();
+                const parsed = JSON.parse(cleaned);
+                if (!Array.isArray(parsed)) throw new Error('Invalid format');
+
+                let addedCount = 0;
+                let duplicateCount = 0;
+
+                parsed.forEach((item, idx) => {
+                    if (!item.question) return;
+                    if (isDuplicateQuestion(item.question)) {
+                        duplicateCount++;
+                        return;
+                    }
+                    appData.questions.push({
+                        id: `q_ai_${Date.now()}_${idx}`,
+                        type: item.type === 'essay' ? 'essay' : 'mcq',
+                        subject: item.subject || document.getElementById('ai-subject').value || 'ទូទៅ',
+                        categoryId: categoryId,
+                        question: item.question,
+                        options: Array.isArray(item.options) ? item.options : [],
+                        correctIndex: typeof item.correctIndex === 'number' ? item.correctIndex : 0,
+                        explanation: item.explanation || '',
+                        status: 'unlearned',
+                        attempts: 0,
+                        correctCount: 0
+                    });
+                    addedCount++;
+                });
+
+                saveData();
+                populateDropdowns();
+                renderQuestionBankList();
+                document.getElementById('ai-json-input').value = '';
+
+                if (duplicateCount > 0) {
+                    showModal({
+                        title: 'លទ្ធផលនាំចូល និងការត្រួតពិនិត្យសំណួរជាន់គ្នា',
+                        message: `បាននាំចូលសំណួរថ្មីចំនួន ${addedCount} សំណួរដោយជោគជ័យ! និងបានរកឃើញសំណួរជាន់គ្នាចំនួន ${duplicateCount} សំណួរដែលត្រូវបានរំលងដោយស្វ័យប្រវត្តិ។`,
+                        showCancel: false
+                    });
+                } else {
+                    showToast(`បាននាំចូលសំណួរថ្មីចំនួន ${addedCount} ដោយជោគជ័យ!`, 'success');
+                }
+            } catch (err) {
+                showToast('ទម្រង់ JSON មិនត្រឹមត្រូវទេ! សូមពិនិត្យការចម្លងពី AI ម្តងទៀត។', 'error');
+            }
+        }
+
+        // Manual Add Question
+        function toggleManualTypeFields() {
+            const type = document.getElementById('man-type').value;
+            const mcqFields = document.getElementById('man-mcq-fields');
+            if (type === 'mcq') mcqFields.classList.remove('hidden');
+            else mcqFields.classList.add('hidden');
+        }
+
+        function saveManualQuestion() {
+            const type = document.getElementById('man-type').value;
+            const subject = document.getElementById('man-subject').value.trim() || 'ទូទៅ';
+            const categoryId = document.getElementById('man-category').value;
+            const question = document.getElementById('man-question').value.trim();
+            const explanation = document.getElementById('man-explanation').value.trim();
+
+            if (!question) {
+                showToast('សូមបញ្ចូលខ្លឹមសារសំណួរ!', 'warning');
+                return;
+            }
+
+            if (isDuplicateQuestion(question)) {
+                showModal({
+                    title: 'រកឃើញសំណួរជាន់គ្នា!',
+                    message: 'សំណួរនេះមានរួចហើយនៅក្នុងឃ្លាំងសំណួរ។ ប្រព័ន្ធមិនអនុញ្ញាតឱ្យបញ្ចូលទិន្នន័យស្ទួនទេ។',
+                    showCancel: false
+                });
+                return;
+            }
+
+            let options = [];
+            let correctIndex = -1;
+
+            if (type === 'mcq') {
+                options = [0, 1, 2, 3].map(i => document.getElementById(`man-opt-${i}`).value.trim());
+                if (options.some(o => !o)) {
+                    showToast('សូមបំពេញជម្រើសចម្លើយទាំង ៤!', 'warning');
+                    return;
+                }
+                const checked = document.querySelector('input[name="man-correct"]:checked');
+                correctIndex = checked ? parseInt(checked.value) : 0;
+            }
+
+            appData.questions.push({
+                id: `q_man_${Date.now()}`,
+                type,
+                subject,
+                categoryId,
+                question,
+                options,
+                correctIndex,
+                explanation,
+                status: 'unlearned',
+                attempts: 0,
+                correctCount: 0
+            });
+
+            saveData();
+            populateDropdowns();
+            renderQuestionBankList();
+            document.getElementById('man-question').value = '';
+            document.getElementById('man-explanation').value = '';
+            [0, 1, 2, 3].forEach(i => document.getElementById(`man-opt-${i}`).value = '');
+            showToast('បានរក្សាទុកសំណួរថ្មីចូលឃ្លាំងរួចរាល់!', 'success');
+        }
+
+        // Exam Categories Management
+        function renderCategoriesList() {
+            const search = (document.getElementById('search-category-input').value || '').toLowerCase();
+            const filtered = appData.categories.filter(c => c.name.toLowerCase().includes(search));
+            const container = document.getElementById('categories-list-container');
+
+            container.innerHTML = filtered.map(cat => {
+                const count = appData.questions.filter(q => q.categoryId === cat.id).length;
+                return `
+                    <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600">
+                        <div>
+                            <span class="font-bold text-sm">${cat.name}</span>
+                            <span class="text-xs text-slate-500 ml-2">(${count} សំណួរ)</span>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button onclick="editExamCategory('${cat.id}')" class="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400" title="កែសម្រួលឈ្មោះ">
+                                <i data-lucide="edit-2" class="w-4 h-4"></i>
+                            </button>
+                            <button onclick="deleteExamCategory('${cat.id}')" class="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-rose-500" title="លុប">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function addExamCategory() {
+            const input = document.getElementById('new-category-name');
+            const name = input.value.trim();
+            if (!name) return;
+            appData.categories.push({ id: `cat_${Date.now()}`, name });
+            input.value = '';
+            saveData();
+            populateDropdowns();
+            renderCategoriesList();
+            showToast('បានបង្កើតប្រភេទវិញ្ញាសាថ្មី!', 'success');
+        }
+
+        function editExamCategory(catId) {
+            const cat = appData.categories.find(c => c.id === catId);
+            if (!cat) return;
+            const newName = prompt('កែសម្រួលឈ្មោះវិញ្ញាសា៖', cat.name);
+            if (newName && newName.trim()) {
+                cat.name = newName.trim();
+                saveData();
+                populateDropdowns();
+                renderCategoriesList();
+                showToast('បានកែប្រែឈ្មោះវិញ្ញាសារួចរាល់!', 'success');
+            }
+        }
+
+        function deleteExamCategory(catId) {
+            if (appData.categories.length <= 1) {
+                showToast('ត្រូវរក្សាទុកប្រភេទវិញ្ញាសាយ៉ាងតិច ១!', 'warning');
+                return;
+            }
+            showModal({
+                title: 'លុបប្រភេទវិញ្ញាសា',
+                message: 'តើអ្នកពិតជាចង់លុបប្រភេទវិញ្ញាសានេះមែនទេ?',
+                confirmText: 'លុប',
+                onConfirm: () => {
+                    appData.categories = appData.categories.filter(c => c.id !== catId);
+                    saveData();
+                    populateDropdowns();
+                    renderCategoriesList();
+                    showToast('បានលុបប្រភេទវិញ្ញាសា!', 'info');
+                }
+            });
+        }
+
+        // Excel Export & Import
+        function exportExcel() {
+            if (typeof XLSX === 'undefined') {
+                showToast('បណ្ណាល័យ Excel កំពុងផ្ទុក សូមព្យាយាមម្តងទៀត!', 'warning');
+                return;
+            }
+
+            const qRows = appData.questions.map(q => {
+                const cat = appData.categories.find(c => c.id === q.categoryId);
+                return {
+                    ID: q.id,
+                    Type: q.type,
+                    Subject: q.subject,
+                    Category: cat ? cat.name : 'ទូទៅ',
+                    Question: q.question,
+                    OptionA: q.options[0] || '',
+                    OptionB: q.options[1] || '',
+                    OptionC: q.options[2] || '',
+                    OptionD: q.options[3] || '',
+                    CorrectIndex: q.correctIndex,
+                    Explanation: q.explanation,
+                    Status: q.status,
+                    Attempts: q.attempts,
+                    CorrectCount: q.correctCount
+                };
+            });
+
+            const statsRows = [
+                { Metric: 'TotalAnswered', Value: appData.stats.totalAnswered },
+                { Metric: 'TotalCorrect', Value: appData.stats.totalCorrect }
+            ];
+
+            const wb = XLSX.utils.book_new();
+            const wsQuestions = XLSX.utils.json_to_sheet(qRows);
+            const wsStats = XLSX.utils.json_to_sheet(statsRows);
+
+            XLSX.utils.book_append_sheet(wb, wsQuestions, 'Questions');
+            XLSX.utils.book_append_sheet(wb, wsStats, 'Statistics');
+
+            XLSX.writeFile(wb, `ExamPrep_Backup_${new Date().toISOString().slice(0, 10)}.xlsx`);
+            showToast('បាននាំចេញឯកសារ Excel ដោយជោគជ័យ!', 'success');
+        }
+
+        function importExcel(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                try {
+                    const data = new Uint8Array(e.target.result);
+                    const wb = XLSX.read(data, { type: 'array' });
+                    const ws = wb.Sheets['Questions'] || wb.Sheets[wb.SheetNames[0]];
+                    const rows = XLSX.utils.sheet_to_json(ws);
+
+                    let added = 0;
+                    let duplicates = 0;
+
+                    rows.forEach((row, idx) => {
+                        if (!row.Question) return;
+                        if (isDuplicateQuestion(String(row.Question))) {
+                            duplicates++;
+                            return;
+                        }
+
+                        // Find or create category
+                        let catId = appData.categories[0]?.id || 'cat_1';
+                        if (row.Category) {
+                            let existingCat = appData.categories.find(c => c.name === row.Category);
+                            if (!existingCat) {
+                                existingCat = { id: `cat_xl_${Date.now()}_${idx}`, name: row.Category };
+                                appData.categories.push(existingCat);
+                            }
+                            catId = existingCat.id;
+                        }
+
+                        const type = row.Type === 'essay' ? 'essay' : 'mcq';
+                        const options = type === 'mcq'
+                            ? [row.OptionA || '', row.OptionB || '', row.OptionC || '', row.OptionD || ''].map(String)
+                            : [];
+
+                        appData.questions.push({
+                            id: `q_xl_${Date.now()}_${idx}`,
+                            type,
+                            subject: row.Subject || 'ទូទៅ',
+                            categoryId: catId,
+                            question: String(row.Question),
+                            options,
+                            correctIndex: typeof row.CorrectIndex === 'number' ? row.CorrectIndex : 0,
+                            explanation: row.Explanation ? String(row.Explanation) : '',
+                            status: ['unlearned', 'learned', 'review'].includes(row.Status) ? row.Status : 'unlearned',
+                            attempts: Number(row.Attempts) || 0,
+                            correctCount: Number(row.CorrectCount) || 0
+                        });
+                        added++;
+                    });
+
+                    saveData();
+                    populateDropdowns();
+                    renderQuestionBankList();
+                    renderCategoriesList();
+
+                    showModal({
+                        title: 'លទ្ធផលនាំចូលពី Excel',
+                        message: `បាននាំចូលសំណួរថ្មីចំនួន ${added} សំណួរ។ សំណួរជាន់គ្នាចំនួន ${duplicates} ត្រូវបានត្រួតពិនិត្យ និងរំលងដោយស្វ័យប្រវត្តិ។`,
+                        showCancel: false
+                    });
+                } catch (err) {
+                    showToast('មានបញ្ហាក្នុងការអានឯកសារ Excel!', 'error');
+                }
+                event.target.value = '';
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // ==================== INITIALIZATION ====================
+        window.onload = function () {
+            applyTheme();
+            updateSoundUI();
+            populateDropdowns();
+            updateDashboardStats();
+            updateMistakeBadges();
+            initDraggableTimer();
+            makeElementDraggable('floating-calculator');
+            initCanvas();
+            updateAIPromptPreview();
+            lucide.createIcons();
+        };
+    </script>
+</body>
+</html>
