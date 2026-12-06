@@ -3,9 +3,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
+  BookmarkCheck,
   BookOpenCheck,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Compass,
   Download,
   Edit3,
@@ -19,6 +21,7 @@ import {
   Pen,
   Pencil,
   PenTool,
+  Play,
   Plus,
   RotateCcw,
   Ruler,
@@ -39,9 +42,17 @@ import type {
   PenToolType,
   Question,
   QuestionStatus,
+  SavedPenSession,
+  SessionMode,
   ToastKind,
 } from '../types/exam';
-import { clampMinutes, filterQuestions, getUniqueSubjects } from '../utils/examLogic';
+import {
+  clampMinutes,
+  filterQuestions,
+  formatClock,
+  getUniqueSubjects,
+  resolveSavedQuestions,
+} from '../utils/examLogic';
 import {
   PIXELS_PER_CM,
   RULER_DEFAULT_CM,
@@ -54,14 +65,24 @@ import type { SoundEffect } from '../utils/sound';
 import { GeometryRulersOverlay } from './GeometryRulersOverlay';
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
 
+export interface ActivePenSessionHandle {
+  mode: SessionMode;
+  buildDraft: (remainingSeconds: number) => SavedPenSession | null;
+  exitNow: () => void;
+}
+
 interface PenPracticeViewProps {
   questions: Question[];
   categories: Category[];
   overrideSession: { questions: Question[]; token: number } | null;
   onClearOverride: () => void;
+  savedDraft?: SavedPenSession;
+  onClearSavedDraft: () => void;
+  onRequestExitSession: () => void;
+  onActiveSessionChange: (handle: ActivePenSessionHandle | null) => void;
   onRateQuestion: (questionId: string, isGood: boolean) => void;
-  onStartTimer: (minutes: number, label: string) => void;
-  onPauseTimer: () => void;
+  onStartTimer: (minutes: number, label: string, initialSeconds?: number) => void;
+  onStopAndHideTimer: () => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
 }
@@ -135,9 +156,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   categories,
   overrideSession,
   onClearOverride,
+  savedDraft,
+  onClearSavedDraft,
+  onRequestExitSession,
+  onActiveSessionChange,
   onRateQuestion,
   onStartTimer,
-  onPauseTimer,
+  onStopAndHideTimer,
   onPlaySound,
   onNotify,
 }) => {
@@ -210,6 +235,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const snapshotRef = useRef<ImageData | null>(null);
   const undoStackRef = useRef<ImageData[]>([]);
   const pageSnapshotsRef = useRef<Record<string, Record<number, ImageData>>>({});
+  const resumedDrawingsRef = useRef<Record<string, Record<number, string>>>({});
   const loadedSheetKeyRef = useRef<string | null>(null);
 
   // Two-finger pinch-to-zoom & pan tracking (works even in Huawei Pen / Stylus Only mode)
@@ -332,13 +358,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       if (!ctx) return;
 
       const saved = pageSnapshotsRef.current[questionId]?.[pageIdx];
+      const savedDataUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (saved && saved.width === canvas.width && saved.height === canvas.height) {
+      if (saved) {
         ctx.putImageData(saved, 0, 0);
-      } else if (saved) {
-        ctx.putImageData(saved, 0, 0);
+      } else if (savedDataUrl) {
+        const img = new Image();
+        img.onload = () => {
+          const targetCanvas = canvasRef.current;
+          const targetCtx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+          if (!targetCanvas || !targetCtx) return;
+          targetCtx.save();
+          targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+          targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+          targetCtx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
+          targetCtx.restore();
+        };
+        img.src = savedDataUrl;
       }
       ctx.restore();
     },
@@ -422,7 +460,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
 
     onClearOverride();
+    onClearSavedDraft();
     pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = {};
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setSessionQuestions(chosen);
@@ -434,11 +474,120 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
   };
 
-  const handleExit = () => {
-    onPauseTimer();
+  const latestPenRef = useRef({
+    sessionQuestions,
+    currentIndex,
+    showSolution,
+    pageCounts,
+    activePageIndex,
+    paperStyle,
+  });
+  latestPenRef.current = {
+    sessionQuestions,
+    currentIndex,
+    showSolution,
+    pageCounts,
+    activePageIndex,
+    paperStyle,
+  };
+
+  const exitImmediately = useCallback(() => {
+    onStopAndHideTimer();
     onClearOverride();
     setSessionQuestions(null);
     loadedSheetKeyRef.current = null;
+    resumedDrawingsRef.current = {};
+  }, [onStopAndHideTimer, onClearOverride]);
+
+  useEffect(() => {
+    if (!sessionQuestions) {
+      onActiveSessionChange(null);
+      return;
+    }
+    onActiveSessionChange({
+      mode: 'pen',
+      buildDraft: (remainingSeconds: number) => {
+        const cur = latestPenRef.current;
+        if (!cur.sessionQuestions || cur.sessionQuestions.length === 0) return null;
+        const activeQ = cur.sessionQuestions[cur.currentIndex];
+        if (activeQ) {
+          saveCurrentPageSnapshot(activeQ.id, cur.activePageIndex);
+        }
+
+        const pageDrawings: Record<string, Record<number, string>> = {};
+        const offCanvas = document.createElement('canvas');
+        const offCtx = offCanvas.getContext('2d');
+
+        // Start from any previously resumed drawings not yet rasterized onto the canvas
+        for (const [qId, pages] of Object.entries(resumedDrawingsRef.current)) {
+          pageDrawings[qId] = { ...pages };
+        }
+
+        for (const [qId, pages] of Object.entries(pageSnapshotsRef.current)) {
+          if (!pageDrawings[qId]) pageDrawings[qId] = {};
+          for (const [pIdxStr, imgData] of Object.entries(pages)) {
+            if (!offCtx || !imgData) continue;
+            offCanvas.width = imgData.width;
+            offCanvas.height = imgData.height;
+            offCtx.putImageData(imgData, 0, 0);
+            try {
+              pageDrawings[qId][Number(pIdxStr)] = offCanvas.toDataURL('image/png');
+            } catch {
+              // Ignore canvas export errors
+            }
+          }
+        }
+
+        return {
+          mode: 'pen',
+          questionIds: cur.sessionQuestions.map((q) => q.id),
+          currentIndex: cur.currentIndex,
+          showSolution: cur.showSolution,
+          pageCounts: { ...cur.pageCounts },
+          activePageIndex: cur.activePageIndex,
+          paperStyle: cur.paperStyle,
+          pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
+          remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
+          savedAtMs: Date.now(),
+        };
+      },
+      exitNow: exitImmediately,
+    });
+  }, [sessionQuestions, onActiveSessionChange, exitImmediately, saveCurrentPageSnapshot]);
+
+  useEffect(() => {
+    return () => onActiveSessionChange(null);
+  }, [onActiveSessionChange]);
+
+  const handleResumeDraft = () => {
+    if (!savedDraft) return;
+    const restored = resolveSavedQuestions(savedDraft.questionIds, questions);
+    if (restored.length === 0) {
+      onClearSavedDraft();
+      onNotify('លំហាត់សរសេរដែលបានរក្សាទុកមិនមាននៅក្នុងឃ្លាំងទៀតទេ', 'warning');
+      return;
+    }
+    const safeIdx = Math.min(savedDraft.currentIndex, restored.length - 1);
+    const secs = Math.max(1, savedDraft.remainingSeconds);
+    const mins = Math.max(1, Math.ceil(secs / 60));
+    onClearOverride();
+    onClearSavedDraft();
+    pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = savedDraft.pageDrawings || {};
+    loadedSheetKeyRef.current = null;
+    setPageCounts(savedDraft.pageCounts || {});
+    setPaperStyle(savedDraft.paperStyle || 'paper-exam');
+    setSessionQuestions(restored);
+    setCurrentIndex(safeIdx);
+    setActivePageIndex(savedDraft.activePageIndex || 0);
+    setShowSolution(Boolean(savedDraft.showSolution));
+    setPaperZoom(1);
+    setPaperPan({ x: 0, y: 0 });
+    onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ', secs);
+  };
+
+  const handleExit = () => {
+    onRequestExitSession();
   };
 
   const switchQuestion = (nextIdx: number) => {
@@ -998,8 +1147,56 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   if (!sessionQuestions) {
+    const resolvedDraftQuestions = savedDraft
+      ? resolveSavedQuestions(savedDraft.questionIds, questions)
+      : [];
+
     return (
       <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+        {savedDraft && resolvedDraftQuestions.length > 0 && (
+          <div className="mb-6 p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-purple-600 text-white shrink-0">
+                <BookmarkCheck className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <h3 className="font-bold text-sm text-purple-900 dark:text-purple-200">
+                  មានការហ្វឹកហាត់សរសេរដែលបានរក្សាទុក
+                </h3>
+                <p className="text-xs text-purple-700 dark:text-purple-300 flex flex-wrap items-center gap-2 tabular-nums">
+                  <span>
+                    លំហាត់ទី {Math.min(savedDraft.currentIndex + 1, resolvedDraftQuestions.length)} / {resolvedDraftQuestions.length}
+                  </span>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleResumeDraft}
+                className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>បន្តសរសេរឡើងវិញ</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClearSavedDraft}
+                aria-label="លុបការរក្សាទុកក្តារសរសេរ"
+                title="លុបចោល"
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center gap-3 mb-6">
           <div className="p-3 rounded-2xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
             <PenTool className="w-6 h-6" />

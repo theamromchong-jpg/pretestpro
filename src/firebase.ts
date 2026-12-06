@@ -315,6 +315,10 @@ export function subscribePublicQuestions(
           id: String(raw.id || d.id),
           type: (raw.type === 'essay' ? 'essay' : 'mcq') as 'mcq' | 'essay',
           subject: String(raw.subject || 'ទូទៅ'),
+          lesson:
+            typeof raw.lesson === 'string' && raw.lesson.trim()
+              ? raw.lesson.trim()
+              : undefined,
           categoryId: String(raw.categoryId || 'cat_1'),
           question: String(raw.question || ''),
           options: Array.isArray(raw.options) ? raw.options.map((o) => String(o)) : [],
@@ -448,6 +452,7 @@ export async function seedDefaultsToFirestore(
         id: q.id,
         type: q.type,
         subject: q.subject.slice(0, 100),
+        lesson: (q.lesson || '').trim().slice(0, 150),
         categoryId: q.categoryId,
         question: q.question.slice(0, 3000),
         options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.slice(0, 500)) : [],
@@ -529,6 +534,7 @@ export async function createQuestionInFirestore(
     id: q.id,
     type: q.type,
     subject: q.subject.trim().slice(0, 100),
+    lesson: (q.lesson || '').trim().slice(0, 150),
     categoryId: q.categoryId,
     question: q.question.trim().slice(0, 3000),
     options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -567,6 +573,7 @@ export async function batchImportToFirestore(
       id: q.id,
       type: q.type,
       subject: q.subject.trim().slice(0, 100),
+      lesson: (q.lesson || '').trim().slice(0, 150),
       categoryId: q.categoryId,
       question: q.question.trim().slice(0, 3000),
       options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -591,6 +598,7 @@ export async function updateQuestionInFirestore(q: Question): Promise<void> {
     await updateDoc(doc(db, 'questions', q.id), {
       type: q.type,
       subject: q.subject.trim().slice(0, 100),
+      lesson: (q.lesson || '').trim().slice(0, 150),
       categoryId: q.categoryId,
       question: q.question.trim().slice(0, 3000),
       options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],

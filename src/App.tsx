@@ -34,6 +34,11 @@ import type {
   ExamResultSummary,
   Question,
   QuestionStatus,
+  SavedExamSession,
+  SavedMcqSession,
+  SavedPenSession,
+  SavedSessionsMap,
+  SessionMode,
   TabId,
   TimerCommand,
   ToastKind,
@@ -42,24 +47,57 @@ import type {
   UserRole,
 } from './types/exam';
 import {
+  SAVED_SESSIONS_STORAGE_KEY,
   buildExcelExportRows,
   moveQuestionsToSubject,
+  parseSavedSessionsMap,
+  removeSavedSession,
   renameSubjectInQuestions,
+  upsertSavedSession,
 } from './utils/examLogic';
 import { playSoundEffect, type SoundEffect } from './utils/sound';
 import { TopNav } from './components/TopNav';
 import { FloatingTimerWidget } from './components/FloatingTimerWidget';
 import { FloatingCalculator } from './components/FloatingCalculator';
 import { ConfirmModal } from './components/ConfirmModal';
+import { ExitSessionModal } from './components/ExitSessionModal';
 import { ToastContainer } from './components/ToastContainer';
 import { DashboardView } from './components/DashboardView';
-import { McqPracticeView } from './components/McqPracticeView';
-import { PenPracticeView } from './components/PenPracticeView';
-import { TimedExamView } from './components/TimedExamView';
+import { McqPracticeView, type ActiveMcqSessionHandle } from './components/McqPracticeView';
+import { PenPracticeView, type ActivePenSessionHandle } from './components/PenPracticeView';
+import { TimedExamView, type ActiveExamSessionHandle } from './components/TimedExamView';
 import { MistakesView } from './components/MistakesView';
 import { QuestionBankView } from './components/QuestionBankView';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
+
+type ActiveSessionHandle =
+  | ActiveMcqSessionHandle
+  | ActivePenSessionHandle
+  | ActiveExamSessionHandle;
+
+function loadSavedSessions(): SavedSessionsMap {
+  if (typeof window === 'undefined') return {};
+  return parseSavedSessionsMap(window.localStorage.getItem(SAVED_SESSIONS_STORAGE_KEY));
+}
+
+function persistSavedSessions(map: SavedSessionsMap): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Fallback without heavy pen canvas drawings if storage quota is exceeded
+    try {
+      const lite: SavedSessionsMap = {
+        ...map,
+        pen: map.pen ? { ...map.pen, pageDrawings: undefined } : undefined,
+      };
+      window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(lite));
+    } catch {
+      // Ignore unrecoverable storage quota errors
+    }
+  }
+}
 
 function loadInitialState(): AppDataState {
   const fallback: AppDataState = {
@@ -143,7 +181,7 @@ export default function App() {
   );
   const [examAutoSubmitSignal, setExamAutoSubmitSignal] = useState<number>(0);
 
-  // Notifications & Modal
+  // Notifications & Modals
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState>({
     open: false,
@@ -151,6 +189,19 @@ export default function App() {
     description: '',
     onConfirm: null,
   });
+
+  // Saved sessions & Exit Confirmation Modal
+  const [savedSessions, setSavedSessions] = useState<SavedSessionsMap>(() =>
+    loadSavedSessions()
+  );
+  const [exitPrompt, setExitPrompt] = useState<{
+    open: boolean;
+    mode: SessionMode | null;
+    targetTab: TabId | null;
+  }>({ open: false, mode: null, targetTab: null });
+
+  const activeSessionRef = useRef<ActiveSessionHandle | null>(null);
+  const timerSecondsLeftRef = useRef<number>(900);
 
   const progressSaveTimerRef = useRef<number | null>(null);
   const skipNextProgressSaveRef = useRef<boolean>(false);
@@ -438,11 +489,22 @@ export default function App() {
   );
 
   const handleStartTimer = useCallback(
-    (minutes: number, label: string, context: 'mcq' | 'pen' | 'exam') => {
+    (
+      minutes: number,
+      label: string,
+      context: 'mcq' | 'pen' | 'exam',
+      initialSeconds?: number
+    ) => {
+      const effectiveSeconds =
+        typeof initialSeconds === 'number' && initialSeconds > 0
+          ? Math.floor(initialSeconds)
+          : minutes * 60;
+      timerSecondsLeftRef.current = effectiveSeconds;
       setTimerVisible(true);
       setTimerContext(context);
       setTimerCommand({
         minutes,
+        initialSeconds,
         autoStart: true,
         label,
         token: Date.now(),
@@ -451,9 +513,109 @@ export default function App() {
     []
   );
 
-  const handlePauseTimer = useCallback(() => {
+  const handleStopAndHideTimer = useCallback(() => {
     setPauseSignal((prev) => prev + 1);
+    setTimerVisible(false);
     setTimerContext('idle');
+  }, []);
+
+  const handleClearSavedDraft = useCallback((mode: SessionMode) => {
+    setSavedSessions((prev) => {
+      const next = removeSavedSession(prev, mode);
+      persistSavedSessions(next);
+      return next;
+    });
+  }, []);
+
+  const handleSaveDraft = useCallback(
+    (draft: SavedMcqSession | SavedPenSession | SavedExamSession) => {
+      setSavedSessions((prev) => {
+        const next = upsertSavedSession(prev, draft);
+        persistSavedSessions(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleActiveSessionChange = useCallback(
+    (handle: ActiveSessionHandle | null) => {
+      activeSessionRef.current = handle;
+    },
+    []
+  );
+
+  const handleRequestExitSession = useCallback((targetTab: TabId | null = null) => {
+    const active = activeSessionRef.current;
+    if (!active) {
+      if (targetTab) setActiveTab(targetTab);
+      return;
+    }
+    setExitPrompt({
+      open: true,
+      mode: active.mode,
+      targetTab,
+    });
+  }, []);
+
+  const handleNavigateTab = useCallback(
+    (tab: TabId) => {
+      playSound('click');
+      if (tab !== activeTab && activeSessionRef.current) {
+        setExitPrompt({
+          open: true,
+          mode: activeSessionRef.current.mode,
+          targetTab: tab,
+        });
+        return;
+      }
+      setActiveTab(tab);
+    },
+    [activeTab, playSound]
+  );
+
+  const handleSaveAndExitSession = useCallback(() => {
+    const active = activeSessionRef.current;
+    const targetTab = exitPrompt.targetTab;
+    if (active) {
+      const draft = active.buildDraft(timerSecondsLeftRef.current);
+      if (draft) {
+        handleSaveDraft(draft);
+      }
+      active.exitNow();
+    } else {
+      handleStopAndHideTimer();
+    }
+    setExitPrompt({ open: false, mode: null, targetTab: null });
+    if (targetTab) setActiveTab(targetTab);
+    notify('បានរក្សាទុកដំណើរការសម្រាប់បន្តពេលក្រោយ!', 'success');
+  }, [exitPrompt.targetTab, handleSaveDraft, handleStopAndHideTimer, notify]);
+
+  const handleDiscardAndExitSession = useCallback(() => {
+    const active = activeSessionRef.current;
+    const targetTab = exitPrompt.targetTab;
+    const modeToClear = active?.mode ?? exitPrompt.mode;
+    if (modeToClear) {
+      handleClearSavedDraft(modeToClear);
+    }
+    if (active) {
+      active.exitNow();
+    } else {
+      handleStopAndHideTimer();
+    }
+    setExitPrompt({ open: false, mode: null, targetTab: null });
+    if (targetTab) setActiveTab(targetTab);
+    notify('បានចាកចេញដោយមិនរក្សាទុក', 'info');
+  }, [
+    exitPrompt.targetTab,
+    exitPrompt.mode,
+    handleClearSavedDraft,
+    handleStopAndHideTimer,
+    notify,
+  ]);
+
+  const handleCancelExitSession = useCallback(() => {
+    setExitPrompt({ open: false, mode: null, targetTab: null });
   }, []);
 
   const handleTimerComplete = useCallback(() => {
@@ -606,10 +768,7 @@ export default function App() {
     <div className="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
       <TopNav
         activeTab={activeTab}
-        onSelectTab={(tab) => {
-          playSound('click');
-          setActiveTab(tab);
-        }}
+        onSelectTab={handleNavigateTab}
         mistakeCount={mistakeCount}
         pendingApprovalCount={pendingApprovalCount}
         darkMode={appData.settings.darkMode}
@@ -660,6 +819,7 @@ export default function App() {
         {activeTab === 'dashboard' && (
           <DashboardView
             questions={appData.questions}
+            categories={appData.categories}
             stats={appData.stats}
             onNavigate={(tab, sub) => {
               playSound('click');
@@ -678,9 +838,15 @@ export default function App() {
             categories={appData.categories}
             overrideSession={mcqOverride}
             onClearOverride={() => setMcqOverride(null)}
+            savedDraft={savedSessions.mcq}
+            onClearSavedDraft={() => handleClearSavedDraft('mcq')}
+            onRequestExitSession={() => handleRequestExitSession(null)}
+            onActiveSessionChange={handleActiveSessionChange}
             onRecordAnswer={handleRecordMcqAnswer}
-            onStartTimer={(mins, lbl) => handleStartTimer(mins, lbl, 'mcq')}
-            onPauseTimer={handlePauseTimer}
+            onStartTimer={(mins, lbl, initSecs) =>
+              handleStartTimer(mins, lbl, 'mcq', initSecs)
+            }
+            onStopAndHideTimer={handleStopAndHideTimer}
             onPlaySound={playSound}
             onNotify={notify}
             onFinishModal={(finalScore, total, onConfirm) =>
@@ -702,9 +868,15 @@ export default function App() {
             categories={appData.categories}
             overrideSession={penOverride}
             onClearOverride={() => setPenOverride(null)}
+            savedDraft={savedSessions.pen}
+            onClearSavedDraft={() => handleClearSavedDraft('pen')}
+            onRequestExitSession={() => handleRequestExitSession(null)}
+            onActiveSessionChange={handleActiveSessionChange}
             onRateQuestion={handleRatePenQuestion}
-            onStartTimer={(mins, lbl) => handleStartTimer(mins, lbl, 'pen')}
-            onPauseTimer={handlePauseTimer}
+            onStartTimer={(mins, lbl, initSecs) =>
+              handleStartTimer(mins, lbl, 'pen', initSecs)
+            }
+            onStopAndHideTimer={handleStopAndHideTimer}
             onPlaySound={playSound}
             onNotify={notify}
           />
@@ -715,9 +887,15 @@ export default function App() {
             questions={appData.questions}
             categories={appData.categories}
             autoSubmitSignal={examAutoSubmitSignal}
+            savedDraft={savedSessions.exam}
+            onClearSavedDraft={() => handleClearSavedDraft('exam')}
+            onRequestExitSession={() => handleRequestExitSession(null)}
+            onActiveSessionChange={handleActiveSessionChange}
             onCompleteExam={handleCompleteExam}
-            onStartExamTimer={(mins) => handleStartTimer(mins, 'កំពុងប្រឡង', 'exam')}
-            onPauseTimer={handlePauseTimer}
+            onStartExamTimer={(mins, initSecs) =>
+              handleStartTimer(mins, 'កំពុងប្រឡង', 'exam', initSecs)
+            }
+            onStopAndHideTimer={handleStopAndHideTimer}
             onRequestConfirm={(title, desc, onConfirm, confirmLabel) =>
               requestConfirm(title, desc, onConfirm, confirmLabel, true, 'info')
             }
@@ -1066,6 +1244,9 @@ export default function App() {
         visible={timerVisible}
         command={timerCommand}
         pauseSignal={pauseSignal}
+        onSecondsChange={(secs) => {
+          timerSecondsLeftRef.current = secs;
+        }}
         onTimerComplete={handleTimerComplete}
         onPlaySound={playSound}
         onNotify={notify}
@@ -1074,6 +1255,14 @@ export default function App() {
       <FloatingCalculator
         open={calcOpen}
         onClose={() => setCalcOpen(false)}
+      />
+
+      <ExitSessionModal
+        open={exitPrompt.open}
+        mode={exitPrompt.mode}
+        onSaveAndExit={handleSaveAndExitSession}
+        onDiscardAndExit={handleDiscardAndExitSession}
+        onCancel={handleCancelExitSession}
       />
 
       <ConfirmModal

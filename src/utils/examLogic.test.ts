@@ -4,6 +4,10 @@ import {
   buildAIPrompt,
   buildExcelExportRows,
   calculateAccuracy,
+  calculateOverallProgress,
+  calculateProgressByCategory,
+  calculateProgressByLesson,
+  calculateProgressBySubject,
   clampMinutes,
   evaluateMathExpression,
   evaluateMathFunc,
@@ -15,9 +19,13 @@ import {
   moveQuestionsToSubject,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
+  parseSavedSessionsMap,
+  removeSavedSession,
   renameSubjectInQuestions,
+  resolveSavedQuestions,
   scoreMixedExam,
   sortQuestions,
+  upsertSavedSession,
   validateQuestionInput,
 } from './examLogic';
 import type { Category, Question } from '../types/exam';
@@ -302,6 +310,88 @@ test('moveQuestionsToSubject transfers only selected modifiable questions to tar
   assert.equal(res.questions[1].subject, 'រូបវិទ្យា');
   assert.equal(res.questions[2].subject, 'ធរណីមាត្រ');
 });
+
+test('dashboard 4-way progress calculators summarize overall, subject, category, and lesson accurately', () => {
+  const items: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'q1', subject: 'គណិតវិទ្យា', lesson: 'លីមីត', categoryId: 'cat_1', status: 'learned', attempts: 1 },
+    { ...SAMPLE_QUESTIONS[1], id: 'q2', subject: 'គណិតវិទ្យា', lesson: 'លីមីត', categoryId: 'cat_1', status: 'review', attempts: 1 },
+    { ...SAMPLE_QUESTIONS[2], id: 'q3', subject: 'រូបវិទ្យា', lesson: '', categoryId: 'cat_2', status: 'unlearned', attempts: 0 },
+    { ...SAMPLE_QUESTIONS[0], id: 'q4', subject: 'រូបវិទ្យា', lesson: 'មេកានិច', categoryId: 'unknown_cat', status: 'learned', attempts: 2 },
+  ];
+
+  const overall = calculateOverallProgress(items);
+  assert.equal(overall.total, 4);
+  assert.equal(overall.learned, 2);
+  assert.equal(overall.review, 1);
+  assert.equal(overall.unlearned, 1);
+  assert.equal(overall.attempted, 3);
+  assert.equal(overall.percentage, 50);
+
+  const bySubject = calculateProgressBySubject(items);
+  assert.equal(bySubject.length, 2);
+  assert.equal(bySubject[0].label, 'គណិតវិទ្យា');
+  assert.equal(bySubject[0].learned, 1);
+  assert.equal(bySubject[0].total, 2);
+  assert.equal(bySubject[0].percentage, 50);
+
+  const byCat = calculateProgressByCategory(items, SAMPLE_CATEGORIES);
+  assert.equal(byCat.length, 3); // cat_1, cat_2, plus __other__ bucket
+  assert.equal(byCat[0].label, 'បាក់ឌុប');
+  assert.equal(byCat[0].percentage, 50);
+  assert.equal(byCat[1].label, 'គ្រូបង្រៀន');
+  assert.equal(byCat[1].percentage, 0);
+  assert.equal(byCat[2].label, 'វិញ្ញាសាផ្សេងៗ');
+  assert.equal(byCat[2].percentage, 100);
+
+  const byLesson = calculateProgressByLesson(items);
+  assert.equal(byLesson.length, 3);
+  assert.equal(byLesson[0].label, 'លីមីត');
+  assert.equal(byLesson[0].sublabel, 'គណិតវិទ្យា');
+  assert.equal(byLesson[1].label, 'មេរៀនទូទៅ');
+  assert.equal(byLesson[2].label, 'មេកានិច');
+});
+
+test('saved session draft helpers parse, upsert, resolve questions, and remove cleanly', () => {
+  const saved = upsertSavedSession({}, {
+    mode: 'mcq',
+    questionIds: ['q1', 'missing_id', 'q3'],
+    currentIndex: 1,
+    score: 10,
+    streak: 1,
+    selectedIdx: null,
+    remainingSeconds: 543,
+    savedAtMs: 123456,
+  });
+
+  const parsed = parseSavedSessionsMap(JSON.stringify(saved));
+  assert.equal(parsed.mcq?.remainingSeconds, 543);
+  assert.equal(parsed.mcq?.score, 10);
+
+  const resolved = resolveSavedQuestions(parsed.mcq!.questionIds, SAMPLE_QUESTIONS);
+  assert.deepEqual(resolved.map((q) => q.id), ['q1', 'q3']);
+
+  const cleared = removeSavedSession(parsed, 'mcq');
+  assert.equal(cleared.mcq, undefined);
+  assert.deepEqual(parseSavedSessionsMap('invalid-json{'), {});
+});
+
+test('lesson field is preserved through AI JSON and Excel import/export', () => {
+  const aiParsed = parseAIQuestionsJson(
+    '[{"type":"mcq","subject":"គីមីវិទ្យា","lesson":"អាស៊ីត-បាស","question":"pH = 2 គឺជាអ្វី?","options":["អាស៊ីត","បាស","ណឺត","អំបិល"],"correctIndex":0}]',
+    'គីមីវិទ្យា',
+    'cat_1',
+    SAMPLE_QUESTIONS,
+    5000
+  );
+  assert.equal(aiParsed.added[0].lesson, 'អាស៊ីត-បាស');
+
+  const xlRows = buildExcelExportRows(aiParsed.added, SAMPLE_CATEGORIES);
+  assert.equal(xlRows[0].Lesson, 'អាស៊ីត-បាស');
+
+  const xlImported = parseExcelQuestionRows(xlRows as unknown as Record<string, unknown>[], [], SAMPLE_CATEGORIES, 6000);
+  assert.equal(xlImported.addedQuestions[0].lesson, 'អាស៊ីត-បាស');
+});
+
 
 
 

@@ -98,7 +98,7 @@ service cloud.firestore {
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'type', 'subject', 'categoryId', 'question',
+          'id', 'type', 'subject', 'lesson', 'categoryId', 'question',
           'options', 'correctIndex', 'explanation', 'visibility',
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
@@ -106,6 +106,7 @@ service cloud.firestore {
         data.id == questionId &&
         (data.type == 'mcq' || data.type == 'essay') &&
         data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        (!('lesson' in data) || (data.lesson is string && data.lesson.size() <= 150)) &&
         isValidId(data.categoryId) &&
         data.question is string && data.question.size() >= 1 && data.question.size() <= 3000 &&
         data.options is list &&
@@ -267,7 +268,7 @@ service cloud.firestore {
           existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
         ) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'type', 'subject', 'categoryId', 'question', 'options', 'correctIndex', 'explanation', 'updatedAt'
+          'type', 'subject', 'lesson', 'categoryId', 'question', 'options', 'correctIndex', 'explanation', 'updatedAt'
         ]) &&
         (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
 

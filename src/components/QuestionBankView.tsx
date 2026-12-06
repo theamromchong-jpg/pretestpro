@@ -153,6 +153,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   // Sub-tab 3: Manual Add Question
   const [manType, setManType] = useState<QuestionType>('mcq');
   const [manSubject, setManSubject] = useState('');
+  const [manLesson, setManLesson] = useState('');
   const [manCategoryId, setManCategoryId] = useState(categories[0]?.id || 'cat_1');
   const [manQuestion, setManQuestion] = useState('');
   const [manOptions, setManOptions] = useState<[string, string, string, string]>([
@@ -375,7 +376,8 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         const needle = searchQuery.trim().toLowerCase();
         if (
           !q.question.toLowerCase().includes(needle) &&
-          !q.subject.toLowerCase().includes(needle)
+          !q.subject.toLowerCase().includes(needle) &&
+          !(q.lesson || '').toLowerCase().includes(needle)
         ) {
           return false;
         }
@@ -503,6 +505,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       id: `q_man_${Date.now()}`,
       type: manType,
       subject: subjectVal,
+      lesson: manLesson.trim() || undefined,
       categoryId: targetCatId,
       question: manQuestion.trim(),
       options: manType === 'mcq' ? manOptions.map((o) => o.trim()) : [],
@@ -514,6 +517,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       createdBy: userProfile.uid,
     });
 
+    setManLesson('');
     setManQuestion('');
     setManExplanation('');
     setManOptions(['', '', '', '']);
@@ -963,6 +967,11 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                           <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
                             {q.subject}
                           </span>
+                          {q.lesson && (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
+                              មេរៀន៖ {q.lesson}
+                            </span>
+                          )}
                           <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                             {cat ? cat.name : 'ទូទៅ'}
                           </span>
@@ -1184,7 +1193,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         <div className="max-w-2xl mx-auto bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
           <h3 className="font-bold text-lg">បន្ថែមសំណួរថ្មីដោយដៃ</h3>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="man-type" className="block text-xs font-semibold mb-1">
                 ប្រភេទសំណួរ
@@ -1209,6 +1218,19 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 value={manSubject}
                 onChange={(e) => setManSubject(e.target.value)}
                 placeholder="ឧ. រូបវិទ្យា"
+                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="man-lesson" className="block text-xs font-semibold mb-1">
+                មេរៀន / ប្រធានបទ
+              </label>
+              <input
+                id="man-lesson"
+                type="text"
+                value={manLesson}
+                onChange={(e) => setManLesson(e.target.value)}
+                placeholder="ឧ. មេរៀនទី ១៖ អគ្គិសនី"
                 className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
               />
             </div>

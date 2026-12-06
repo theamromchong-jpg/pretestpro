@@ -22,6 +22,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
 }) => {
   const [type, setType] = useState<QuestionType>('mcq');
   const [subject, setSubject] = useState('');
+  const [lesson, setLesson] = useState('');
   const [categoryId, setCategoryId] = useState('cat_1');
   const [prompt, setPrompt] = useState('');
   const [options, setOptions] = useState<[string, string, string, string]>(['', '', '', '']);
@@ -32,6 +33,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     if (!question) return;
     setType(question.type);
     setSubject(question.subject);
+    setLesson(question.lesson || '');
     setCategoryId(
       categories.some((c) => c.id === question.categoryId)
         ? question.categoryId
@@ -76,10 +78,12 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
       return;
     }
 
+    const cleanLesson = lesson.trim();
     onSave({
       ...question,
       type,
       subject: subjectVal,
+      lesson: cleanLesson || undefined,
       categoryId: targetCatId,
       question: prompt.trim(),
       options: type === 'mcq' ? options.map((o) => o.trim()) : [],
@@ -113,7 +117,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="edit-q-type" className="block text-xs font-semibold mb-1">
               ប្រភេទសំណួរ
@@ -137,6 +141,19 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="edit-q-lesson" className="block text-xs font-semibold mb-1">
+              មេរៀន / ប្រធានបទ
+            </label>
+            <input
+              id="edit-q-lesson"
+              type="text"
+              value={lesson}
+              onChange={(e) => setLesson(e.target.value)}
+              placeholder="ឧ. លីមីត និងដេរីវេ"
               className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             />
           </div>

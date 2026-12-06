@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Award,
   BarChart3,
+  BookOpen,
   Bot,
   CheckSquare,
   FileSpreadsheet,
+  FolderKanban,
   Layers,
   PenTool,
   Play,
@@ -13,29 +15,70 @@ import {
   Target,
   Timer,
 } from 'lucide-react';
-import type { BankSubTabId, ExamStats, Question, TabId } from '../types/exam';
-import { calculateAccuracy, getUniqueSubjects } from '../utils/examLogic';
+import type {
+  BankSubTabId,
+  Category,
+  DashboardProgressTab,
+  ExamStats,
+  ProgressBucket,
+  Question,
+  TabId,
+} from '../types/exam';
+import {
+  calculateAccuracy,
+  calculateOverallProgress,
+  calculateProgressByCategory,
+  calculateProgressByLesson,
+  calculateProgressBySubject,
+} from '../utils/examLogic';
 
 interface DashboardViewProps {
   questions: Question[];
+  categories: Category[];
   stats: ExamStats;
   onNavigate: (tab: TabId, bankSubTab?: BankSubTabId) => void;
   onExportExcel: () => void;
 }
 
+const PROGRESS_TABS: { id: DashboardProgressTab; label: string }[] = [
+  { id: 'overall', label: 'សរុបរួម' },
+  { id: 'subject', label: 'តាមមុខវិជ្ជា' },
+  { id: 'category', label: 'តាមវិញ្ញាសា' },
+  { id: 'lesson', label: 'តាមមេរៀន' },
+];
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   questions,
+  categories,
   stats,
   onNavigate,
   onExportExcel,
 }) => {
-  const totalQuestions = questions.length;
-  const completedQuestions = questions.filter(
-    (q) => q.status === 'learned' || q.attempts > 0
-  ).length;
-  const mistakesCount = questions.filter((q) => q.status === 'review').length;
+  const [progressTab, setProgressTab] = useState<DashboardProgressTab>('overall');
+
+  const overall = useMemo(() => calculateOverallProgress(questions), [questions]);
+  const bySubject = useMemo(() => calculateProgressBySubject(questions), [questions]);
+  const byCategory = useMemo(
+    () => calculateProgressByCategory(questions, categories),
+    [questions, categories]
+  );
+  const byLesson = useMemo(() => calculateProgressByLesson(questions), [questions]);
+
   const accuracy = calculateAccuracy(stats.totalCorrect, stats.totalAnswered);
-  const subjects = getUniqueSubjects(questions);
+
+  const activeBuckets: ProgressBucket[] =
+    progressTab === 'subject'
+      ? bySubject
+      : progressTab === 'category'
+        ? byCategory
+        : byLesson;
+
+  const barColorClass =
+    progressTab === 'category'
+      ? 'bg-indigo-600'
+      : progressTab === 'lesson'
+        ? 'bg-emerald-600'
+        : 'bg-blue-600';
 
   return (
     <div className="space-y-6">
@@ -90,7 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               data-testid="stat-total-questions"
               className="text-2xl font-bold mt-0.5 tabular-nums"
             >
-              {totalQuestions}
+              {overall.total}
             </h3>
           </div>
         </div>
@@ -107,7 +150,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               data-testid="stat-completed-questions"
               className="text-2xl font-bold mt-0.5 tabular-nums"
             >
-              {completedQuestions}
+              {overall.attempted}
             </h3>
           </div>
         </div>
@@ -145,56 +188,212 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               data-testid="stat-mistakes"
               className="text-2xl font-bold mt-0.5 text-rose-600 dark:text-rose-400 tabular-nums"
             >
-              {mistakesCount}
+              {overall.review}
             </h3>
           </div>
         </button>
       </div>
 
-      {/* Subject Progress & Quick Actions */}
+      {/* 4-Way Progress Breakdown & Quick Actions */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Subject Breakdown */}
-        <div className="lg:col-span-2 bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
+        <div className="lg:col-span-2 bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="font-bold text-lg flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-              <span>វឌ្ឍនភាពតាមមុខវិជ្ជា</span>
+              <BarChart3 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+              <span>វឌ្ឍនភាពសិក្សា</span>
             </h3>
+
+            <div
+              role="tablist"
+              aria-label="ប្រភេទមើលវឌ្ឍនភាព"
+              className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl"
+            >
+              {PROGRESS_TABS.map((tab) => {
+                const isActive = progressTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setProgressTab(tab.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition text-center whitespace-nowrap ${
+                      isActive
+                        ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {subjects.length === 0 ? (
+          {progressTab === 'overall' ? (
+            <div className="space-y-4">
+              {/* Overall Completion Card */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/80 dark:border-slate-700 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      វឌ្ឍនភាពសរុបរួមទាំងអស់
+                    </p>
+                    <p className="text-lg sm:text-xl font-bold mt-0.5 tabular-nums">
+                      ចេះច្បាស់ {overall.learned} / {overall.total} សំណួរ
+                    </p>
+                  </div>
+                  <span
+                    data-testid="overall-progress-pct"
+                    className="text-2xl sm:text-3xl font-extrabold text-blue-600 dark:text-blue-400 tabular-nums"
+                  >
+                    {overall.percentage}%
+                  </span>
+                </div>
+
+                <div className="w-full h-3 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
+                  {overall.total > 0 && (
+                    <>
+                      <div
+                        className="h-full bg-emerald-500 transition-all duration-500"
+                        style={{
+                          width: `${Math.round((overall.learned / overall.total) * 100)}%`,
+                        }}
+                      />
+                      <div
+                        className="h-full bg-amber-400 transition-all duration-500"
+                        style={{
+                          width: `${Math.round((overall.review / overall.total) * 100)}%`,
+                        }}
+                      />
+                    </>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-1 text-xs">
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400 block">
+                      ចេះច្បាស់
+                    </span>
+                    <span className="font-bold text-sm text-emerald-600 dark:text-emerald-400 tabular-nums">
+                      {overall.learned}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400 block">
+                      ត្រូវរំលឹក
+                    </span>
+                    <span className="font-bold text-sm text-amber-600 dark:text-amber-400 tabular-nums">
+                      {overall.review}
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+                    <span className="text-slate-500 dark:text-slate-400 block">
+                      មិនទាន់រៀន
+                    </span>
+                    <span className="font-bold text-sm text-slate-600 dark:text-slate-300 tabular-nums">
+                      {overall.unlearned}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Summary Links into Subject / Category / Lesson */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setProgressTab('subject')}
+                  className="p-3.5 rounded-2xl bg-blue-50/70 hover:bg-blue-100/80 dark:bg-blue-950/30 dark:hover:bg-blue-900/40 border border-blue-200/80 dark:border-blue-800/60 text-left transition"
+                >
+                  <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300 font-bold text-xs mb-1">
+                    <Layers className="w-4 h-4 shrink-0" />
+                    <span>តាមមុខវិជ្ជា</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                    {bySubject.length} មុខវិជ្ជា
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    ចុចដើម្បីមើលលម្អិត
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProgressTab('category')}
+                  className="p-3.5 rounded-2xl bg-indigo-50/70 hover:bg-indigo-100/80 dark:bg-indigo-950/30 dark:hover:bg-indigo-900/40 border border-indigo-200/80 dark:border-indigo-800/60 text-left transition"
+                >
+                  <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-bold text-xs mb-1">
+                    <FolderKanban className="w-4 h-4 shrink-0" />
+                    <span>តាមវិញ្ញាសា</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                    {byCategory.length} ប្រភេទវិញ្ញាសា
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    ចុចដើម្បីមើលលម្អិត
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProgressTab('lesson')}
+                  className="p-3.5 rounded-2xl bg-emerald-50/70 hover:bg-emerald-100/80 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/40 border border-emerald-200/80 dark:border-emerald-800/60 text-left transition"
+                >
+                  <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold text-xs mb-1">
+                    <BookOpen className="w-4 h-4 shrink-0" />
+                    <span>តាមមេរៀន</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                    {byLesson.length} មេរៀន
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    ចុចដើម្បីមើលលម្អិត
+                  </p>
+                </button>
+              </div>
+            </div>
+          ) : activeBuckets.length === 0 ? (
             <p className="text-sm text-slate-500 dark:text-slate-400">
               មិនទាន់មានទិន្នន័យសំណួរនៅឡើយទេ។
             </p>
           ) : (
-            <div className="space-y-4">
-              {subjects.map((sub) => {
-                const subQs = questions.filter((q) => q.subject === sub);
-                const subLearned = subQs.filter((q) => q.status === 'learned').length;
-                const pct = Math.round((subLearned / subQs.length) * 100);
-                return (
-                  <div key={sub}>
-                    <div className="flex justify-between text-sm font-medium mb-1">
-                      <span>{sub}</span>
-                      <span className="text-slate-500 dark:text-slate-400 tabular-nums">
-                        {subLearned} / {subQs.length} ({pct}%)
+            <div className="space-y-4 max-h-[380px] overflow-y-auto pr-1">
+              {activeBuckets.map((bucket) => (
+                <div key={bucket.key} className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2 text-sm">
+                    <div className="min-w-0">
+                      <span className="font-semibold block truncate">
+                        {bucket.label}
                       </span>
+                      {bucket.sublabel && (
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                          {bucket.sublabel}
+                        </span>
+                      )}
                     </div>
-                    <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-blue-600 rounded-full transition-all duration-500"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                    <span className="text-slate-600 dark:text-slate-300 font-semibold text-xs sm:text-sm shrink-0 tabular-nums">
+                      {bucket.learned} / {bucket.total} ({bucket.percentage}%)
+                    </span>
                   </div>
-                );
-              })}
+                  <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full ${barColorClass} rounded-full transition-all duration-500`}
+                      style={{ width: `${bucket.percentage}%` }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span>ចេះ: {bucket.learned}</span>
+                    <span>រំលឹក: {bucket.review}</span>
+                    <span>មិនទាន់រៀន: {bucket.unlearned}</span>
+                  </div>
+                </div>
+              ))}
             </div>
           )}
         </div>
 
         {/* Quick Tools Card */}
-        <div className="bg-white dark:bg-slate-800 p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
+        <div className="bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between">
           <div>
             <h3 className="font-bold text-lg mb-4 flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-amber-500" />

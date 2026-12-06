@@ -86,6 +86,7 @@ export interface Question {
   id: string;
   type: QuestionType;
   subject: string;
+  lesson?: string;
   categoryId: string;
   question: string;
   options: string[];
@@ -148,7 +149,71 @@ export interface ExamResultSummary {
 
 export interface TimerCommand {
   minutes: number;
+  initialSeconds?: number;
   autoStart: boolean;
   label: string;
   token: number;
+}
+
+export type SessionMode = 'mcq' | 'pen' | 'exam';
+
+export interface SavedMcqSession {
+  mode: 'mcq';
+  questionIds: string[];
+  currentIndex: number;
+  score: number;
+  streak: number;
+  selectedIdx: number | null;
+  remainingSeconds: number;
+  savedAtMs: number;
+}
+
+export interface SavedPenSession {
+  mode: 'pen';
+  questionIds: string[];
+  currentIndex: number;
+  showSolution: boolean;
+  pageCounts: Record<string, number>;
+  activePageIndex: number;
+  paperStyle: PaperStyle;
+  pageDrawings?: Record<string, Record<number, string>>;
+  remainingSeconds: number;
+  savedAtMs: number;
+}
+
+export interface SavedExamSession {
+  mode: 'exam';
+  questionIds: string[];
+  answers: Record<string, number | string | undefined>;
+  remainingSeconds: number;
+  savedAtMs: number;
+}
+
+export interface SavedSessionsMap {
+  mcq?: SavedMcqSession;
+  pen?: SavedPenSession;
+  exam?: SavedExamSession;
+}
+
+export type DashboardProgressTab = 'overall' | 'subject' | 'category' | 'lesson';
+
+export interface ProgressBucket {
+  key: string;
+  label: string;
+  sublabel?: string;
+  total: number;
+  learned: number;
+  review: number;
+  unlearned: number;
+  attempted: number;
+  percentage: number;
+}
+
+export interface OverallProgressSummary {
+  total: number;
+  learned: number;
+  review: number;
+  unlearned: number;
+  attempted: number;
+  percentage: number;
 }

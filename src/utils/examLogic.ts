@@ -2,9 +2,16 @@ import type {
   Category,
   ExamAnswerDetail,
   ExamResultSummary,
+  OverallProgressSummary,
+  ProgressBucket,
   Question,
   QuestionStatus,
   QuestionType,
+  SavedExamSession,
+  SavedMcqSession,
+  SavedPenSession,
+  SavedSessionsMap,
+  SessionMode,
 } from '../types/exam';
 
 export function formatClock(totalSeconds: number): string {
@@ -33,6 +40,219 @@ export function getUniqueSubjects(questions: Question[]): string[] {
     }
   }
   return Array.from(set);
+}
+
+export function calculateOverallProgress(questions: Question[]): OverallProgressSummary {
+  const total = questions.length;
+  let learned = 0;
+  let review = 0;
+  let unlearned = 0;
+  let attempted = 0;
+
+  for (const q of questions) {
+    if (q.status === 'learned') learned += 1;
+    else if (q.status === 'review') review += 1;
+    else unlearned += 1;
+
+    if (q.status === 'learned' || q.attempts > 0) {
+      attempted += 1;
+    }
+  }
+
+  return {
+    total,
+    learned,
+    review,
+    unlearned,
+    attempted,
+    percentage: total > 0 ? Math.round((learned / total) * 100) : 0,
+  };
+}
+
+function buildProgressBucket(
+  key: string,
+  label: string,
+  items: Question[],
+  sublabel?: string
+): ProgressBucket {
+  const summary = calculateOverallProgress(items);
+  return {
+    key,
+    label,
+    sublabel,
+    ...summary,
+  };
+}
+
+export function calculateProgressBySubject(questions: Question[]): ProgressBucket[] {
+  const groups = new Map<string, Question[]>();
+  for (const q of questions) {
+    const subj = (q.subject || '').trim() || 'ទូទៅ';
+    const arr = groups.get(subj);
+    if (arr) arr.push(q);
+    else groups.set(subj, [q]);
+  }
+  return Array.from(groups.entries()).map(([subj, items]) =>
+    buildProgressBucket(subj, subj, items)
+  );
+}
+
+export function calculateProgressByCategory(
+  questions: Question[],
+  categories: Category[]
+): ProgressBucket[] {
+  const byCat = new Map<string, Question[]>();
+  for (const cat of categories) {
+    byCat.set(cat.id, []);
+  }
+  const uncategorized: Question[] = [];
+
+  for (const q of questions) {
+    const list = byCat.get(q.categoryId);
+    if (list) list.push(q);
+    else uncategorized.push(q);
+  }
+
+  const buckets: ProgressBucket[] = categories.map((cat) =>
+    buildProgressBucket(cat.id, cat.name, byCat.get(cat.id) || [])
+  );
+
+  if (uncategorized.length > 0) {
+    buckets.push(buildProgressBucket('__other__', 'វិញ្ញាសាផ្សេងៗ', uncategorized));
+  }
+
+  return buckets;
+}
+
+export function calculateProgressByLesson(questions: Question[]): ProgressBucket[] {
+  const groups = new Map<string, { items: Question[]; subjects: Set<string> }>();
+  for (const q of questions) {
+    const lesson = (q.lesson || '').trim() || 'មេរៀនទូទៅ';
+    const subj = (q.subject || '').trim();
+    const existing = groups.get(lesson);
+    if (existing) {
+      existing.items.push(q);
+      if (subj) existing.subjects.add(subj);
+    } else {
+      const subjects = new Set<string>();
+      if (subj) subjects.add(subj);
+      groups.set(lesson, { items: [q], subjects });
+    }
+  }
+
+  return Array.from(groups.entries()).map(([lesson, data]) => {
+    const sublabel = Array.from(data.subjects).join(' • ') || undefined;
+    return buildProgressBucket(lesson, lesson, data.items, sublabel);
+  });
+}
+
+export const SAVED_SESSIONS_STORAGE_KEY = 'exam_prep_saved_sessions_v1';
+
+export function resolveSavedQuestions(
+  questionIds: string[],
+  allQuestions: Question[]
+): Question[] {
+  const map = new Map(allQuestions.map((q) => [q.id, q]));
+  return questionIds
+    .map((id) => map.get(id))
+    .filter((q): q is Question => Boolean(q));
+}
+
+export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: SavedSessionsMap = {};
+
+    const mcqRaw = parsed.mcq as Partial<SavedMcqSession> | undefined;
+    if (
+      mcqRaw &&
+      mcqRaw.mode === 'mcq' &&
+      Array.isArray(mcqRaw.questionIds) &&
+      mcqRaw.questionIds.length > 0
+    ) {
+      out.mcq = {
+        mode: 'mcq',
+        questionIds: mcqRaw.questionIds.map((id) => String(id)),
+        currentIndex: Math.max(0, Math.floor(Number(mcqRaw.currentIndex) || 0)),
+        score: Math.max(0, Math.floor(Number(mcqRaw.score) || 0)),
+        streak: Math.max(0, Math.floor(Number(mcqRaw.streak) || 0)),
+        selectedIdx:
+          typeof mcqRaw.selectedIdx === 'number' ? mcqRaw.selectedIdx : null,
+        remainingSeconds: Math.max(1, Math.floor(Number(mcqRaw.remainingSeconds) || 900)),
+        savedAtMs: Number(mcqRaw.savedAtMs) || Date.now(),
+      };
+    }
+
+    const penRaw = parsed.pen as Partial<SavedPenSession> | undefined;
+    if (
+      penRaw &&
+      penRaw.mode === 'pen' &&
+      Array.isArray(penRaw.questionIds) &&
+      penRaw.questionIds.length > 0
+    ) {
+      out.pen = {
+        mode: 'pen',
+        questionIds: penRaw.questionIds.map((id) => String(id)),
+        currentIndex: Math.max(0, Math.floor(Number(penRaw.currentIndex) || 0)),
+        showSolution: Boolean(penRaw.showSolution),
+        pageCounts:
+          penRaw.pageCounts && typeof penRaw.pageCounts === 'object'
+            ? penRaw.pageCounts
+            : {},
+        activePageIndex: Math.max(0, Math.floor(Number(penRaw.activePageIndex) || 0)),
+        paperStyle: penRaw.paperStyle || 'paper-exam',
+        pageDrawings:
+          penRaw.pageDrawings && typeof penRaw.pageDrawings === 'object'
+            ? penRaw.pageDrawings
+            : undefined,
+        remainingSeconds: Math.max(1, Math.floor(Number(penRaw.remainingSeconds) || 1800)),
+        savedAtMs: Number(penRaw.savedAtMs) || Date.now(),
+      };
+    }
+
+    const examRaw = parsed.exam as Partial<SavedExamSession> | undefined;
+    if (
+      examRaw &&
+      examRaw.mode === 'exam' &&
+      Array.isArray(examRaw.questionIds) &&
+      examRaw.questionIds.length > 0
+    ) {
+      out.exam = {
+        mode: 'exam',
+        questionIds: examRaw.questionIds.map((id) => String(id)),
+        answers:
+          examRaw.answers && typeof examRaw.answers === 'object' ? examRaw.answers : {},
+        remainingSeconds: Math.max(1, Math.floor(Number(examRaw.remainingSeconds) || 1200)),
+        savedAtMs: Number(examRaw.savedAtMs) || Date.now(),
+      };
+    }
+
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function upsertSavedSession(
+  current: SavedSessionsMap,
+  session: SavedMcqSession | SavedPenSession | SavedExamSession
+): SavedSessionsMap {
+  return {
+    ...current,
+    [session.mode]: session,
+  };
+}
+
+export function removeSavedSession(
+  current: SavedSessionsMap,
+  mode: SessionMode
+): SavedSessionsMap {
+  if (!current[mode]) return current;
+  const next = { ...current };
+  delete next[mode];
+  return next;
 }
 
 export function renameSubjectInQuestions(
@@ -290,6 +510,7 @@ export function scoreMixedExam(
 export interface QuestionFormDraft {
   type: QuestionType;
   subject: string;
+  lesson?: string;
   categoryId: string;
   question: string;
   options: [string, string, string, string];
@@ -327,8 +548,8 @@ export function buildAIPrompt(config: AIPromptConfig): string {
 
   const formatExample =
     config.qtype === 'mcq'
-      ? `[{"type":"mcq","subject":"${subject}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
-      : `[{"type":"essay","subject":"${subject}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
+      ? `[{"type":"mcq","subject":"${subject}","lesson":"${topic}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
+      : `[{"type":"essay","subject":"${subject}","lesson":"${topic}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
 
   return `សូមបង្កើតសំណួរត្រៀមប្រឡងជាភាសាខ្មែរ ចំនួន ${count} សំណួរ សម្រាប់មុខវិជ្ជា "${subject}" លើប្រធានបទ "${topic}"។
 សូមឆ្លើយតបជាទម្រង់ JSON Array សុទ្ធសាធ (កុំដាក់អក្សរពន្យល់ក្រៅពី JSON) តាមគំរូខាងក្រោម៖
@@ -407,10 +628,17 @@ export function parseAIQuestionsJson(
     }
 
     seenNormalized.add(normalized);
+    const rawLesson =
+      typeof rec.lesson === 'string'
+        ? rec.lesson.trim()
+        : typeof rec.topic === 'string'
+          ? rec.topic.trim()
+          : '';
     added.push({
       id: `q_ai_${nowMs}_${idx}`,
       type,
       subject,
+      ...(rawLesson ? { lesson: rawLesson } : {}),
       categoryId,
       question: questionText,
       options,
@@ -433,6 +661,7 @@ export interface ExcelQuestionRow {
   ID: string;
   Type: string;
   Subject: string;
+  Lesson: string;
   Category: string;
   Question: string;
   OptionA: string;
@@ -456,6 +685,7 @@ export function buildExcelExportRows(
       ID: q.id,
       Type: q.type,
       Subject: q.subject,
+      Lesson: q.lesson || '',
       Category: cat ? cat.name : 'ទូទៅ',
       Question: q.question,
       OptionA: q.options[0] || '',
@@ -534,10 +764,12 @@ export function parseExcelQuestionRows(
         : 'unlearned';
 
     seenNormalized.add(normalized);
+    const rawLesson = row.Lesson ? String(row.Lesson).trim() : '';
     addedQuestions.push({
       id: `q_xl_${nowMs}_${idx}`,
       type,
       subject: row.Subject ? String(row.Subject).trim() : 'ទូទៅ',
+      ...(rawLesson ? { lesson: rawLesson } : {}),
       categoryId: catId,
       question: rawQuestion,
       options,

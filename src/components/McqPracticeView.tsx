@@ -1,29 +1,55 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookmarkCheck,
   Check,
   CheckCircle2,
+  Clock,
   Flame,
   Play,
+  Trash2,
   XCircle,
 } from 'lucide-react';
-import type { Category, Question, QuestionStatus, ToastKind } from '../types/exam';
-import { clampMinutes, filterQuestions, getUniqueSubjects } from '../utils/examLogic';
+import type {
+  Category,
+  Question,
+  QuestionStatus,
+  SavedMcqSession,
+  SessionMode,
+  ToastKind,
+} from '../types/exam';
+import {
+  clampMinutes,
+  filterQuestions,
+  formatClock,
+  getUniqueSubjects,
+  resolveSavedQuestions,
+} from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
 import {
   QuestionPickerPanel,
   type QuestionSelectionMode,
 } from './QuestionPickerPanel';
 
+export interface ActiveMcqSessionHandle {
+  mode: SessionMode;
+  buildDraft: (remainingSeconds: number) => SavedMcqSession | null;
+  exitNow: () => void;
+}
+
 interface McqPracticeViewProps {
   questions: Question[];
   categories: Category[];
   overrideSession: { questions: Question[]; token: number } | null;
   onClearOverride: () => void;
+  savedDraft?: SavedMcqSession;
+  onClearSavedDraft: () => void;
+  onRequestExitSession: () => void;
+  onActiveSessionChange: (handle: ActiveMcqSessionHandle | null) => void;
   onRecordAnswer: (questionId: string, isCorrect: boolean) => void;
-  onStartTimer: (minutes: number, label: string) => void;
-  onPauseTimer: () => void;
+  onStartTimer: (minutes: number, label: string, initialSeconds?: number) => void;
+  onStopAndHideTimer: () => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
   onFinishModal: (score: number, total: number, onConfirm: () => void) => void;
@@ -36,9 +62,13 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   categories,
   overrideSession,
   onClearOverride,
+  savedDraft,
+  onClearSavedDraft,
+  onRequestExitSession,
+  onActiveSessionChange,
   onRecordAnswer,
   onStartTimer,
-  onPauseTimer,
+  onStopAndHideTimer,
   onPlaySound,
   onNotify,
   onFinishModal,
@@ -58,6 +88,57 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const [streak, setStreak] = useState<number>(0);
   const [score, setScore] = useState<number>(0);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  const latestRef = useRef({
+    sessionQuestions,
+    currentIndex,
+    streak,
+    score,
+    selectedIdx,
+  });
+  latestRef.current = {
+    sessionQuestions,
+    currentIndex,
+    streak,
+    score,
+    selectedIdx,
+  };
+
+  const exitImmediately = useCallback(() => {
+    onStopAndHideTimer();
+    onClearOverride();
+    setSessionQuestions(null);
+    setSelectedIdx(null);
+  }, [onStopAndHideTimer, onClearOverride]);
+
+  useEffect(() => {
+    if (!sessionQuestions) {
+      onActiveSessionChange(null);
+      return;
+    }
+    onActiveSessionChange({
+      mode: 'mcq',
+      buildDraft: (remainingSeconds: number) => {
+        const cur = latestRef.current;
+        if (!cur.sessionQuestions || cur.sessionQuestions.length === 0) return null;
+        return {
+          mode: 'mcq',
+          questionIds: cur.sessionQuestions.map((q) => q.id),
+          currentIndex: cur.currentIndex,
+          score: cur.score,
+          streak: cur.streak,
+          selectedIdx: cur.selectedIdx,
+          remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
+          savedAtMs: Date.now(),
+        };
+      },
+      exitNow: exitImmediately,
+    });
+  }, [sessionQuestions, onActiveSessionChange, exitImmediately]);
+
+  useEffect(() => {
+    return () => onActiveSessionChange(null);
+  }, [onActiveSessionChange]);
 
   const subjects = getUniqueSubjects(questions);
 
@@ -110,6 +191,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     }
 
     onClearOverride();
+    onClearSavedDraft();
     setSessionQuestions(chosen);
     setCurrentIndex(0);
     setStreak(0);
@@ -118,11 +200,29 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     onStartTimer(mins, 'ហ្វឹកហាត់ MCQ');
   };
 
-  const handleExit = () => {
-    onPauseTimer();
+  const handleResumeDraft = () => {
+    if (!savedDraft) return;
+    const restored = resolveSavedQuestions(savedDraft.questionIds, questions);
+    if (restored.length === 0) {
+      onClearSavedDraft();
+      onNotify('សំណួរដែលបានរក្សាទុកមិនមាននៅក្នុងឃ្លាំងទៀតទេ', 'warning');
+      return;
+    }
+    const safeIdx = Math.min(savedDraft.currentIndex, restored.length - 1);
+    const secs = Math.max(1, savedDraft.remainingSeconds);
+    const mins = Math.max(1, Math.ceil(secs / 60));
     onClearOverride();
-    setSessionQuestions(null);
-    setSelectedIdx(null);
+    onClearSavedDraft();
+    setSessionQuestions(restored);
+    setCurrentIndex(safeIdx);
+    setStreak(savedDraft.streak);
+    setScore(savedDraft.score);
+    setSelectedIdx(savedDraft.selectedIdx);
+    onStartTimer(mins, 'ហ្វឹកហាត់ MCQ', secs);
+  };
+
+  const handleExit = () => {
+    onRequestExitSession();
   };
 
   const handleSelectOption = (idx: number) => {
@@ -149,15 +249,66 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
       setCurrentIndex((prev) => prev + 1);
       setSelectedIdx(null);
     } else {
-      onPauseTimer();
+      onStopAndHideTimer();
+      onClearSavedDraft();
       onPlaySound('finish');
-      onFinishModal(score, sessionQuestions.length, handleExit);
+      onFinishModal(score, sessionQuestions.length, exitImmediately);
     }
   };
 
   if (!sessionQuestions) {
+    const resolvedDraftQuestions = savedDraft
+      ? resolveSavedQuestions(savedDraft.questionIds, questions)
+      : [];
+
     return (
       <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+        {savedDraft && resolvedDraftQuestions.length > 0 && (
+          <div className="mb-6 p-4 rounded-2xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-blue-600 text-white shrink-0">
+                <BookmarkCheck className="w-5 h-5" />
+              </div>
+              <div className="space-y-0.5">
+                <h3 className="font-bold text-sm text-blue-900 dark:text-blue-200">
+                  មានការហ្វឹកហាត់ MCQ ដែលបានរក្សាទុក
+                </h3>
+                <p className="text-xs text-blue-700 dark:text-blue-300 flex flex-wrap items-center gap-2 tabular-nums">
+                  <span>
+                    សំណួរទី {Math.min(savedDraft.currentIndex + 1, resolvedDraftQuestions.length)} / {resolvedDraftQuestions.length}
+                  </span>
+                  <span>•</span>
+                  <span>ពិន្ទុ: {savedDraft.score}</span>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5" />
+                    ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleResumeDraft}
+                className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>បន្តធ្វើឡើងវិញ</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClearSavedDraft}
+                aria-label="លុបការរក្សាទុក MCQ"
+                title="លុបចោល"
+                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center gap-3 mb-6">
           <div className="p-3 rounded-2xl bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
             <CheckCircle2 className="w-6 h-6" />

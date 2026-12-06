@@ -119,9 +119,11 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
           : 0
         : -1;
 
+    const cleanLesson = draft.lesson?.trim() || undefined;
     return {
       ...draft,
       subject: subjectVal,
+      lesson: cleanLesson,
       categoryId: targetCatId,
       question: draft.question.trim(),
       options,
@@ -242,7 +244,7 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
 
       {/* Horizontal Scrollable Excel-like Table */}
       <div className="overflow-x-auto max-h-[65vh]">
-        <table className="w-full min-w-[1320px] border-collapse text-xs">
+        <table className="w-full min-w-[1440px] border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold">
             <tr>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-12 text-center">
@@ -253,6 +255,9 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
               </th>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-32 text-left">
                 មុខវិជ្ជា
+              </th>
+              <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-36 text-left">
+                មេរៀន
               </th>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-40 text-left">
                 ប្រភេទវិញ្ញាសា
@@ -351,6 +356,18 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                       disabled={!canModify}
                       value={row.subject}
                       onChange={(e) => updateRowDraft(origQ, { subject: e.target.value })}
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                    />
+                  </td>
+
+                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                    <input
+                      type="text"
+                      aria-label={`មេរៀនជួរទី ${idx + 1}`}
+                      disabled={!canModify}
+                      value={row.lesson || ''}
+                      placeholder="មេរៀន..."
+                      onChange={(e) => updateRowDraft(origQ, { lesson: e.target.value })}
                       className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
                     />
                   </td>

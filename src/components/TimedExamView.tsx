@@ -1,9 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  BookmarkCheck,
   CheckCircle2,
+  Clock,
   FileClock,
+  Play,
   Send,
   ShieldCheck,
+  Trash2,
   Trophy,
   XCircle,
 } from 'lucide-react';
@@ -13,12 +18,16 @@ import type {
   Question,
   QuestionStatus,
   QuestionType,
+  SavedExamSession,
+  SessionMode,
   ToastKind,
 } from '../types/exam';
 import {
   clampMinutes,
   filterQuestions,
+  formatClock,
   getUniqueSubjects,
+  resolveSavedQuestions,
   scoreMixedExam,
 } from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
@@ -27,13 +36,23 @@ import {
   type QuestionSelectionMode,
 } from './QuestionPickerPanel';
 
+export interface ActiveExamSessionHandle {
+  mode: SessionMode;
+  buildDraft: (remainingSeconds: number) => SavedExamSession | null;
+  exitNow: () => void;
+}
+
 interface TimedExamViewProps {
   questions: Question[];
   categories: Category[];
   autoSubmitSignal: number;
+  savedDraft?: SavedExamSession;
+  onClearSavedDraft: () => void;
+  onRequestExitSession: () => void;
+  onActiveSessionChange: (handle: ActiveExamSessionHandle | null) => void;
   onCompleteExam: (summary: ExamResultSummary) => void;
-  onStartExamTimer: (minutes: number) => void;
-  onPauseTimer: () => void;
+  onStartExamTimer: (minutes: number, initialSeconds?: number) => void;
+  onStopAndHideTimer: () => void;
   onRequestConfirm: (
     title: string,
     description: string,
@@ -50,9 +69,13 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   questions,
   categories,
   autoSubmitSignal,
+  savedDraft,
+  onClearSavedDraft,
+  onRequestExitSession,
+  onActiveSessionChange,
   onCompleteExam,
   onStartExamTimer,
-  onPauseTimer,
+  onStopAndHideTimer,
   onRequestConfirm,
   onPlaySound,
   onNotify,
@@ -74,6 +97,46 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   );
   const [result, setResult] = useState<ExamResultSummary | null>(null);
 
+  const latestRef = useRef({ examQuestions, answers, result });
+  latestRef.current = { examQuestions, answers, result };
+
+  const exitImmediately = useCallback(() => {
+    onStopAndHideTimer();
+    setExamQuestions(null);
+    setAnswers({});
+    setResult(null);
+  }, [onStopAndHideTimer]);
+
+  const isExamActive = Boolean(examQuestions && !result);
+
+  useEffect(() => {
+    if (!isExamActive) {
+      onActiveSessionChange(null);
+      return;
+    }
+    onActiveSessionChange({
+      mode: 'exam',
+      buildDraft: (remainingSeconds: number) => {
+        const cur = latestRef.current;
+        if (!cur.examQuestions || cur.examQuestions.length === 0 || cur.result) {
+          return null;
+        }
+        return {
+          mode: 'exam',
+          questionIds: cur.examQuestions.map((q) => q.id),
+          answers: { ...cur.answers },
+          remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
+          savedAtMs: Date.now(),
+        };
+      },
+      exitNow: exitImmediately,
+    });
+  }, [isExamActive, onActiveSessionChange, exitImmediately]);
+
+  useEffect(() => {
+    return () => onActiveSessionChange(null);
+  }, [onActiveSessionChange]);
+
   const subjects = getUniqueSubjects(questions);
 
   const candidateExamQuestions = questions.filter((q) => {
@@ -87,7 +150,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   const submitExam = useCallback(
     (isAuto: boolean) => {
       if (!examQuestions) return;
-      onPauseTimer();
+      onStopAndHideTimer();
+      onClearSavedDraft();
       const summary = scoreMixedExam(examQuestions, answers);
       setResult(summary);
       onCompleteExam(summary);
@@ -99,7 +163,15 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
         );
       }
     },
-    [examQuestions, answers, onPauseTimer, onCompleteExam, onPlaySound, onNotify]
+    [
+      examQuestions,
+      answers,
+      onStopAndHideTimer,
+      onClearSavedDraft,
+      onCompleteExam,
+      onPlaySound,
+      onNotify,
+    ]
   );
 
   // Auto-submit when floating timer hits 00:00 while exam is active
@@ -138,10 +210,28 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       }
     }
 
+    onClearSavedDraft();
     setExamQuestions(chosen);
     setAnswers({});
     setResult(null);
     onStartExamTimer(mins);
+  };
+
+  const handleResumeDraft = () => {
+    if (!savedDraft) return;
+    const restored = resolveSavedQuestions(savedDraft.questionIds, questions);
+    if (restored.length === 0) {
+      onClearSavedDraft();
+      onNotify('សំណួរប្រឡងដែលបានរក្សាទុកមិនមាននៅក្នុងឃ្លាំងទៀតទេ', 'warning');
+      return;
+    }
+    const secs = Math.max(1, savedDraft.remainingSeconds);
+    const mins = Math.max(1, Math.ceil(secs / 60));
+    onClearSavedDraft();
+    setExamQuestions(restored);
+    setAnswers(savedDraft.answers || {});
+    setResult(null);
+    onStartExamTimer(mins, secs);
   };
 
   const handleRecordAnswer = (qId: string, val: number | string) => {
@@ -166,7 +256,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   };
 
   const handleResetView = () => {
-    onPauseTimer();
+    onStopAndHideTimer();
     setExamQuestions(null);
     setAnswers({});
     setResult(null);
@@ -312,17 +402,31 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Exam Top Bar */}
-        <div className="sticky top-16 z-20 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-between gap-3">
-          <div>
-            <h3 className="font-bold text-base">វិញ្ញាសាប្រឡងកំពុងដំណើរការ</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              បានឆ្លើយ {answeredCount} / {examQuestions.length} សំណួរ
-            </p>
+        <div className="sticky top-16 z-20 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onRequestExitSession}
+              aria-label="ចាកចេញពីការប្រឡង"
+              title="ចាកចេញ"
+              className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 shrink-0 transition"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>ចាកចេញ</span>
+            </button>
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm sm:text-base truncate">
+                វិញ្ញាសាប្រឡងកំពុងដំណើរការ
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                បានឆ្លើយ {answeredCount} / {examQuestions.length} សំណួរ
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={handleConfirmSubmit}
-            className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold shadow transition flex items-center gap-2 shrink-0"
+            className="w-full sm:w-auto px-4 sm:px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition flex items-center justify-center gap-2 shrink-0"
           >
             <Send className="w-4 h-4" />
             <span>បញ្ជូនសន្លឹកកិច្ចការ</span>
@@ -400,8 +504,59 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     );
   }
 
+  const resolvedDraftQuestions = savedDraft
+    ? resolveSavedQuestions(savedDraft.questionIds, questions)
+    : [];
+  const savedAnsweredCount = savedDraft
+    ? Object.keys(savedDraft.answers || {}).length
+    : 0;
+
   return (
     <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+      {savedDraft && resolvedDraftQuestions.length > 0 && (
+        <div className="mb-6 p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-indigo-600 text-white shrink-0">
+              <BookmarkCheck className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5">
+              <h3 className="font-bold text-sm text-indigo-900 dark:text-indigo-200">
+                មានវិញ្ញាសាប្រឡងដែលបានរក្សាទុក
+              </h3>
+              <p className="text-xs text-indigo-700 dark:text-indigo-300 flex flex-wrap items-center gap-2 tabular-nums">
+                <span>
+                  បានឆ្លើយ {savedAnsweredCount} / {resolvedDraftQuestions.length} សំណួរ
+                </span>
+                <span>•</span>
+                <span className="inline-flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
+                </span>
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleResumeDraft}
+              className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>បន្តប្រឡងឡើងវិញ</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClearSavedDraft}
+              aria-label="លុបវិញ្ញាសាដែលបានរក្សាទុក"
+              title="លុបចោល"
+              className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center gap-3 mb-6">
         <div className="p-3 rounded-2xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400">
           <FileClock className="w-6 h-6" />

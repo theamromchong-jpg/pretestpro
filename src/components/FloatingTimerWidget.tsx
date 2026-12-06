@@ -15,6 +15,7 @@ interface FloatingTimerWidgetProps {
   visible: boolean;
   command: TimerCommand | null;
   pauseSignal: number;
+  onSecondsChange?: (secondsLeft: number) => void;
   onTimerComplete: () => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (msg: string, kind: 'info' | 'warning') => void;
@@ -24,6 +25,7 @@ export const FloatingTimerWidget: React.FC<FloatingTimerWidgetProps> = ({
   visible,
   command,
   pauseSignal,
+  onSecondsChange,
   onTimerComplete,
   onPlaySound,
   onNotify,
@@ -45,6 +47,8 @@ export const FloatingTimerWidget: React.FC<FloatingTimerWidgetProps> = ({
   onPlaySoundRef.current = onPlaySound;
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+  const onSecondsChangeRef = useRef(onSecondsChange);
+  onSecondsChangeRef.current = onSecondsChange;
 
   const dragState = useRef<{
     active: boolean;
@@ -54,17 +58,26 @@ export const FloatingTimerWidget: React.FC<FloatingTimerWidgetProps> = ({
     initialTop: number;
   }>({ active: false, startX: 0, startY: 0, initialLeft: 0, initialTop: 0 });
 
-  // Apply external timer commands (e.g. starting MCQ, Pen, or Timed Exam)
+  // Apply external timer commands (e.g. starting or resuming MCQ, Pen, or Timed Exam)
   useEffect(() => {
     if (!command) return;
     const mins = clampMinutes(command.minutes, 15, 240);
-    const total = mins * 60;
-    setCustomMinutes(String(mins));
+    const total =
+      typeof command.initialSeconds === 'number' && command.initialSeconds > 0
+        ? Math.floor(command.initialSeconds)
+        : mins * 60;
+    const displayMins = Math.max(1, Math.min(240, Math.ceil(total / 60)));
+    setCustomMinutes(String(displayMins));
     setInitialSeconds(total);
     setSecondsLeft(total);
     setLabel(command.label || 'នាឡិកាកំណត់ម៉ោង');
     setRunning(command.autoStart);
   }, [command]);
+
+  // Report current remaining seconds for save-and-resume drafts
+  useEffect(() => {
+    onSecondsChangeRef.current?.(secondsLeft);
+  }, [secondsLeft]);
 
   // Pause signal from exiting or submitting a session
   useEffect(() => {
