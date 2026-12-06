@@ -40,7 +40,7 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
           <button
             type="button"
             onClick={onPracticeAllMistakes}
-            className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow transition flex items-center gap-2 shrink-0"
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow transition flex items-center justify-center gap-2 shrink-0"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>ហាត់ធ្វើសំណួរខុសទាំងអស់</span>

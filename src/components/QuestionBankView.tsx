@@ -581,14 +581,14 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Sub-navigation Tabs inside Question Bank */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 border-b border-slate-200 dark:border-slate-700 pb-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => onChangeSubTab('list')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition ${
+            className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center text-center leading-snug ${
               subTab === 'list'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -598,22 +598,22 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
           <button
             type="button"
             onClick={() => onChangeSubTab('ai')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-1.5 ${
+            className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-center leading-snug ${
               subTab === 'ai'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
-            <Sparkles className="w-4 h-4 text-amber-500" />
+            <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
             <span>បង្កើត & នាំចូលពី AI</span>
           </button>
 
           <button
             type="button"
             onClick={() => onChangeSubTab('manual')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition ${
+            className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center text-center leading-snug ${
               subTab === 'manual'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -623,9 +623,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
           <button
             type="button"
             onClick={() => onChangeSubTab('categories')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition ${
+            className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center text-center leading-snug ${
               subTab === 'categories'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
@@ -635,13 +635,15 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
           <button
             type="button"
             onClick={() => onChangeSubTab('excel')}
-            className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-1.5 ${
+            className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-center leading-snug ${
+              !isAdmin ? 'col-span-2 sm:col-span-1' : ''
+            } ${
               subTab === 'excel'
-                ? 'bg-blue-600 text-white'
+                ? 'bg-blue-600 text-white shadow-sm'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
             }`}
           >
-            <FileSpreadsheet className="w-4 h-4 text-emerald-500" />
+            <FileSpreadsheet className="w-4 h-4 text-emerald-500 shrink-0" />
             <span>Excel នាំចេញ/នាំចូល</span>
           </button>
 
@@ -649,16 +651,16 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
             <button
               type="button"
               onClick={() => onChangeSubTab('approvals')}
-              className={`px-4 py-2 rounded-xl text-sm font-bold transition flex items-center gap-1.5 ${
+              className={`px-2.5 py-2.5 sm:px-4 sm:py-2 rounded-xl text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-center leading-snug ${
                 subTab === 'approvals'
-                  ? 'bg-indigo-600 text-white'
+                  ? 'bg-indigo-600 text-white shadow-sm'
                   : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800'
               }`}
             >
-              <Users className="w-4 h-4" />
+              <Users className="w-4 h-4 shrink-0" />
               <span>អនុម័តគណនី (Admin)</span>
               {pendingUsersCount > 0 && (
-                <span className="bg-rose-500 text-white text-[10px] px-1.5 py-0.5 rounded-full leading-none">
+                <span className="bg-rose-500 text-white text-[10px] px-1.5 py-0.5 rounded-full leading-none shrink-0">
                   {pendingUsersCount}
                 </span>
               )}
@@ -671,9 +673,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
             type="button"
             onClick={onSeedCloudDefaults}
             title="បញ្ចូលសំណួរគំរូ និងវិញ្ញាសាដំបូងទៅកាន់ Cloud Firestore"
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center gap-1.5 text-slate-700 dark:text-slate-200"
+            className="w-full sm:w-auto px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 text-slate-700 dark:text-slate-200"
           >
-            <CloudUpload className="w-4 h-4 text-blue-600" />
+            <CloudUpload className="w-4 h-4 text-blue-600 shrink-0" />
             <span>Sync សំណួរគំរូទៅ Cloud</span>
           </button>
         )}
@@ -682,8 +684,8 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       {/* SUB-TAB 1: QUESTION LIST (with Sort, Excel Grid, Edit & Delete) */}
       {subTab === 'list' && (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3">
-            <div className="flex-1 min-w-[200px] relative">
+          <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3">
+            <div className="w-full sm:flex-1 sm:min-w-[200px] relative">
               <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
               <input
                 type="text"
@@ -694,12 +696,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
               <select
                 aria-label="ចម្រោះតាមមុខវិជ្ជា"
                 value={subjectFilter}
                 onChange={(e) => setSubjectFilter(e.target.value)}
-                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                className="col-span-2 sm:w-auto min-w-0 p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
               >
                 <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
                 {subjects.map((sub) => (
@@ -722,93 +724,95 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 }}
                 title="កែឈ្មោះមុខវិជ្ជា"
                 aria-label="កែឈ្មោះមុខវិជ្ជា"
-                className="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold flex items-center gap-1 transition shrink-0"
+                className="w-full sm:w-auto px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold flex items-center justify-center gap-1 transition"
               >
-                <Edit2 className="w-3.5 h-3.5" />
-                <span>កែឈ្មោះមុខវិជ្ជា</span>
+                <Edit2 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">កែឈ្មោះមុខវិជ្ជា</span>
               </button>
               <button
                 type="button"
                 onClick={handleToggleTransferBar}
                 aria-pressed={transferBarOpen || activeSelectedIds.length > 0}
                 title="ជ្រើសរើសសំណួរផ្ទេរទៅមុខវិជ្ជាផ្សេង"
-                className={`px-2.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition shrink-0 ${
+                className={`w-full sm:w-auto px-2.5 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-1 transition ${
                   transferBarOpen || activeSelectedIds.length > 0
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
                     : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
                 }`}
               >
-                <ArrowRightLeft className="w-3.5 h-3.5" />
-                <span>ផ្ទេរមុខវិជ្ជា</span>
+                <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">ផ្ទេរមុខវិជ្ជា</span>
                 {activeSelectedIds.length > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] leading-none tabular-nums">
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] leading-none tabular-nums shrink-0">
                     {activeSelectedIds.length}
                   </span>
                 )}
               </button>
             </div>
 
-            <select
-              aria-label="ចម្រោះតាមប្រភេទសំណួរ"
-              value={typeFilter}
-              onChange={(e) =>
-                setTypeFilter(e.target.value as 'all' | QuestionType)
-              }
-              className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            >
-              <option value="all">គ្រប់ប្រភេទ</option>
-              <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
-              <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
-            </select>
-
-            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-2.5 py-1">
-              <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
               <select
-                aria-label="រៀបលំដាប់សំណួរ"
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as QuestionSortMode)}
-                className="bg-transparent py-1 text-xs font-semibold outline-none"
+                aria-label="ចម្រោះតាមប្រភេទសំណួរ"
+                value={typeFilter}
+                onChange={(e) =>
+                  setTypeFilter(e.target.value as 'all' | QuestionType)
+                }
+                className="w-full sm:w-auto min-w-0 p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs sm:text-sm outline-none"
               >
-                <option value="newest">សំណួរទើបបញ្ចូលថ្មី</option>
-                <option value="oldest">សំណួរចាស់</option>
-                <option value="date_updated">តាមកាលបរិច្ឆេទកែប្រែ</option>
-                <option value="alpha_asc">តាមអក្ខរក្រម (ក → អ)</option>
-                <option value="alpha_desc">តាមអក្ខរក្រម (អ → ក)</option>
+                <option value="all">គ្រប់ប្រភេទ</option>
+                <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
+                <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
               </select>
+
+              <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-2.5 py-1 min-w-0">
+                <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <select
+                  aria-label="រៀបលំដាប់សំណួរ"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as QuestionSortMode)}
+                  className="bg-transparent py-1 text-xs font-semibold outline-none w-full min-w-0"
+                >
+                  <option value="newest">សំណួរទើបបញ្ចូលថ្មី</option>
+                  <option value="oldest">សំណួរចាស់</option>
+                  <option value="date_updated">តាមកាលបរិច្ឆេទកែប្រែ</option>
+                  <option value="alpha_asc">តាមអក្ខរក្រម (ក → អ)</option>
+                  <option value="alpha_desc">តាមអក្ខរក្រម (អ → ក)</option>
+                </select>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/80 p-1 rounded-xl">
+            <div className="grid grid-cols-2 sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-700/80 p-1 rounded-xl w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => setListViewMode('cards')}
                 aria-pressed={listViewMode === 'cards'}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
                   listViewMode === 'cards'
                     ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <LayoutList className="w-3.5 h-3.5" />
+                <LayoutList className="w-3.5 h-3.5 shrink-0" />
                 <span>ទម្រង់កាត</span>
               </button>
               <button
                 type="button"
                 onClick={() => setListViewMode('excel')}
                 aria-pressed={listViewMode === 'excel'}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
                   listViewMode === 'excel'
                     ? 'bg-emerald-600 text-white shadow-sm'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
-                <Table className="w-3.5 h-3.5" />
+                <Table className="w-3.5 h-3.5 shrink-0" />
                 <span>តារាង Excel</span>
               </button>
             </div>
           </div>
 
           {(transferBarOpen || activeSelectedIds.length > 0) && (
-            <div className="bg-indigo-50/90 dark:bg-indigo-950/40 p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-800/80 flex flex-wrap items-center justify-between gap-3">
+            <div className="bg-indigo-50/90 dark:bg-indigo-950/40 p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-800/80 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2.5 sm:gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold tabular-nums">
                   បានជ្រើស {activeSelectedIds.length} សំណួរ
@@ -840,12 +844,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-1 sm:justify-end">
                 <select
                   aria-label="ជ្រើសរើសមុខវិជ្ជាគោលដៅ"
                   value={resolvedTransferChoice}
                   onChange={(e) => setTransferTargetChoice(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold outline-none min-w-[160px]"
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold outline-none flex-1 min-w-0 sm:flex-initial sm:min-w-[160px]"
                 >
                   {subjects.map((sub) => (
                     <option key={sub} value={sub}>
@@ -862,44 +866,46 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     onChange={(e) => setTransferCustomSubject(e.target.value)}
                     aria-label="ឈ្មោះមុខវិជ្ជាគោលដៅថ្មី"
                     placeholder="វាយឈ្មោះមុខវិជ្ជាថ្មី..."
-                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500 min-w-[180px]"
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500 w-full sm:w-auto min-w-0 sm:min-w-[180px]"
                   />
                 )}
 
-                <button
-                  type="button"
-                  disabled={activeSelectedIds.length === 0}
-                  onClick={() => {
-                    const resolvedTarget =
-                      resolvedTransferChoice === '__custom__'
-                        ? transferCustomSubject.trim()
-                        : resolvedTransferChoice.trim();
-                    if (!resolvedTarget) {
-                      onNotify('សូមជ្រើសរើស ឬបញ្ចូលឈ្មោះមុខវិជ្ជាគោលដៅ!', 'warning');
-                      return;
-                    }
-                    onMoveQuestionsToSubject(activeSelectedIds, resolvedTarget);
-                    setSelectedTransferIds([]);
-                    setTransferCustomSubject('');
-                    setTransferBarOpen(false);
-                  }}
-                  className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
-                >
-                  <ArrowRightLeft className="w-3.5 h-3.5" />
-                  <span>ផ្ទេរទៅមុខវិជ្ជានេះ</span>
-                </button>
+                <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
+                  <button
+                    type="button"
+                    disabled={activeSelectedIds.length === 0}
+                    onClick={() => {
+                      const resolvedTarget =
+                        resolvedTransferChoice === '__custom__'
+                          ? transferCustomSubject.trim()
+                          : resolvedTransferChoice.trim();
+                      if (!resolvedTarget) {
+                        onNotify('សូមជ្រើសរើស ឬបញ្ចូលឈ្មោះមុខវិជ្ជាគោលដៅ!', 'warning');
+                        return;
+                      }
+                      onMoveQuestionsToSubject(activeSelectedIds, resolvedTarget);
+                      setSelectedTransferIds([]);
+                      setTransferCustomSubject('');
+                      setTransferBarOpen(false);
+                    }}
+                    className="flex-1 sm:flex-initial px-3.5 py-2 sm:py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                  >
+                    <ArrowRightLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>ផ្ទេរទៅមុខវិជ្ជានេះ</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedTransferIds([]);
-                    setTransferBarOpen(false);
-                  }}
-                  aria-label="បិទផ្ទាំងផ្ទេរមុខវិជ្ជា"
-                  className="p-1.5 rounded-xl hover:bg-indigo-200/60 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTransferIds([]);
+                      setTransferBarOpen(false);
+                    }}
+                    aria-label="បិទផ្ទាំងផ្ទេរមុខវិជ្ជា"
+                    className="p-2 sm:p-1.5 rounded-xl hover:bg-indigo-200/60 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1366,18 +1372,18 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
             <div className="lg:col-span-5 bg-white dark:bg-slate-800 p-5 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
               <h3 className="font-bold text-lg">គ្រប់គ្រងប្រភេទវិញ្ញាសាប្រឡង</h3>
 
-              <div className="flex gap-2">
+              <div className="flex items-stretch gap-2">
                 <input
                   type="text"
                   value={newCategoryName}
                   onChange={(e) => setNewCategoryName(e.target.value)}
                   placeholder="ឈ្មោះវិញ្ញាសាថ្មី..."
-                  className="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                  className="flex-1 min-w-0 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleAddCat}
-                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition shrink-0"
+                  className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs sm:text-sm transition shrink-0 whitespace-nowrap"
                 >
                   + បង្កើតថ្មី
                 </button>
@@ -1417,13 +1423,13 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                         }`}
                       >
                         {isEditing ? (
-                          <div className="flex-1 flex items-center gap-2">
+                          <div className="flex-1 flex items-center gap-2 min-w-0">
                             <input
                               type="text"
                               value={editingCatName}
                               onChange={(e) => setEditingCatName(e.target.value)}
                               aria-label="កែសម្រួលឈ្មោះវិញ្ញាសា"
-                              className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-blue-400 text-sm outline-none"
+                              className="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-blue-400 text-sm outline-none"
                             />
                             <button
                               type="button"
@@ -1545,9 +1551,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setCatAddOpen((prev) => !prev)}
-                      className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                      className="w-full sm:w-auto px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-4 h-4 shrink-0" />
                       <span>បន្ថែមសំណួរថ្មីចូលវិញ្ញាសា</span>
                     </button>
                   </div>
@@ -1640,12 +1646,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
 
                   {/* Quick Assign Existing Question from Other Categories */}
                   {otherQuestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700">
                       <select
                         aria-label="ជ្រើសរើសសំណួរមានស្រាប់បញ្ចូលវិញ្ញាសា"
                         value={assignExistingQId}
                         onChange={(e) => setAssignExistingQId(e.target.value)}
-                        className="flex-1 min-w-[200px] p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                        className="w-full sm:flex-1 min-w-0 p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
                       >
                         <option value="">-- បញ្ចូលសំណួរមានស្រាប់ពីវិញ្ញាសាផ្សេង --</option>
                         {otherQuestions.map((oq) => {
@@ -1663,7 +1669,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                         type="button"
                         disabled={!assignExistingQId}
                         onClick={handleAssignExistingToCategory}
-                        className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold shrink-0"
+                        className="w-full sm:w-auto px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold shrink-0 flex items-center justify-center"
                       >
                         + បញ្ចូលវិញ្ញាសានេះ
                       </button>
@@ -1833,8 +1839,8 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       {/* SUB-TAB 6: ADMIN APPROVALS PANEL */}
       {subTab === 'approvals' && isAdmin && (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap gap-1.5">
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:w-auto">
               {(
                 [
                   { id: 'pending', label: 'រង់ចាំអនុម័ត' },
@@ -1847,7 +1853,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setApprovalFilter(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${
+                  className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-bold transition text-center ${
                     approvalFilter === tab.id
                       ? 'bg-indigo-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300'
@@ -1858,7 +1864,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               ))}
             </div>
 
-            <div className="relative min-w-[220px] flex-1 sm:flex-initial">
+            <div className="relative w-full sm:min-w-[220px] sm:w-auto sm:flex-initial">
               <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
@@ -2044,14 +2050,14 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                       className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600"
                     >
                       {isEditingThis ? (
-                        <div className="flex-1 flex items-center gap-2">
+                        <div className="flex-1 flex items-center gap-2 min-w-0">
                           <input
                             type="text"
                             value={nextSubjectInput}
                             onChange={(e) => setNextSubjectInput(e.target.value)}
                             aria-label={`ឈ្មោះថ្មីសម្រាប់មុខវិជ្ជា ${sub}`}
                             placeholder="បញ្ចូលឈ្មោះមុខវិជ្ជាថ្មី..."
-                            className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-blue-500 text-sm outline-none"
+                            className="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-blue-500 text-sm outline-none"
                           />
                           <button
                             type="button"

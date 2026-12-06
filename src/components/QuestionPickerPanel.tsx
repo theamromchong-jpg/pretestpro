@@ -102,8 +102,8 @@ export const QuestionPickerPanel: React.FC<QuestionPickerPanelProps> = ({
 
       {mode === 'manual' && (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 p-3.5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="relative flex-1 min-w-[180px]">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+            <div className="relative w-full sm:flex-1 min-w-0">
               <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
               <input
                 type="text"
@@ -114,26 +114,28 @@ export const QuestionPickerPanel: React.FC<QuestionPickerPanelProps> = ({
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-between sm:justify-end">
               <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 tabular-nums">
                 បានជ្រើស {selectedIds.length} សំណួរ
               </span>
-              <button
-                type="button"
-                onClick={selectAllVisible}
-                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>ជ្រើសទាំងអស់</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSelectedIds([])}
-                className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
-              >
-                <Square className="w-3.5 h-3.5" />
-                <span>សម្អាត</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={selectAllVisible}
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>ជ្រើសទាំងអស់</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSelectedIds([])}
+                  className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 text-xs font-semibold flex items-center gap-1"
+                >
+                  <Square className="w-3.5 h-3.5" />
+                  <span>សម្អាត</span>
+                </button>
+              </div>
             </div>
           </div>
 

@@ -51,21 +51,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <p className="text-blue-100 text-sm sm:text-base mb-6">
             តាមដានវឌ្ឍនភាព ហ្វឹកហាត់សំណួរពហុជ្រើសរើស សរសេរសម្រាយបញ្ជាក់ និងប្រឡងសាកល្បងជាមួយប្រព័ន្ធវិភាគស្វ័យប្រវត្តិ។
           </p>
-          <div className="flex flex-wrap gap-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2.5 sm:gap-3">
             <button
               type="button"
               onClick={() => onNavigate('mcq')}
-              className="px-5 py-2.5 rounded-xl bg-white text-blue-600 font-semibold text-sm hover:bg-blue-50 shadow transition flex items-center gap-2"
+              className="px-3 sm:px-5 py-2.5 rounded-xl bg-white text-blue-600 font-semibold text-xs sm:text-sm hover:bg-blue-50 shadow transition flex items-center justify-center gap-1.5 sm:gap-2"
             >
-              <Play className="w-4 h-4 fill-current" />
+              <Play className="w-4 h-4 fill-current shrink-0" />
               <span>ចាប់ផ្តើមហ្វឹកហាត់</span>
             </button>
             <button
               type="button"
               onClick={() => onNavigate('exam')}
-              className="px-5 py-2.5 rounded-xl bg-blue-500/40 hover:bg-blue-500/60 border border-white/30 text-white font-semibold text-sm backdrop-blur-sm transition flex items-center gap-2"
+              className="px-3 sm:px-5 py-2.5 rounded-xl bg-blue-500/40 hover:bg-blue-500/60 border border-white/30 text-white font-semibold text-xs sm:text-sm backdrop-blur-sm transition flex items-center justify-center gap-1.5 sm:gap-2"
             >
-              <Timer className="w-4 h-4" />
+              <Timer className="w-4 h-4 shrink-0" />
               <span>ប្រឡងសាកល្បង</span>
             </button>
           </div>

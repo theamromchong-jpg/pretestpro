@@ -107,7 +107,7 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <>
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-slate-800/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-700">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2">
+        <div className="max-w-7xl mx-auto px-2.5 sm:px-6 h-16 flex items-center justify-between gap-1.5 sm:gap-2">
           {/* Brand */}
           <button
             type="button"
@@ -171,7 +171,7 @@ export const TopNav: React.FC<TopNavProps> = ({
           </nav>
 
           {/* Right Controls (Tools + Google Account) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={onToggleCalc}
@@ -307,7 +307,7 @@ export const TopNav: React.FC<TopNavProps> = ({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`flex flex-col items-center p-1.5 rounded-xl text-[11px] font-medium relative transition ${
+              className={`flex-1 min-w-0 flex flex-col items-center px-0.5 py-1.5 rounded-xl text-[11px] font-medium relative transition ${
                 isActive
                   ? 'text-blue-600 dark:text-blue-400'
                   : 'text-slate-500 dark:text-slate-400'
