@@ -73,6 +73,45 @@ export function renameSubjectInQuestions(
   return { questions: nextQuestions, updatedQuestions, skippedCount };
 }
 
+export function moveQuestionsToSubject(
+  questions: Question[],
+  questionIds: string[],
+  targetSubject: string,
+  canModify: (q: Question) => boolean = () => true,
+  nowMs: number = Date.now()
+): {
+  questions: Question[];
+  updatedQuestions: Question[];
+  skippedCount: number;
+} {
+  const to = targetSubject.trim();
+  const selectedSet = new Set(questionIds);
+  if (!to || selectedSet.size === 0) {
+    return { questions, updatedQuestions: [], skippedCount: 0 };
+  }
+
+  const updatedQuestions: Question[] = [];
+  let skippedCount = 0;
+
+  const nextQuestions = questions.map((q) => {
+    if (!selectedSet.has(q.id)) return q;
+    if (!canModify(q)) {
+      skippedCount += 1;
+      return q;
+    }
+    if (q.subject.trim() === to) return q;
+    const updated: Question = {
+      ...q,
+      subject: to,
+      updatedAtMs: nowMs,
+    };
+    updatedQuestions.push(updated);
+    return updated;
+  });
+
+  return { questions: nextQuestions, updatedQuestions, skippedCount };
+}
+
 export function shuffleQuestions<T>(items: T[], rng: () => number = Math.random): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {

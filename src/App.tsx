@@ -41,7 +41,11 @@ import type {
   UserProfile,
   UserRole,
 } from './types/exam';
-import { buildExcelExportRows, renameSubjectInQuestions } from './utils/examLogic';
+import {
+  buildExcelExportRows,
+  moveQuestionsToSubject,
+  renameSubjectInQuestions,
+} from './utils/examLogic';
 import { playSoundEffect, type SoundEffect } from './utils/sound';
 import { TopNav } from './components/TopNav';
 import { FloatingTimerWidget } from './components/FloatingTimerWidget';
@@ -972,6 +976,70 @@ export default function App() {
                 );
                 if (cloudUpdated.length > 0) {
                   void batchRenameSubjectInFirestore(cloudUpdated, newSubject).catch(
+                    (err) => {
+                      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    }
+                  );
+                }
+                for (const lq of localUpdated) {
+                  const cat = appData.categories.find((c) => c.id === lq.categoryId);
+                  const ensureCat =
+                    cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+                  void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
+                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  });
+                }
+              }
+            }}
+            onMoveQuestionsToSubject={(questionIds, targetSubject) => {
+              const trimmedTarget = targetSubject.trim();
+              if (!trimmedTarget) return;
+              const canModifyFn = (q: Question) =>
+                isAdmin || !q.createdBy || q.createdBy === uid;
+              const result = moveQuestionsToSubject(
+                appData.questions,
+                questionIds,
+                trimmedTarget,
+                canModifyFn
+              );
+              if (result.updatedQuestions.length === 0) {
+                if (result.skippedCount > 0) {
+                  notify(
+                    'អាចផ្ទេរបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+                    'warning'
+                  );
+                } else {
+                  notify('សំណួរដែលបានជ្រើសស្ថិតក្នុងមុខវិជ្ជានេះរួចហើយ!', 'info');
+                }
+                return;
+              }
+              setAppData((prev) => ({
+                ...prev,
+                questions: moveQuestionsToSubject(
+                  prev.questions,
+                  questionIds,
+                  trimmedTarget,
+                  canModifyFn
+                ).questions,
+              }));
+              playSound('correct');
+              const suffix =
+                result.skippedCount > 0
+                  ? ` (រំលង ${result.skippedCount} សំណួររបស់អ្នកដទៃ)`
+                  : '';
+              notify(
+                `បានផ្ទេរសំណួរចំនួន ${result.updatedQuestions.length} ទៅកាន់មុខវិជ្ជា "${trimmedTarget}"${suffix}`,
+                'success'
+              );
+              if (uid && hasBankAccess) {
+                const cloudUpdated = result.updatedQuestions.filter((q) =>
+                  cloudQuestionIdSet.has(q.id)
+                );
+                const localUpdated = result.updatedQuestions.filter(
+                  (q) => !cloudQuestionIdSet.has(q.id)
+                );
+                if (cloudUpdated.length > 0) {
+                  void batchRenameSubjectInFirestore(cloudUpdated, trimmedTarget).catch(
                     (err) => {
                       setAsyncError(err instanceof Error ? err : new Error(String(err)));
                     }

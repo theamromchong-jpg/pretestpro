@@ -12,6 +12,7 @@ import {
   formatQuestionDateLabel,
   getUniqueSubjects,
   isDuplicateQuestion,
+  moveQuestionsToSubject,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
   renameSubjectInQuestions,
@@ -275,5 +276,32 @@ test('renameSubjectInQuestions renames modifiable matching questions and skips l
   assert.equal(res.questions[1].subject, 'គណិតវិទ្យា');
   assert.equal(res.questions[2].subject, 'រូបវិទ្យា');
 });
+
+test('moveQuestionsToSubject transfers only selected modifiable questions to target subject', () => {
+  const items: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'q1', subject: 'គណិតវិទ្យា', createdBy: 'u1' },
+    { ...SAMPLE_QUESTIONS[1], id: 'q2', subject: 'រូបវិទ្យា', createdBy: 'u2' },
+    { ...SAMPLE_QUESTIONS[2], id: 'q3', subject: 'ធរណីមាត្រ', createdBy: 'u1' },
+    { ...SAMPLE_QUESTIONS[0], id: 'q4', subject: 'គីមីវិទ្យា', createdBy: 'u1' },
+  ];
+
+  const res = moveQuestionsToSubject(
+    items,
+    ['q1', 'q2', 'q4'],
+    'គីមីវិទ្យា',
+    (q) => q.createdBy === 'u1',
+    888888
+  );
+
+  // q1 updated to គីមីវិទ្យា, q2 skipped (u2), q4 already គីមីវិទ្យា, q3 unselected
+  assert.equal(res.updatedQuestions.length, 1);
+  assert.equal(res.updatedQuestions[0].id, 'q1');
+  assert.equal(res.skippedCount, 1);
+  assert.equal(res.questions[0].subject, 'គីមីវិទ្យា');
+  assert.equal(res.questions[0].updatedAtMs, 888888);
+  assert.equal(res.questions[1].subject, 'រូបវិទ្យា');
+  assert.equal(res.questions[2].subject, 'ធរណីមាត្រ');
+});
+
 
 

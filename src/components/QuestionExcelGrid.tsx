@@ -9,6 +9,8 @@ interface QuestionExcelGridProps {
   categories: Category[];
   isAdmin: boolean;
   currentUid: string;
+  selectedIds?: string[];
+  onToggleSelect?: (id: string) => void;
   onEditQuestion: (updated: Question) => void;
   onDeleteQuestion: (id: string) => void;
   onRequestConfirm: (
@@ -30,6 +32,8 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
   categories,
   isAdmin,
   currentUid,
+  selectedIds,
+  onToggleSelect,
   onEditQuestion,
   onDeleteQuestion,
   onRequestConfirm,
@@ -288,19 +292,33 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                 isAdmin || !origQ.createdBy || origQ.createdBy === currentUid;
               const isMcq = row.type === 'mcq';
 
+              const isSelected = Boolean(selectedIds?.includes(origQ.id));
+
               return (
                 <tr
                   key={origQ.id}
                   className={
                     isDirty
                       ? 'bg-amber-50/70 dark:bg-amber-950/25'
-                      : idx % 2 === 0
-                        ? 'bg-white dark:bg-slate-800'
-                        : 'bg-slate-50/40 dark:bg-slate-800/60'
+                      : isSelected
+                        ? 'bg-blue-50/70 dark:bg-blue-950/25'
+                        : idx % 2 === 0
+                          ? 'bg-white dark:bg-slate-800'
+                          : 'bg-slate-50/40 dark:bg-slate-800/60'
                   }
                 >
                   <td className="border border-slate-200 dark:border-slate-700 px-2 py-1.5 text-center font-mono font-bold text-slate-500">
-                    <div className="flex items-center justify-center gap-1">
+                    <div className="flex items-center justify-center gap-1.5">
+                      {onToggleSelect && (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={!canModify}
+                          onChange={() => onToggleSelect(origQ.id)}
+                          aria-label={`ជ្រើសរើសសំណួរទី ${idx + 1} សម្រាប់ផ្ទេរ`}
+                          className="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+                        />
+                      )}
                       <span>{idx + 1}</span>
                       {isDirty && (
                         <span

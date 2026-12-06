@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  ArrowRightLeft,
   ArrowUpDown,
   Calendar,
   Check,
@@ -79,6 +80,7 @@ interface QuestionBankViewProps {
   onEditCategory: (id: string, name: string) => void;
   onDeleteCategory: (id: string) => void;
   onRenameSubject: (oldSubject: string, newSubject: string) => void;
+  onMoveQuestionsToSubject: (questionIds: string[], targetSubject: string) => void;
   onExportExcel: () => void;
   onRequestConfirm: (
     title: string,
@@ -112,6 +114,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   onEditCategory,
   onDeleteCategory,
   onRenameSubject,
+  onMoveQuestionsToSubject,
   onExportExcel,
   onRequestConfirm,
   onNotify,
@@ -134,6 +137,10 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [subjectManagerOpen, setSubjectManagerOpen] = useState(false);
   const [editingSubjectName, setEditingSubjectName] = useState<string | null>(null);
   const [nextSubjectInput, setNextSubjectInput] = useState('');
+  const [selectedTransferIds, setSelectedTransferIds] = useState<string[]>([]);
+  const [transferBarOpen, setTransferBarOpen] = useState(false);
+  const [transferTargetChoice, setTransferTargetChoice] = useState('');
+  const [transferCustomSubject, setTransferCustomSubject] = useState('');
 
   // Sub-tab 2: AI Prompt & Import
   const [aiSubject, setAiSubject] = useState('គណិតវិទ្យា');
@@ -332,6 +339,33 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   // ==================== AUTHORIZED QUESTION BANK & ADMIN UI ====================
   const subjects = getUniqueSubjects(questions);
   const pendingUsersCount = adminUsers.filter((u) => u.accessStatus === 'pending').length;
+
+  const activeSelectedIds = selectedTransferIds.filter((id) =>
+    questions.some((q) => q.id === id)
+  );
+  const resolvedTransferChoice =
+    transferTargetChoice &&
+    (transferTargetChoice === '__custom__' || subjects.includes(transferTargetChoice))
+      ? transferTargetChoice
+      : subjects.find((s) => s !== subjectFilter) || (subjects[0] ?? '__custom__');
+
+  const toggleTransferId = (id: string) => {
+    setSelectedTransferIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+    );
+  };
+
+  const handleToggleTransferBar = () => {
+    setTransferBarOpen((prev) => {
+      const next = !prev;
+      if (next && !transferTargetChoice) {
+        const defaultTarget =
+          subjects.find((s) => s !== subjectFilter) || (subjects[0] ?? '__custom__');
+        setTransferTargetChoice(defaultTarget);
+      }
+      return next;
+    });
+  };
 
   const filteredQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
@@ -693,6 +727,25 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 <Edit2 className="w-3.5 h-3.5" />
                 <span>កែឈ្មោះមុខវិជ្ជា</span>
               </button>
+              <button
+                type="button"
+                onClick={handleToggleTransferBar}
+                aria-pressed={transferBarOpen || activeSelectedIds.length > 0}
+                title="ជ្រើសរើសសំណួរផ្ទេរទៅមុខវិជ្ជាផ្សេង"
+                className={`px-2.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1 transition shrink-0 ${
+                  transferBarOpen || activeSelectedIds.length > 0
+                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                    : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                }`}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>ផ្ទេរមុខវិជ្ជា</span>
+                {activeSelectedIds.length > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-full bg-white/20 text-[10px] leading-none tabular-nums">
+                    {activeSelectedIds.length}
+                  </span>
+                )}
+              </button>
             </div>
 
             <select
@@ -754,6 +807,103 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
             </div>
           </div>
 
+          {(transferBarOpen || activeSelectedIds.length > 0) && (
+            <div className="bg-indigo-50/90 dark:bg-indigo-950/40 p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-800/80 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold tabular-nums">
+                  បានជ្រើស {activeSelectedIds.length} សំណួរ
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const modifiableIds = filteredQuestions
+                      .filter(
+                        (q) =>
+                          isAdmin || !q.createdBy || q.createdBy === userProfile.uid
+                      )
+                      .map((q) => q.id);
+                    setSelectedTransferIds((prev) =>
+                      Array.from(new Set([...prev, ...modifiableIds]))
+                    );
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100/60 dark:hover:bg-slate-700"
+                >
+                  ជ្រើសទាំងអស់
+                </button>
+                <button
+                  type="button"
+                  disabled={activeSelectedIds.length === 0}
+                  onClick={() => setSelectedTransferIds([])}
+                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-600 dark:text-slate-300 disabled:opacity-50"
+                >
+                  សម្អាត
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
+                <select
+                  aria-label="ជ្រើសរើសមុខវិជ្ជាគោលដៅ"
+                  value={resolvedTransferChoice}
+                  onChange={(e) => setTransferTargetChoice(e.target.value)}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700 text-xs font-semibold outline-none min-w-[160px]"
+                >
+                  {subjects.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ បញ្ចូលឈ្មោះមុខវិជ្ជាថ្មី...</option>
+                </select>
+
+                {resolvedTransferChoice === '__custom__' && (
+                  <input
+                    type="text"
+                    value={transferCustomSubject}
+                    onChange={(e) => setTransferCustomSubject(e.target.value)}
+                    aria-label="ឈ្មោះមុខវិជ្ជាគោលដៅថ្មី"
+                    placeholder="វាយឈ្មោះមុខវិជ្ជាថ្មី..."
+                    className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 text-xs outline-none focus:ring-2 focus:ring-indigo-500 min-w-[180px]"
+                  />
+                )}
+
+                <button
+                  type="button"
+                  disabled={activeSelectedIds.length === 0}
+                  onClick={() => {
+                    const resolvedTarget =
+                      resolvedTransferChoice === '__custom__'
+                        ? transferCustomSubject.trim()
+                        : resolvedTransferChoice.trim();
+                    if (!resolvedTarget) {
+                      onNotify('សូមជ្រើសរើស ឬបញ្ចូលឈ្មោះមុខវិជ្ជាគោលដៅ!', 'warning');
+                      return;
+                    }
+                    onMoveQuestionsToSubject(activeSelectedIds, resolvedTarget);
+                    setSelectedTransferIds([]);
+                    setTransferCustomSubject('');
+                    setTransferBarOpen(false);
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>ផ្ទេរទៅមុខវិជ្ជានេះ</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedTransferIds([]);
+                    setTransferBarOpen(false);
+                  }}
+                  aria-label="បិទផ្ទាំងផ្ទេរមុខវិជ្ជា"
+                  className="p-1.5 rounded-xl hover:bg-indigo-200/60 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {filteredQuestions.length === 0 ? (
             <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl text-center text-sm text-slate-500">
               មិនមានសំណួរត្រូវនឹងការស្វែងរកទេ។
@@ -765,6 +915,8 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               categories={categories}
               isAdmin={isAdmin}
               currentUid={userProfile.uid}
+              selectedIds={activeSelectedIds}
+              onToggleSelect={toggleTransferId}
               onEditQuestion={onEditQuestion}
               onDeleteQuestion={onDeleteQuestion}
               onRequestConfirm={onRequestConfirm}
@@ -777,45 +929,60 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 const canModify =
                   isAdmin || !q.createdBy || q.createdBy === userProfile.uid;
                 const dateLabel = formatQuestionDateLabel(getQuestionCreatedAtMs(q, idx));
+                const isSelected = activeSelectedIds.includes(q.id);
 
                 return (
                   <div
                     key={q.id}
-                    className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-4"
+                    className={`bg-white dark:bg-slate-800 p-4 rounded-2xl border flex items-start justify-between gap-4 transition ${
+                      isSelected
+                        ? 'border-indigo-500 ring-2 ring-indigo-500/20'
+                        : 'border-slate-200 dark:border-slate-700'
+                    }`}
                   >
-                    <div className="space-y-1 flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-900/5 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
-                          #{idx + 1}
-                        </span>
-                        <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
-                          {q.subject}
-                        </span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
-                          {cat ? cat.name : 'ទូទៅ'}
-                        </span>
-                        <span
-                          className={`text-xs px-2 py-0.5 rounded ${
-                            q.type === 'mcq'
-                              ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-300'
-                              : 'bg-purple-50 text-purple-600 dark:bg-purple-900/30 dark:text-purple-300'
-                          }`}
-                        >
-                          {q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}
-                        </span>
-                        {dateLabel && (
-                          <span className="text-[11px] text-slate-400 dark:text-slate-400 flex items-center gap-1 tabular-nums">
-                            <Calendar className="w-3 h-3" />
-                            <span>{dateLabel}</span>
+                    <div className="flex items-start gap-3 flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={!canModify}
+                        onChange={() => toggleTransferId(q.id)}
+                        aria-label={`ជ្រើសរើសសំណួរទី ${idx + 1} សម្រាប់ផ្ទេរ`}
+                        className="mt-1 w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
+                      />
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-900/5 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
+                            #{idx + 1}
                           </span>
+                          <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
+                            {q.subject}
+                          </span>
+                          <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                            {cat ? cat.name : 'ទូទៅ'}
+                          </span>
+                          <span
+                            className={`text-xs px-2 py-0.5 rounded ${
+                              q.type === 'mcq'
+                                ? 'bg-indigo-50 text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-300'
+                                : 'bg-purple-50 text-purple-600 dark:bg-purple-900/30 dark:text-purple-300'
+                            }`}
+                          >
+                            {q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}
+                          </span>
+                          {dateLabel && (
+                            <span className="text-[11px] text-slate-400 dark:text-slate-400 flex items-center gap-1 tabular-nums">
+                              <Calendar className="w-3 h-3" />
+                              <span>{dateLabel}</span>
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-semibold text-sm">{q.question}</p>
+                        {q.type === 'mcq' && q.options.length > 0 && (
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            ចម្លើយត្រឹមត្រូវ៖ {q.options[q.correctIndex] || '-'}
+                          </p>
                         )}
                       </div>
-                      <p className="font-semibold text-sm">{q.question}</p>
-                      {q.type === 'mcq' && q.options.length > 0 && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          ចម្លើយត្រឹមត្រូវ៖ {q.options[q.correctIndex] || '-'}
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
