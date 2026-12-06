@@ -64,7 +64,15 @@ export interface OverlayState {
   y: number;
   rotation: number;
   scale: number;
+  lengthCm?: number;
 }
+
+export type QuestionSortMode =
+  | 'newest'
+  | 'oldest'
+  | 'date_updated'
+  | 'alpha_asc'
+  | 'alpha_desc';
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error';
 
@@ -87,6 +95,8 @@ export interface Question {
   attempts: number;
   correctCount: number;
   createdBy?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
 }
 
 export interface ExamStats {

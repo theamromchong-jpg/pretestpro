@@ -3,30 +3,49 @@ import assert from 'node:assert/strict';
 import type { GeoOverlayType, OverlayState } from '../types/exam';
 import {
   OVERLAY_DIMENSIONS,
+  PIXELS_PER_CM,
   buildFrenchCurveTicks,
   canvasToLocal,
   clampOverlayScale,
+  clampRulerLengthCm,
+  clampSetSquareLengthCm,
+  getOverlayDimensions,
   localToCanvas,
   snapPointerToRulers,
 } from './geometrySnap';
 
-function makeOverlays(overrides: Partial<Record<GeoOverlayType, Partial<OverlayState>>> = {}): Record<GeoOverlayType, OverlayState> {
+function makeOverlays(
+  overrides: Partial<Record<GeoOverlayType, Partial<OverlayState>>> = {}
+): Record<GeoOverlayType, OverlayState> {
   return {
-    ruler: { open: false, x: 100, y: 100, rotation: 0, scale: 1, ...overrides.ruler },
-    setsquare: { open: false, x: 100, y: 100, rotation: 0, scale: 1, ...overrides.setsquare },
+    ruler: { open: false, x: 100, y: 100, rotation: 0, scale: 1, lengthCm: 15, ...overrides.ruler },
+    setsquare: {
+      open: false,
+      x: 100,
+      y: 100,
+      rotation: 0,
+      scale: 1,
+      lengthCm: 8,
+      ...overrides.setsquare,
+    },
     protractor: { open: false, x: 100, y: 100, rotation: 0, scale: 1, ...overrides.protractor },
     frenchcurve: { open: false, x: 100, y: 100, rotation: 0, scale: 1, ...overrides.frenchcurve },
   };
 }
 
-test('clampOverlayScale restricts scale cleanly within 0.6..2.0', () => {
-  assert.equal(clampOverlayScale(0.2), 0.6);
-  assert.equal(clampOverlayScale(3.5), 2.0);
-  assert.equal(clampOverlayScale(1.25), 1.25);
+test('clampOverlayScale keeps scale locked at 1 so cm graduations never distort, while lengthCm extends cleanly', () => {
+  assert.equal(clampOverlayScale(0.5), 1);
+  assert.equal(clampOverlayScale(2.5), 1);
+  assert.equal(clampRulerLengthCm(5), 10);
+  assert.equal(clampRulerLengthCm(25), 25);
+  assert.equal(clampRulerLengthCm(45), 30);
+  assert.equal(clampSetSquareLengthCm(12), 12);
+  const dims20 = getOverlayDimensions('ruler', { lengthCm: 20 });
+  assert.equal(dims20.width, 50 + 20 * PIXELS_PER_CM);
 });
 
-test('localToCanvas and canvasToLocal round-trip accurately with rotation and scale', () => {
-  const overlay: OverlayState = { open: true, x: 120, y: 80, rotation: 35, scale: 1.4 };
+test('localToCanvas and canvasToLocal round-trip accurately with rotation', () => {
+  const overlay: OverlayState = { open: true, x: 120, y: 80, rotation: 35, scale: 1, lengthCm: 15 };
   const dims = OVERLAY_DIMENSIONS.ruler;
   const pt = { x: 400, y: 0 };
   const canvasPt = localToCanvas(pt, overlay, dims);
@@ -35,38 +54,45 @@ test('localToCanvas and canvasToLocal round-trip accurately with rotation and sc
   assert.ok(Math.abs(back.y - pt.y) < 1e-6);
 });
 
-test('snapPointerToRulers snaps straight along rotated and zoomed Straight Ruler top edge', () => {
+test('snapPointerToRulers snaps all around Straight Ruler 4 edges and transitions smoothly at corners', () => {
   const overlays = makeOverlays({
-    ruler: { open: true, x: 100, y: 200, rotation: 0, scale: 1 },
+    ruler: { open: true, x: 100, y: 200, rotation: 0, scale: 1, lengthCm: 20 },
   });
-  // Top edge is y = 200 across x = 100..600
-  const res = snapPointerToRulers({ x: 250, y: 214 }, overlays, 24);
-  assert.equal(res.snapped, true);
-  assert.equal(res.overlayType, 'ruler');
-  assert.equal(res.edgeId, 'ruler-top');
-  assert.ok(Math.abs(res.point.x - 250) < 1e-6);
-  assert.ok(Math.abs(res.point.y - 200) < 1e-6);
+  const rulerWidth = getOverlayDimensions('ruler', overlays.ruler).width; // 650
 
-  // When locked, even far drift projects straight onto the ruler line
-  const lockedRes = snapPointerToRulers(
-    { x: 320, y: 280 },
+  // Top edge y = 200
+  const topRes = snapPointerToRulers({ x: 250, y: 214 }, overlays, 24);
+  assert.equal(topRes.snapped, true);
+  assert.equal(topRes.edgeId, 'ruler-top');
+  assert.ok(Math.abs(topRes.point.y - 200) < 1e-6);
+
+  // Corner transition to Right edge x = 100 + 650 = 750
+  const rightCornerRes = snapPointerToRulers(
+    { x: 752, y: 238 },
     overlays,
     24,
     { overlayType: 'ruler', edgeId: 'ruler-top' }
   );
-  assert.equal(lockedRes.snapped, true);
-  assert.ok(Math.abs(lockedRes.point.y - 200) < 1e-6);
+  assert.equal(rightCornerRes.snapped, true);
+  assert.equal(rightCornerRes.edgeId, 'ruler-right');
+  assert.ok(Math.abs(rightCornerRes.point.x - (100 + rulerWidth)) < 1e-6);
+
+  // Left edge x = 100
+  const leftRes = snapPointerToRulers({ x: 94, y: 240 }, overlays, 24);
+  assert.equal(leftRes.snapped, true);
+  assert.equal(leftRes.edgeId, 'ruler-left');
+  assert.ok(Math.abs(leftRes.point.x - 100) < 1e-6);
 });
 
-test('snapPointerToRulers snaps to Set Square edges, Protractor arc/base, and French Curve', () => {
+test('snapPointerToRulers snaps around Set Square outer+inner, Protractor full contour, and French Curve', () => {
   const sqOverlays = makeOverlays({
-    setsquare: { open: true, x: 50, y: 50, rotation: 0, scale: 1 },
+    setsquare: { open: true, x: 50, y: 50, rotation: 0, scale: 1, lengthCm: 10 },
   });
-  // Left edge of setsquare is x = 50 + 16 = 66, y = 66..314
-  const sqRes = snapPointerToRulers({ x: 74, y: 180 }, sqOverlays, 24);
+  // Left edge of setsquare is x = 50 + 20 = 70
+  const sqRes = snapPointerToRulers({ x: 76, y: 180 }, sqOverlays, 24);
   assert.equal(sqRes.snapped, true);
   assert.equal(sqRes.edgeId, 'setsquare-left');
-  assert.ok(Math.abs(sqRes.point.x - 66) < 1e-6);
+  assert.ok(Math.abs(sqRes.point.x - 70) < 1e-6);
 
   const proOverlays = makeOverlays({
     protractor: { open: true, x: 100, y: 100, rotation: 0, scale: 1 },
@@ -77,11 +103,16 @@ test('snapPointerToRulers snaps to Set Square edges, Protractor arc/base, and Fr
   assert.equal(arcRes.edgeId, 'protractor-arc');
   assert.ok(Math.abs(arcRes.point.y - 110) < 1e-6);
 
+  // Bottom ruler edge of protractor: y = 100 + 182 = 282
+  const baseRes = snapPointerToRulers({ x: 220, y: 286 }, proOverlays, 24);
+  assert.equal(baseRes.snapped, true);
+  assert.equal(baseRes.edgeId, 'protractor-base');
+
   const fcOverlays = makeOverlays({
     frenchcurve: { open: true, x: 100, y: 100, rotation: 0, scale: 1 },
   });
-  // Point near outer curve control anchor (100+195, 100+20) = (295, 120)
-  const fcRes = snapPointerToRulers({ x: 295, y: 128 }, fcOverlays, 24);
+  // Point near outer spine anchor (100+148, 100+22) = (248, 122)
+  const fcRes = snapPointerToRulers({ x: 248, y: 128 }, fcOverlays, 24);
   assert.equal(fcRes.snapped, true);
   assert.equal(fcRes.overlayType, 'frenchcurve');
 });

@@ -128,9 +128,9 @@ export default function App() {
     token: number;
   } | null>(null);
 
-  // Floating widgets
+  // Floating widgets (timer stays hidden at startup until user starts learning/exam)
   const [calcOpen, setCalcOpen] = useState<boolean>(false);
-  const [timerVisible, setTimerVisible] = useState<boolean>(true);
+  const [timerVisible, setTimerVisible] = useState<boolean>(false);
   const [timerCommand, setTimerCommand] = useState<TimerCommand | null>(null);
   const [pauseSignal, setPauseSignal] = useState<number>(0);
   const [timerContext, setTimerContext] = useState<'idle' | 'mcq' | 'pen' | 'exam'>(
@@ -769,41 +769,51 @@ export default function App() {
             onAdminUpdateUser={handleAdminUpdateUser}
             onSeedCloudDefaults={handleSeedCloudDefaults}
             onAddQuestion={(q) => {
+              const now = Date.now();
+              const stamped: Question = {
+                ...q,
+                createdAtMs: q.createdAtMs ?? now,
+                updatedAtMs: q.updatedAtMs ?? now,
+              };
               setAppData((prev) => ({
                 ...prev,
-                questions: [...prev.questions, q],
+                questions: [...prev.questions, stamped],
               }));
               playSound('correct');
               if (uid && hasBankAccess) {
-                const cat = appData.categories.find((c) => c.id === q.categoryId);
+                const cat = appData.categories.find((c) => c.id === stamped.categoryId);
                 const ensureCat =
                   cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
-                void createQuestionInFirestore(q, uid, ensureCat).catch((err) => {
+                void createQuestionInFirestore(stamped, uid, ensureCat).catch((err) => {
                   setAsyncError(err instanceof Error ? err : new Error(String(err)));
                 });
               }
             }}
             onEditQuestion={(updated) => {
+              const stamped: Question = {
+                ...updated,
+                updatedAtMs: Date.now(),
+              };
               setAppData((prev) => ({
                 ...prev,
                 questions: prev.questions.map((q) =>
-                  q.id === updated.id ? updated : q
+                  q.id === stamped.id ? stamped : q
                 ),
               }));
               playSound('correct');
               notify('បានកែសម្រួលសំណួរដោយជោគជ័យ!', 'success');
               if (uid && hasBankAccess) {
-                if (cloudQuestionIdSet.has(updated.id)) {
-                  void updateQuestionInFirestore(updated).catch((err) => {
+                if (cloudQuestionIdSet.has(stamped.id)) {
+                  void updateQuestionInFirestore(stamped).catch((err) => {
                     setAsyncError(err instanceof Error ? err : new Error(String(err)));
                   });
                 } else {
                   const cat = appData.categories.find(
-                    (c) => c.id === updated.categoryId
+                    (c) => c.id === stamped.categoryId
                   );
                   const ensureCat =
                     cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
-                  void createQuestionInFirestore(updated, uid, ensureCat).catch(
+                  void createQuestionInFirestore(stamped, uid, ensureCat).catch(
                     (err) => {
                       setAsyncError(
                         err instanceof Error ? err : new Error(String(err))
@@ -826,21 +836,27 @@ export default function App() {
               }
             }}
             onImportQuestions={(added, addedCategories) => {
+              const now = Date.now();
+              const stampedAdded = added.map((q) => ({
+                ...q,
+                createdAtMs: q.createdAtMs ?? now,
+                updatedAtMs: q.updatedAtMs ?? now,
+              }));
               setAppData((prev) => ({
                 ...prev,
                 categories:
                   addedCategories && addedCategories.length > 0
                     ? [...prev.categories, ...addedCategories]
                     : prev.categories,
-                questions: [...prev.questions, ...added],
+                questions: [...prev.questions, ...stampedAdded],
               }));
-              if (added.length > 0) playSound('correct');
-              if (uid && hasBankAccess && added.length > 0) {
+              if (stampedAdded.length > 0) playSound('correct');
+              if (uid && hasBankAccess && stampedAdded.length > 0) {
                 const catsMap = new Map<string, Category>();
                 for (const c of addedCategories || []) {
                   catsMap.set(c.id, c);
                 }
-                for (const q of added) {
+                for (const q of stampedAdded) {
                   if (!cloudCatIdSet.has(q.categoryId) && !catsMap.has(q.categoryId)) {
                     const existingCat = appData.categories.find(
                       (c) => c.id === q.categoryId
@@ -849,7 +865,7 @@ export default function App() {
                   }
                 }
                 void batchImportToFirestore(
-                  added,
+                  stampedAdded,
                   Array.from(catsMap.values()),
                   uid
                 ).catch((err) => {

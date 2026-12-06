@@ -22,6 +22,10 @@ import {
   scoreMixedExam,
 } from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
+import {
+  QuestionPickerPanel,
+  type QuestionSelectionMode,
+} from './QuestionPickerPanel';
 
 interface TimedExamViewProps {
   questions: Question[];
@@ -60,6 +64,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
   const [countInput, setCountInput] = useState<string>('10');
   const [minutesInput, setMinutesInput] = useState<string>('20');
+  const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Exam session state
   const [examQuestions, setExamQuestions] = useState<Question[] | null>(null);
@@ -69,6 +75,14 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   const [result, setResult] = useState<ExamResultSummary | null>(null);
 
   const subjects = getUniqueSubjects(questions);
+
+  const candidateExamQuestions = questions.filter((q) => {
+    if (qtype !== 'mixed' && q.type !== qtype) return false;
+    if (subject !== 'all' && q.subject !== subject) return false;
+    if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
+    if (statusFilter !== 'all' && q.status !== statusFilter) return false;
+    return true;
+  });
 
   const submitExam = useCallback(
     (isAuto: boolean) => {
@@ -96,23 +110,35 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   }, [autoSubmitSignal, examQuestions, result, submitExam]);
 
   const handleStartExam = () => {
-    const count = Math.max(1, Math.min(100, parseInt(countInput, 10) || 10));
     const mins = clampMinutes(minutesInput, 20, 240);
-    const typeFilter = qtype === 'mixed' ? 'all' : qtype;
-    const filtered = filterQuestions(questions, {
-      type: typeFilter,
-      subject,
-      categoryId,
-      status: statusFilter,
-      count,
-    });
+    let chosen: Question[] = [];
 
-    if (filtered.length === 0) {
-      onNotify('រកមិនឃើញសំណួរប្រឡងតាមលក្ខខណ្ឌនេះទេ!', 'warning');
-      return;
+    if (selectionMode === 'manual') {
+      const idMap = new Map(questions.map((q) => [q.id, q]));
+      chosen = selectedIds
+        .map((id) => idMap.get(id))
+        .filter((q): q is Question => Boolean(q));
+      if (chosen.length === 0) {
+        onNotify('សូមជ្រើសរើសសំណួរប្រឡងយ៉ាងតិច ១ សំណួរ!', 'warning');
+        return;
+      }
+    } else {
+      const count = Math.max(1, Math.min(100, parseInt(countInput, 10) || 10));
+      const typeFilter = qtype === 'mixed' ? 'all' : qtype;
+      chosen = filterQuestions(questions, {
+        type: typeFilter,
+        subject,
+        categoryId,
+        status: statusFilter,
+        count,
+      });
+      if (chosen.length === 0) {
+        onNotify('រកមិនឃើញសំណួរប្រឡងតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+        return;
+      }
     }
 
-    setExamQuestions(filtered);
+    setExamQuestions(chosen);
     setAnswers({});
     setResult(null);
     onStartExamTimer(mins);
@@ -470,9 +496,10 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             type="number"
             min={1}
             max={100}
-            value={countInput}
+            disabled={selectionMode === 'manual'}
+            value={selectionMode === 'manual' ? String(selectedIds.length || 0) : countInput}
             onChange={(e) => setCountInput(e.target.value)}
-            className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none disabled:opacity-60"
           />
         </div>
 
@@ -491,6 +518,16 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           />
         </div>
       </div>
+
+      <QuestionPickerPanel
+        mode={selectionMode}
+        onModeChange={setSelectionMode}
+        candidateQuestions={candidateExamQuestions}
+        selectedIds={selectedIds}
+        onChangeSelectedIds={setSelectedIds}
+        categories={categories}
+        accentColor="indigo"
+      />
 
       <button
         type="button"

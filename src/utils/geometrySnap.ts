@@ -20,32 +20,82 @@ export interface OverlayDimensions {
   originY: number;
 }
 
-export const OVERLAY_DIMENSIONS: Record<GeoOverlayType, OverlayDimensions> = {
-  ruler: { width: 500, height: 76, originX: 250, originY: 38 },
-  setsquare: { width: 280, height: 280, originX: 16, originY: 264 },
-  protractor: { width: 340, height: 185, originX: 170, originY: 160 },
-  frenchcurve: { width: 300, height: 190, originX: 150, originY: 95 },
-};
-
 export const PIXELS_PER_CM = 30;
-export const OVERLAY_MIN_SCALE = 0.6;
-export const OVERLAY_MAX_SCALE = 2.0;
+export const OVERLAY_MIN_SCALE = 1;
+export const OVERLAY_MAX_SCALE = 1;
+
+export const RULER_MIN_CM = 10;
+export const RULER_MAX_CM = 30;
+export const RULER_DEFAULT_CM = 15;
+
+export const SETSQUARE_MIN_CM = 6;
+export const SETSQUARE_MAX_CM = 14;
+export const SETSQUARE_DEFAULT_CM = 8;
+
+export function clampRulerLengthCm(cm: number | undefined): number {
+  if (typeof cm !== 'number' || !Number.isFinite(cm)) return RULER_DEFAULT_CM;
+  return Math.round(Math.min(RULER_MAX_CM, Math.max(RULER_MIN_CM, cm)));
+}
+
+export function clampSetSquareLengthCm(cm: number | undefined): number {
+  if (typeof cm !== 'number' || !Number.isFinite(cm)) return SETSQUARE_DEFAULT_CM;
+  return Math.round(Math.min(SETSQUARE_MAX_CM, Math.max(SETSQUARE_MIN_CM, cm)));
+}
 
 export function clampOverlayScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
-  return Math.round(Math.min(OVERLAY_MAX_SCALE, Math.max(OVERLAY_MIN_SCALE, scale)) * 100) / 100;
+  return 1;
 }
 
+export function getOverlayDimensions(
+  type: GeoOverlayType,
+  overlay?: Pick<OverlayState, 'lengthCm'>
+): OverlayDimensions {
+  if (type === 'ruler') {
+    const cm = clampRulerLengthCm(overlay?.lengthCm);
+    const width = 50 + cm * PIXELS_PER_CM; // 25px left margin + cm*30 + 25px right margin
+    return {
+      width,
+      height: 76,
+      originX: width / 2,
+      originY: 38,
+    };
+  }
+  if (type === 'setsquare') {
+    const cm = clampSetSquareLengthCm(overlay?.lengthCm);
+    const size = 40 + cm * PIXELS_PER_CM; // margin 20 on each side
+    return {
+      width: size,
+      height: size,
+      originX: 20,
+      originY: size - 20,
+    };
+  }
+  if (type === 'protractor') {
+    return { width: 340, height: 185, originX: 170, originY: 160 };
+  }
+  return { width: 320, height: 195, originX: 160, originY: 98 };
+}
+
+export const OVERLAY_DIMENSIONS: Record<GeoOverlayType, OverlayDimensions> = {
+  ruler: getOverlayDimensions('ruler', { lengthCm: RULER_DEFAULT_CM }),
+  setsquare: getOverlayDimensions('setsquare', { lengthCm: SETSQUARE_DEFAULT_CM }),
+  protractor: getOverlayDimensions('protractor'),
+  frenchcurve: getOverlayDimensions('frenchcurve'),
+};
+
 /**
- * Converts a point in local unrotated/unscaled overlay coordinates to canvas coordinates.
+ * Converts a point in local unrotated overlay coordinates to canvas coordinates.
+ * Scale is intentionally locked to 1 so cm graduations stay strictly true-to-scale.
  */
 export function localToCanvas(
   local: Point2D,
   overlay: OverlayState,
   dims: OverlayDimensions
 ): Point2D {
-  const dx = (local.x - dims.originX) * overlay.scale;
-  const dy = (local.y - dims.originY) * overlay.scale;
+  const s = overlay.scale || 1;
+  const dx = (local.x - dims.originX) * s;
+  const dy = (local.y - dims.originY) * s;
   const rad = (overlay.rotation * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -56,7 +106,7 @@ export function localToCanvas(
 }
 
 /**
- * Converts a point in canvas coordinates to local unrotated/unscaled overlay coordinates.
+ * Converts a point in canvas coordinates to local unrotated overlay coordinates.
  */
 export function canvasToLocal(
   canvasPt: Point2D,
@@ -95,10 +145,8 @@ function projectOntoUpperArc(
   cy: number,
   radius: number
 ): { point: Point2D; dist: number } {
-  // Upper semicircle in SVG coordinates (y <= cy): angle in [-PI, 0]
   let angle = Math.atan2(p.y - cy, p.x - cx);
   if (angle > 0) {
-    // Clamp to nearest baseline endpoint (left PI or right 0)
     angle = p.x < cx ? -Math.PI : 0;
   }
   const proj = {
@@ -133,20 +181,43 @@ interface CubicSegment {
   p3: Point2D;
 }
 
-// Smooth closed French Curve contour inspired by classic parabola/curve templates (300x190 box)
-const FRENCH_CURVE_SEGMENTS: CubicSegment[] = [
-  { p0: { x: 24, y: 120 }, p1: { x: 24, y: 42 }, p2: { x: 105, y: 16 }, p3: { x: 195, y: 20 } },
-  { p0: { x: 195, y: 20 }, p1: { x: 255, y: 23 }, p2: { x: 282, y: 54 }, p3: { x: 274, y: 84 } },
-  { p0: { x: 274, y: 84 }, p1: { x: 266, y: 112 }, p2: { x: 224, y: 106 }, p3: { x: 212, y: 82 } },
-  { p0: { x: 212, y: 82 }, p1: { x: 202, y: 62 }, p2: { x: 158, y: 58 }, p3: { x: 142, y: 88 } },
-  { p0: { x: 142, y: 88 }, p1: { x: 128, y: 116 }, p2: { x: 166, y: 132 }, p3: { x: 168, y: 152 } },
-  { p0: { x: 168, y: 152 }, p1: { x: 170, y: 174 }, p2: { x: 125, y: 178 }, p3: { x: 84, y: 170 } },
-  { p0: { x: 84, y: 170 }, p1: { x: 42, y: 162 }, p2: { x: 24, y: 148 }, p3: { x: 24, y: 120 } },
+// Clear acrylic French Curve matching the classic dual-cutout scrolled drafting curve photo (320x195 box)
+const FRENCH_CURVE_OUTER_SEGMENTS: CubicSegment[] = [
+  // 1. Large rounded left head arcing up & right along the smooth outer sweeping spine
+  { p0: { x: 18, y: 92 }, p1: { x: 12, y: 34 }, p2: { x: 74, y: 10 }, p3: { x: 148, y: 22 } },
+  // 2. Smooth sweeping back down-right to the slender lower arm
+  { p0: { x: 148, y: 22 }, p1: { x: 218, y: 34 }, p2: { x: 270, y: 78 }, p3: { x: 298, y: 136 } },
+  // 3. Round knob tip at the tail end
+  { p0: { x: 298, y: 136 }, p1: { x: 308, y: 156 }, p2: { x: 294, y: 176 }, p3: { x: 274, y: 170 } },
+  // 4. Inner side sweeping up-left into the lower concave bay
+  { p0: { x: 274, y: 170 }, p1: { x: 256, y: 164 }, p2: { x: 254, y: 146 }, p3: { x: 262, y: 134 } },
+  { p0: { x: 262, y: 134 }, p1: { x: 242, y: 106 }, p2: { x: 218, y: 92 }, p3: { x: 206, y: 104 } },
+  // 5. Middle scroll lobe curving down-left & looping back up into the tight neck notch
+  { p0: { x: 206, y: 104 }, p1: { x: 220, y: 122 }, p2: { x: 206, y: 152 }, p3: { x: 180, y: 148 } },
+  { p0: { x: 180, y: 148 }, p1: { x: 154, y: 144 }, p2: { x: 148, y: 112 }, p3: { x: 160, y: 92 } },
+  // 6. Tight inner notch back around the bottom of the large oval head
+  { p0: { x: 160, y: 92 }, p1: { x: 164, y: 80 }, p2: { x: 152, y: 76 }, p3: { x: 144, y: 90 } },
+  { p0: { x: 144, y: 90 }, p1: { x: 126, y: 118 }, p2: { x: 88, y: 130 }, p3: { x: 46, y: 122 } },
+  { p0: { x: 46, y: 122 }, p1: { x: 26, y: 118 }, p2: { x: 20, y: 106 }, p3: { x: 18, y: 92 } },
 ];
 
-export function sampleFrenchCurvePerimeter(stepsPerSeg = 24): Point2D[] {
+// Inner D/crescent cutout inside the large oval head
+const FRENCH_CURVE_CUTOUT_1_SEGMENTS: CubicSegment[] = [
+  { p0: { x: 52, y: 72 }, p1: { x: 54, y: 48 }, p2: { x: 98, y: 42 }, p3: { x: 116, y: 58 } },
+  { p0: { x: 116, y: 58 }, p1: { x: 122, y: 66 }, p2: { x: 104, y: 88 }, p3: { x: 88, y: 92 } },
+  { p0: { x: 88, y: 92 }, p1: { x: 66, y: 96 }, p2: { x: 50, y: 86 }, p3: { x: 52, y: 72 } },
+];
+
+// Inner comma/kidney cutout inside the middle lobe
+const FRENCH_CURVE_CUTOUT_2_SEGMENTS: CubicSegment[] = [
+  { p0: { x: 178, y: 110 }, p1: { x: 188, y: 104 }, p2: { x: 196, y: 116 }, p3: { x: 190, y: 128 } },
+  { p0: { x: 190, y: 128 }, p1: { x: 184, y: 138 }, p2: { x: 168, y: 134 }, p3: { x: 170, y: 120 } },
+  { p0: { x: 170, y: 120 }, p1: { x: 170, y: 115 }, p2: { x: 174, y: 112 }, p3: { x: 178, y: 110 } },
+];
+
+function sampleSegments(segments: CubicSegment[], stepsPerSeg = 24): Point2D[] {
   const pts: Point2D[] = [];
-  for (const seg of FRENCH_CURVE_SEGMENTS) {
+  for (const seg of segments) {
     for (let i = 0; i < stepsPerSeg; i += 1) {
       pts.push(evaluateCubicBezier(seg.p0, seg.p1, seg.p2, seg.p3, i / stepsPerSeg));
     }
@@ -154,18 +225,41 @@ export function sampleFrenchCurvePerimeter(stepsPerSeg = 24): Point2D[] {
   return pts;
 }
 
-export const FRENCH_CURVE_POLYLINE: Point2D[] = sampleFrenchCurvePerimeter(24);
-
-export function buildFrenchCurveSvgPath(): string {
-  const first = FRENCH_CURVE_SEGMENTS[0].p0;
+function segmentsToSvgPath(segments: CubicSegment[]): string {
+  const first = segments[0].p0;
   const cmds = [`M ${first.x} ${first.y}`];
-  for (const seg of FRENCH_CURVE_SEGMENTS) {
+  for (const seg of segments) {
     cmds.push(
       `C ${seg.p1.x} ${seg.p1.y}, ${seg.p2.x} ${seg.p2.y}, ${seg.p3.x} ${seg.p3.y}`
     );
   }
   cmds.push('Z');
   return cmds.join(' ');
+}
+
+export function sampleFrenchCurvePerimeter(stepsPerSeg = 24): Point2D[] {
+  return sampleSegments(FRENCH_CURVE_OUTER_SEGMENTS, stepsPerSeg);
+}
+
+export const FRENCH_CURVE_POLYLINE: Point2D[] = sampleSegments(FRENCH_CURVE_OUTER_SEGMENTS, 24);
+export const FRENCH_CURVE_CUTOUT_1_POLYLINE: Point2D[] = sampleSegments(
+  FRENCH_CURVE_CUTOUT_1_SEGMENTS,
+  20
+);
+export const FRENCH_CURVE_CUTOUT_2_POLYLINE: Point2D[] = sampleSegments(
+  FRENCH_CURVE_CUTOUT_2_SEGMENTS,
+  18
+);
+
+export function buildFrenchCurveSvgPath(): string {
+  return segmentsToSvgPath(FRENCH_CURVE_OUTER_SEGMENTS);
+}
+
+export function buildFrenchCurveCutoutPaths(): [string, string] {
+  return [
+    segmentsToSvgPath(FRENCH_CURVE_CUTOUT_1_SEGMENTS),
+    segmentsToSvgPath(FRENCH_CURVE_CUTOUT_2_SEGMENTS),
+  ];
 }
 
 export interface CurveTickMark {
@@ -181,12 +275,12 @@ export interface CurveTickMark {
 }
 
 /**
- * Generates 1mm / 5mm / 1cm graduated ticks along the sweeping outer arc of the French Curve.
+ * Generates 1mm / 5mm / 1cm graduated ticks along the sweeping outer spine of the French Curve.
  */
 export function buildFrenchCurveTicks(): CurveTickMark[] {
   const dense = sampleFrenchCurvePerimeter(60);
-  // Measure along the primary outer sweeping edge (first 5 segments: index 0..300)
-  const arcPts = dense.slice(0, 140);
+  // First 2 segments cover the primary outer sweeping spine (indices 0..118)
+  const arcPts = dense.slice(0, 118);
   const ticks: CurveTickMark[] = [];
   const mmStep = PIXELS_PER_CM / 10; // 3px per mm
 
@@ -212,7 +306,7 @@ export function buildFrenchCurveTicks(): CurveTickMark[] {
 
       const isMajor = nextMm % 10 === 0;
       const isMid = !isMajor && nextMm % 5 === 0;
-      const tickLen = isMajor ? 9 : isMid ? 6 : 3.5;
+      const tickLen = isMajor ? 8 : isMid ? 5.5 : 3;
 
       const cmNumber = nextMm / 10;
       ticks.push({
@@ -225,8 +319,8 @@ export function buildFrenchCurveTicks(): CurveTickMark[] {
         ...(isMajor
           ? {
               label: `${cmNumber}`,
-              labelX: px + nx * 16,
-              labelY: py + ny * 16 + 3,
+              labelX: px + nx * 14,
+              labelY: py + ny * 14 + 2.5,
             }
           : {}),
       });
@@ -262,56 +356,147 @@ interface SnapEdgeCandidate {
   projectLocal: (localPt: Point2D) => { point: Point2D; dist: number };
 }
 
-const EDGE_CANDIDATES: SnapEdgeCandidate[] = [
-  // Straight Ruler (500 x 76)
-  {
-    overlayType: 'ruler',
-    edgeId: 'ruler-top',
-    projectLocal: (p) => projectOntoSegment(p, { x: 0, y: 0 }, { x: 500, y: 0 }),
-  },
-  {
-    overlayType: 'ruler',
-    edgeId: 'ruler-bottom',
-    projectLocal: (p) => projectOntoSegment(p, { x: 0, y: 76 }, { x: 500, y: 76 }),
-  },
-  // Set Square (280 x 280, right angle at (16, 264))
-  {
-    overlayType: 'setsquare',
-    edgeId: 'setsquare-bottom',
-    projectLocal: (p) => projectOntoSegment(p, { x: 16, y: 264 }, { x: 264, y: 264 }),
-  },
-  {
-    overlayType: 'setsquare',
-    edgeId: 'setsquare-left',
-    projectLocal: (p) => projectOntoSegment(p, { x: 16, y: 264 }, { x: 16, y: 16 }),
-  },
-  {
-    overlayType: 'setsquare',
-    edgeId: 'setsquare-hypotenuse',
-    projectLocal: (p) => projectOntoSegment(p, { x: 264, y: 264 }, { x: 16, y: 16 }),
-  },
-  // Protractor (340 x 185, center (170, 160), radius 150, bottom ruler y = 182)
-  {
-    overlayType: 'protractor',
-    edgeId: 'protractor-base',
-    projectLocal: (p) => projectOntoSegment(p, { x: 16, y: 182 }, { x: 324, y: 182 }),
-  },
-  {
-    overlayType: 'protractor',
-    edgeId: 'protractor-arc',
-    projectLocal: (p) => projectOntoUpperArc(p, 170, 160, 150),
-  },
-  // French Curve closed perimeter
-  {
-    overlayType: 'frenchcurve',
-    edgeId: 'frenchcurve-outer',
-    projectLocal: (p) => projectOntoClosedPolyline(p, FRENCH_CURVE_POLYLINE),
-  },
-];
+export function getEdgesForOverlay(
+  type: GeoOverlayType,
+  overlay: OverlayState
+): SnapEdgeCandidate[] {
+  const dims = getOverlayDimensions(type, overlay);
+
+  if (type === 'ruler') {
+    const w = dims.width;
+    const h = dims.height;
+    return [
+      {
+        overlayType: 'ruler',
+        edgeId: 'ruler-top',
+        projectLocal: (p) => projectOntoSegment(p, { x: 0, y: 0 }, { x: w, y: 0 }),
+      },
+      {
+        overlayType: 'ruler',
+        edgeId: 'ruler-right',
+        projectLocal: (p) => projectOntoSegment(p, { x: w, y: 0 }, { x: w, y: h }),
+      },
+      {
+        overlayType: 'ruler',
+        edgeId: 'ruler-bottom',
+        projectLocal: (p) => projectOntoSegment(p, { x: w, y: h }, { x: 0, y: h }),
+      },
+      {
+        overlayType: 'ruler',
+        edgeId: 'ruler-left',
+        projectLocal: (p) => projectOntoSegment(p, { x: 0, y: h }, { x: 0, y: 0 }),
+      },
+    ];
+  }
+
+  if (type === 'setsquare') {
+    const s = dims.width;
+    const m = 20;
+    const b = s - m;
+    const inOff = 38;
+    const cutLeft = m + inOff;
+    const cutBottom = b - inOff;
+    const cutTopY = m + Math.round(inOff * 2.414);
+    const cutRightX = b - Math.round(inOff * 2.414);
+    const candidates: SnapEdgeCandidate[] = [
+      {
+        overlayType: 'setsquare',
+        edgeId: 'setsquare-bottom',
+        projectLocal: (p) => projectOntoSegment(p, { x: m, y: b }, { x: b, y: b }),
+      },
+      {
+        overlayType: 'setsquare',
+        edgeId: 'setsquare-left',
+        projectLocal: (p) => projectOntoSegment(p, { x: m, y: b }, { x: m, y: m }),
+      },
+      {
+        overlayType: 'setsquare',
+        edgeId: 'setsquare-hypotenuse',
+        projectLocal: (p) => projectOntoSegment(p, { x: b, y: b }, { x: m, y: m }),
+      },
+    ];
+    if (cutRightX > cutLeft + 24 && cutBottom > cutTopY + 24) {
+      candidates.push(
+        {
+          overlayType: 'setsquare',
+          edgeId: 'setsquare-inner-left',
+          projectLocal: (p) =>
+            projectOntoSegment(p, { x: cutLeft, y: cutBottom }, { x: cutLeft, y: cutTopY }),
+        },
+        {
+          overlayType: 'setsquare',
+          edgeId: 'setsquare-inner-bottom',
+          projectLocal: (p) =>
+            projectOntoSegment(p, { x: cutLeft, y: cutBottom }, { x: cutRightX, y: cutBottom }),
+        },
+        {
+          overlayType: 'setsquare',
+          edgeId: 'setsquare-inner-hyp',
+          projectLocal: (p) =>
+            projectOntoSegment(p, { x: cutLeft, y: cutTopY }, { x: cutRightX, y: cutBottom }),
+        }
+      );
+    }
+    return candidates;
+  }
+
+  if (type === 'protractor') {
+    return [
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-arc',
+        projectLocal: (p) => projectOntoUpperArc(p, 170, 160, 150),
+      },
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-right',
+        projectLocal: (p) => projectOntoSegment(p, { x: 320, y: 160 }, { x: 324, y: 182 }),
+      },
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-base',
+        projectLocal: (p) => projectOntoSegment(p, { x: 16, y: 182 }, { x: 324, y: 182 }),
+      },
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-left',
+        projectLocal: (p) => projectOntoSegment(p, { x: 16, y: 182 }, { x: 20, y: 160 }),
+      },
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-inner-arc',
+        projectLocal: (p) => projectOntoUpperArc(p, 170, 160, 35),
+      },
+      {
+        overlayType: 'protractor',
+        edgeId: 'protractor-inner-base',
+        projectLocal: (p) => projectOntoSegment(p, { x: 135, y: 160 }, { x: 205, y: 160 }),
+      },
+    ];
+  }
+
+  return [
+    {
+      overlayType: 'frenchcurve',
+      edgeId: 'frenchcurve-outer',
+      projectLocal: (p) => projectOntoClosedPolyline(p, FRENCH_CURVE_POLYLINE),
+    },
+    {
+      overlayType: 'frenchcurve',
+      edgeId: 'frenchcurve-cutout-1',
+      projectLocal: (p) => projectOntoClosedPolyline(p, FRENCH_CURVE_CUTOUT_1_POLYLINE),
+    },
+    {
+      overlayType: 'frenchcurve',
+      edgeId: 'frenchcurve-cutout-2',
+      projectLocal: (p) => projectOntoClosedPolyline(p, FRENCH_CURVE_CUTOUT_2_POLYLINE),
+    },
+  ];
+}
 
 /**
- * Finds the nearest geometry ruler edge within `thresholdPx` in canvas coordinates,
- * or projects directly onto `lockedTarget` if a stroke is already locked to a ruler edge.
+ * Finds the nearest ruler edge within `thresholdPx`, or keeps snapping to `lockedTarget`'s
+ * overlay (allowing seamless corner transitions around the full contour of that ruler).
  */
 export function snapPointerToRulers(
   canvasPt: Point2D,
@@ -321,22 +506,38 @@ export function snapPointerToRulers(
 ): SnapResult {
   if (lockedTarget) {
     const overlay = overlays[lockedTarget.overlayType];
-    const candidate = EDGE_CANDIDATES.find(
-      (c) =>
-        c.overlayType === lockedTarget.overlayType && c.edgeId === lockedTarget.edgeId
-    );
-    if (overlay && overlay.open && candidate) {
-      const dims = OVERLAY_DIMENSIONS[lockedTarget.overlayType];
+    if (overlay && overlay.open) {
+      const dims = getOverlayDimensions(lockedTarget.overlayType, overlay);
       const localPt = canvasToLocal(canvasPt, overlay, dims);
-      const projectedLocal = candidate.projectLocal(localPt);
-      const snappedCanvas = localToCanvas(projectedLocal.point, overlay, dims);
-      return {
-        snapped: true,
-        point: snappedCanvas,
-        overlayType: lockedTarget.overlayType,
-        edgeId: lockedTarget.edgeId,
-        distance: Math.hypot(canvasPt.x - snappedCanvas.x, canvasPt.y - snappedCanvas.y),
-      };
+      const edges = getEdgesForOverlay(lockedTarget.overlayType, overlay);
+
+      let bestScore = Infinity;
+      let bestResult: SnapResult | null = null;
+
+      for (const candidate of edges) {
+        const projectedLocal = candidate.projectLocal(localPt);
+        const snappedCanvas = localToCanvas(projectedLocal.point, overlay, dims);
+        const canvasDist = Math.hypot(
+          canvasPt.x - snappedCanvas.x,
+          canvasPt.y - snappedCanvas.y
+        );
+        // Apply 4px hysteresis bonus to current edge so intersections stay stable,
+        // while allowing smooth corner transitions onto adjacent edges within reach
+        const isCurrent = candidate.edgeId === lockedTarget.edgeId;
+        const score = isCurrent ? canvasDist - 4 : canvasDist;
+        if ((isCurrent || canvasDist <= thresholdPx) && score < bestScore) {
+          bestScore = score;
+          bestResult = {
+            snapped: true,
+            point: snappedCanvas,
+            overlayType: lockedTarget.overlayType,
+            edgeId: candidate.edgeId,
+            distance: canvasDist,
+          };
+        }
+      }
+
+      if (bestResult) return bestResult;
     }
   }
 
@@ -348,26 +549,31 @@ export function snapPointerToRulers(
     distance: Infinity,
   };
 
-  for (const candidate of EDGE_CANDIDATES) {
-    const overlay = overlays[candidate.overlayType];
+  const overlayTypes: GeoOverlayType[] = ['ruler', 'setsquare', 'protractor', 'frenchcurve'];
+  for (const type of overlayTypes) {
+    const overlay = overlays[type];
     if (!overlay || !overlay.open) continue;
-    const dims = OVERLAY_DIMENSIONS[candidate.overlayType];
+    const dims = getOverlayDimensions(type, overlay);
     const localPt = canvasToLocal(canvasPt, overlay, dims);
-    const projectedLocal = candidate.projectLocal(localPt);
-    const snappedCanvas = localToCanvas(projectedLocal.point, overlay, dims);
-    const canvasDist = Math.hypot(
-      canvasPt.x - snappedCanvas.x,
-      canvasPt.y - snappedCanvas.y
-    );
+    const edges = getEdgesForOverlay(type, overlay);
 
-    if (canvasDist <= thresholdPx && canvasDist < best.distance) {
-      best = {
-        snapped: true,
-        point: snappedCanvas,
-        overlayType: candidate.overlayType,
-        edgeId: candidate.edgeId,
-        distance: canvasDist,
-      };
+    for (const candidate of edges) {
+      const projectedLocal = candidate.projectLocal(localPt);
+      const snappedCanvas = localToCanvas(projectedLocal.point, overlay, dims);
+      const canvasDist = Math.hypot(
+        canvasPt.x - snappedCanvas.x,
+        canvasPt.y - snappedCanvas.y
+      );
+
+      if (canvasDist <= thresholdPx && canvasDist < best.distance) {
+        best = {
+          snapped: true,
+          point: snappedCanvas,
+          overlayType: type,
+          edgeId: candidate.edgeId,
+          distance: canvasDist,
+        };
+      }
     }
   }
 

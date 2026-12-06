@@ -303,6 +303,14 @@ export function subscribePublicQuestions(
     (snap) => {
       const items = snap.docs.map((d) => {
         const raw = d.data();
+        const createdAtMs =
+          raw.createdAt && typeof raw.createdAt.toMillis === 'function'
+            ? raw.createdAt.toMillis()
+            : undefined;
+        const updatedAtMs =
+          raw.updatedAt && typeof raw.updatedAt.toMillis === 'function'
+            ? raw.updatedAt.toMillis()
+            : createdAtMs;
         return {
           id: String(raw.id || d.id),
           type: (raw.type === 'essay' ? 'essay' : 'mcq') as 'mcq' | 'essay',
@@ -313,6 +321,8 @@ export function subscribePublicQuestions(
           correctIndex: typeof raw.correctIndex === 'number' ? raw.correctIndex : -1,
           explanation: String(raw.explanation || ''),
           createdBy: raw.createdBy ? String(raw.createdBy) : undefined,
+          createdAtMs,
+          updatedAtMs,
         };
       });
       onData(items);

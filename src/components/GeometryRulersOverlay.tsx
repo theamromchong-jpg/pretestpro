@@ -1,13 +1,18 @@
 import React, { useMemo } from 'react';
-import { RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { Minus, Plus, RotateCcw } from 'lucide-react';
 import type { GeoOverlayType, OverlayState } from '../types/exam';
 import {
-  OVERLAY_DIMENSIONS,
-  OVERLAY_MAX_SCALE,
-  OVERLAY_MIN_SCALE,
   PIXELS_PER_CM,
+  RULER_MAX_CM,
+  RULER_MIN_CM,
+  SETSQUARE_MAX_CM,
+  SETSQUARE_MIN_CM,
+  buildFrenchCurveCutoutPaths,
   buildFrenchCurveSvgPath,
   buildFrenchCurveTicks,
+  clampRulerLengthCm,
+  clampSetSquareLengthCm,
+  getOverlayDimensions,
   type Point2D,
 } from '../utils/geometrySnap';
 
@@ -19,17 +24,28 @@ interface GeometryRulersOverlayProps {
   onStartDrag: (type: GeoOverlayType, e: React.PointerEvent<HTMLDivElement>) => void;
   onMoveDrag: (type: GeoOverlayType, e: React.PointerEvent<HTMLDivElement>) => void;
   onEndDrag: () => void;
+  onStartResizeLength: (
+    type: 'ruler' | 'setsquare',
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => void;
+  onMoveResizeLength: (
+    type: 'ruler' | 'setsquare',
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => void;
+  onEndResizeLength: () => void;
+  onAdjustLengthCm: (type: 'ruler' | 'setsquare', deltaCm: number) => void;
   onRotate: (type: GeoOverlayType, delta: number) => void;
-  onScale: (type: GeoOverlayType, delta: number) => void;
   onResetTransform: (type: GeoOverlayType) => void;
   onClose: (type: GeoOverlayType) => void;
 }
 
 interface OverlayControlsProps {
   label: string;
-  state: OverlayState;
+  lengthCm?: number;
+  minCm?: number;
+  maxCm?: number;
+  onAdjustLengthCm?: (deltaCm: number) => void;
   onRotate: (delta: number) => void;
-  onScale: (delta: number) => void;
   onReset: () => void;
   onClose: () => void;
   className?: string;
@@ -37,9 +53,11 @@ interface OverlayControlsProps {
 
 const OverlayControls: React.FC<OverlayControlsProps> = ({
   label,
-  state,
+  lengthCm,
+  minCm,
+  maxCm,
+  onAdjustLengthCm,
   onRotate,
-  onScale,
   onReset,
   onClose,
   className = '',
@@ -49,30 +67,37 @@ const OverlayControls: React.FC<OverlayControlsProps> = ({
       onPointerDown={(e) => e.stopPropagation()}
       className={`flex items-center gap-0.5 bg-white/95 dark:bg-slate-800/95 border border-slate-300 dark:border-slate-600 rounded-lg px-1 py-0.5 shadow-sm text-[10px] font-bold text-slate-700 dark:text-slate-200 ${className}`}
     >
-      <button
-        type="button"
-        aria-label={`បង្រួម${label}`}
-        title="បង្រួម (Zoom Out)"
-        disabled={state.scale <= OVERLAY_MIN_SCALE}
-        onClick={() => onScale(-0.15)}
-        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
-      >
-        <ZoomOut className="w-3 h-3" />
-      </button>
-      <span className="px-0.5 font-mono text-[9px] min-w-[30px] text-center">
-        {Math.round(state.scale * 100)}%
-      </span>
-      <button
-        type="button"
-        aria-label={`ពង្រីក${label}`}
-        title="ពង្រីក (Zoom In)"
-        disabled={state.scale >= OVERLAY_MAX_SCALE}
-        onClick={() => onScale(0.15)}
-        className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
-      >
-        <ZoomIn className="w-3 h-3" />
-      </button>
-      <span className="h-3 w-px bg-slate-200 dark:bg-slate-600 mx-0.5" />
+      {onAdjustLengthCm &&
+        lengthCm !== undefined &&
+        minCm !== undefined &&
+        maxCm !== undefined && (
+          <>
+            <button
+              type="button"
+              aria-label={`បង្រួមប្រវែង${label}`}
+              title="បន្ថយប្រវែង (-1 cm)"
+              disabled={lengthCm <= minCm}
+              onClick={() => onAdjustLengthCm(-1)}
+              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="px-0.5 font-mono text-[9px] min-w-[32px] text-center">
+              {lengthCm}cm
+            </span>
+            <button
+              type="button"
+              aria-label={`ពន្លូតប្រវែង${label}`}
+              title="ពន្លូតប្រវែង (+1 cm)"
+              disabled={lengthCm >= maxCm}
+              onClick={() => onAdjustLengthCm(1)}
+              className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <span className="h-3 w-px bg-slate-200 dark:bg-slate-600 mx-0.5" />
+          </>
+        )}
       <button
         type="button"
         aria-label={`បង្វិល${label}ទៅឆ្វេង`}
@@ -121,65 +146,107 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
   onStartDrag,
   onMoveDrag,
   onEndDrag,
+  onStartResizeLength,
+  onMoveResizeLength,
+  onEndResizeLength,
+  onAdjustLengthCm,
   onRotate,
-  onScale,
   onResetTransform,
   onClose,
 }) => {
   const getZIndex = (type: GeoOverlayType) => 20 + Math.max(0, overlayOrder.indexOf(type));
+
+  // French Curve shapes & ticks (fixed 1cm = 30px)
   const frenchCurvePath = useMemo(() => buildFrenchCurveSvgPath(), []);
+  const frenchCurveCutouts = useMemo(() => buildFrenchCurveCutoutPaths(), []);
+  const frenchCurveCombinedPath = useMemo(
+    () => `${frenchCurvePath} ${frenchCurveCutouts[0]} ${frenchCurveCutouts[1]}`,
+    [frenchCurvePath, frenchCurveCutouts]
+  );
   const frenchCurveTicks = useMemo(() => buildFrenchCurveTicks(), []);
 
-  // Straight Ruler ticks: 0..15 cm (150 mm)
-  const rulerMmTicks = useMemo(() => Array.from({ length: 151 }, (_, i) => i), []);
-  // Inch ticks: 0..6 inches in 1/8 inch steps (48 steps)
-  const rulerInchTicks = useMemo(() => Array.from({ length: 49 }, (_, i) => i), []);
-  // Protractor 1° ticks: 0..180
+  // Straight Ruler dynamic length (10..30 cm, strict 30px/cm)
+  const rulerCm = clampRulerLengthCm(overlays.ruler.lengthCm);
+  const rulerDims = getOverlayDimensions('ruler', overlays.ruler);
+  const rulerMmTicks = useMemo(
+    () => Array.from({ length: rulerCm * 10 + 1 }, (_, i) => i),
+    [rulerCm]
+  );
+  const rulerInchCount = Math.floor((rulerCm * PIXELS_PER_CM) / 75);
+  const rulerInchTicks = useMemo(
+    () => Array.from({ length: rulerInchCount * 8 + 1 }, (_, i) => i),
+    [rulerInchCount]
+  );
+
+  // Set Square dynamic leg length (6..14 cm, strict 30px/cm)
+  const sqCm = clampSetSquareLengthCm(overlays.setsquare.lengthCm);
+  const sqDims = getOverlayDimensions('setsquare', overlays.setsquare);
+  const sqSize = sqDims.width;
+  const sqMargin = 20;
+  const sqBottom = sqSize - sqMargin;
+  const sqInOff = 38;
+  const sqCutLeft = sqMargin + sqInOff;
+  const sqCutBottom = sqBottom - sqInOff;
+  const sqCutTopY = sqMargin + Math.round(sqInOff * 2.414);
+  const sqCutRightX = sqBottom - Math.round(sqInOff * 2.414);
+  const sqHasCutout = sqCutRightX > sqCutLeft + 24 && sqCutBottom > sqCutTopY + 24;
+  const sqPathD = sqHasCutout
+    ? `M ${sqMargin} ${sqBottom} L ${sqBottom} ${sqBottom} L ${sqMargin} ${sqMargin} Z M ${sqCutLeft} ${sqCutBottom} L ${sqCutLeft} ${sqCutTopY} L ${sqCutRightX} ${sqCutBottom} Z`
+    : `M ${sqMargin} ${sqBottom} L ${sqBottom} ${sqBottom} L ${sqMargin} ${sqMargin} Z`;
+
+  const setSquareLegMm = useMemo(
+    () => Array.from({ length: sqCm * 10 + 1 }, (_, i) => i),
+    [sqCm]
+  );
+  const sqHypMaxHalfCm = Math.floor((sqCm * Math.SQRT1_2));
+  const setSquareHypMm = useMemo(() => {
+    const halfMm = sqHypMaxHalfCm * 10;
+    return Array.from({ length: halfMm * 2 + 1 }, (_, i) => i - halfMm);
+  }, [sqHypMaxHalfCm]);
+
+  // Protractor 1° ticks & bottom cm ruler
   const protractorDegTicks = useMemo(() => Array.from({ length: 181 }, (_, i) => i), []);
-  // Protractor bottom cm ruler: -5cm..+5cm (100 mm)
   const protractorBottomMm = useMemo(() => Array.from({ length: 101 }, (_, i) => i - 50), []);
-  // Set square leg mm ticks: 0..8cm (80 mm)
-  const setSquareLegMm = useMemo(() => Array.from({ length: 81 }, (_, i) => i), []);
-  // Set square hypotenuse mm ticks: -5cm..+5cm
-  const setSquareHypMm = useMemo(() => Array.from({ length: 101 }, (_, i) => i - 50), []);
 
   return (
     <>
-      {/* 1. WinQ Straight Ruler 0-15 cm */}
+      {/* 1. WinQ Straight Ruler (true-scale 1cm = 30px, extendable 10..30cm) */}
       {overlays.ruler.open && (
         <div
           data-testid="geo-ruler"
           onPointerDown={(e) => onStartDrag('ruler', e)}
           onPointerMove={(e) => onMoveDrag('ruler', e)}
           onPointerUp={onEndDrag}
+          onPointerCancel={onEndDrag}
           style={{
             left: `${overlays.ruler.x}px`,
             top: `${overlays.ruler.y}px`,
-            width: `${OVERLAY_DIMENSIONS.ruler.width}px`,
-            height: `${OVERLAY_DIMENSIONS.ruler.height}px`,
-            transform: `rotate(${overlays.ruler.rotation}deg) scale(${overlays.ruler.scale})`,
-            transformOrigin: `${OVERLAY_DIMENSIONS.ruler.originX}px ${OVERLAY_DIMENSIONS.ruler.originY}px`,
+            width: `${rulerDims.width}px`,
+            height: `${rulerDims.height}px`,
+            transform: `rotate(${overlays.ruler.rotation}deg)`,
+            transformOrigin: `${rulerDims.originX}px ${rulerDims.originY}px`,
             zIndex: getZIndex('ruler'),
+            touchAction: 'none',
           }}
           className={`absolute z-20 cursor-move select-none ${
             activeSnapOverlay === 'ruler' ? 'ring-2 ring-blue-500/50 rounded-md' : ''
           }`}
         >
           <svg
-            viewBox="0 0 500 76"
+            viewBox={`0 0 ${rulerDims.width} 76`}
             className="w-full h-full drop-shadow-md overflow-visible"
           >
             <rect
               x="0.5"
               y="0.5"
-              width="499"
+              width={rulerDims.width - 1}
               height="75"
               rx="3"
               fill="rgba(255, 255, 255, 0.78)"
               stroke={activeSnapOverlay === 'ruler' ? '#2563eb' : '#94a3b8'}
               strokeWidth="1.2"
             />
-            {/* Top CM Scale (0..15 cm, start x=25, 30px/cm) */}
+            {/* Top CM Scale (0..rulerCm, strict 30px/cm) */}
             {rulerMmTicks.map((mm) => {
               const x = 25 + (mm * PIXELS_PER_CM) / 10;
               const isCm = mm % 10 === 0;
@@ -214,12 +281,26 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             <text x="39" y="24" textAnchor="middle" fontSize="6.8" fontWeight="bold" fill="#dc2626">
               CM
             </text>
-            <text x="468" y="34" textAnchor="end" fontSize="6.5" fontWeight="bold" fill="#dc2626">
-              NO. C15
+            <text
+              x={rulerDims.width - 28}
+              y="34"
+              textAnchor="end"
+              fontSize="6.5"
+              fontWeight="bold"
+              fill="#dc2626"
+            >
+              NO. C{rulerCm}
             </text>
 
             {/* Center red guideline + WinQ emblem */}
-            <line x1="12" y1="38" x2="488" y2="38" stroke="#dc2626" strokeWidth="0.9" />
+            <line
+              x1="12"
+              y1="38"
+              x2={rulerDims.width - 12}
+              y2="38"
+              stroke="#dc2626"
+              strokeWidth="0.9"
+            />
             <ellipse cx="96" cy="38" rx="22" ry="7.5" fill="#ffffff" stroke="#dc2626" strokeWidth="1.2" />
             <text x="96" y="40.5" textAnchor="middle" fontSize="8.5" fontWeight="bold" fill="#dc2626">
               WinQ
@@ -231,9 +312,9 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               DURABILITY
             </text>
 
-            {/* Bottom Inch Scale (0..6 in) */}
+            {/* Bottom Inch Scale */}
             {rulerInchTicks.map((step) => {
-              const x = 25 + step * 9.375; // 1 inch = 75px -> 6 inches = 450px
+              const x = 25 + step * 9.375;
               const isInch = step % 8 === 0;
               const isHalf = step % 4 === 0 && !isInch;
               const h = isInch ? 13 : isHalf ? 10 : 6;
@@ -280,66 +361,89 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
 
           <OverlayControls
             label="បន្ទាត់ម៉ែត្រ"
-            state={overlays.ruler}
+            lengthCm={rulerCm}
+            minCm={RULER_MIN_CM}
+            maxCm={RULER_MAX_CM}
+            onAdjustLengthCm={(d) => onAdjustLengthCm('ruler', d)}
             onRotate={(d) => onRotate('ruler', d)}
-            onScale={(d) => onScale('ruler', d)}
             onReset={() => onResetTransform('ruler')}
             onClose={() => onClose('ruler')}
             className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2"
           />
+
+          {/* Tactile Drag-to-Extend Grip Handle on right end */}
+          <button
+            type="button"
+            aria-label="ទាញពន្លូតប្រវែងបន្ទាត់ម៉ែត្រ"
+            title="អូសដើម្បីពន្លូត ឬបង្រួមប្រវែង (cm)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onStartResizeLength('ruler', e);
+            }}
+            onPointerMove={(e) => onMoveResizeLength('ruler', e)}
+            onPointerUp={onEndResizeLength}
+            onPointerCancel={onEndResizeLength}
+            style={{ touchAction: 'none' }}
+            className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-10 rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-ew-resize"
+          >
+            ↔
+          </button>
         </div>
       )}
 
-      {/* 2. Clear Blue Set Square 45°-45°-90° with cm graduations & inner protractor */}
+      {/* 2. Clear Blue Set Square 45°-45°-90° (true-scale 1cm = 30px, extendable 6..14cm) */}
       {overlays.setsquare.open && (
         <div
           data-testid="geo-setsquare"
           onPointerDown={(e) => onStartDrag('setsquare', e)}
           onPointerMove={(e) => onMoveDrag('setsquare', e)}
           onPointerUp={onEndDrag}
+          onPointerCancel={onEndDrag}
           style={{
             left: `${overlays.setsquare.x}px`,
             top: `${overlays.setsquare.y}px`,
-            width: `${OVERLAY_DIMENSIONS.setsquare.width}px`,
-            height: `${OVERLAY_DIMENSIONS.setsquare.height}px`,
-            transform: `rotate(${overlays.setsquare.rotation}deg) scale(${overlays.setsquare.scale})`,
-            transformOrigin: `${OVERLAY_DIMENSIONS.setsquare.originX}px ${OVERLAY_DIMENSIONS.setsquare.originY}px`,
+            width: `${sqDims.width}px`,
+            height: `${sqDims.height}px`,
+            transform: `rotate(${overlays.setsquare.rotation}deg)`,
+            transformOrigin: `${sqDims.originX}px ${sqDims.originY}px`,
             zIndex: getZIndex('setsquare'),
+            touchAction: 'none',
           }}
           className="absolute z-20 cursor-move select-none"
         >
           <svg
-            viewBox="0 0 280 280"
+            viewBox={`0 0 ${sqSize} ${sqSize}`}
             className="w-full h-full drop-shadow-md overflow-visible"
           >
-            {/* Outer acrylic triangle + inner cutout */}
             <path
-              d="M 16 264 L 264 264 L 16 16 Z M 56 224 L 56 122 L 158 224 Z"
+              d={sqPathD}
               fill="rgba(219, 234, 254, 0.55)"
               fillRule="evenodd"
               stroke={activeSnapOverlay === 'setsquare' ? '#2563eb' : '#1d4ed8'}
               strokeWidth="1.6"
             />
+
             {/* Inner subtle grid lines */}
-            {[1, 2, 3, 4, 5, 6, 7].map((cm) => {
+            {Array.from({ length: Math.max(0, sqCm - 1) }, (_, idx) => idx + 1).map((cm) => {
               const offset = cm * PIXELS_PER_CM;
-              const maxSpan = 248 - offset;
+              const legLen = sqCm * PIXELS_PER_CM;
+              const maxSpan = legLen - offset;
               if (maxSpan <= 10) return null;
               return (
                 <g key={`sqg-${cm}`} opacity="0.28">
                   <line
-                    x1={16 + offset}
-                    y1={264}
-                    x2={16 + offset}
-                    y2={264 - maxSpan}
+                    x1={sqMargin + offset}
+                    y1={sqBottom}
+                    x2={sqMargin + offset}
+                    y2={sqBottom - maxSpan}
                     stroke="#1d4ed8"
                     strokeWidth="0.6"
                   />
                   <line
-                    x1={16}
-                    y1={264 - offset}
-                    x2={16 + maxSpan}
-                    y2={264 - offset}
+                    x1={sqMargin}
+                    y1={sqBottom - offset}
+                    x2={sqMargin + maxSpan}
+                    y2={sqBottom - offset}
                     stroke="#1d4ed8"
                     strokeWidth="0.6"
                   />
@@ -347,9 +451,9 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               );
             })}
 
-            {/* Bottom Leg CM Scale (0..8 cm) */}
+            {/* Bottom Leg CM Scale */}
             {setSquareLegMm.map((mm) => {
-              const x = 16 + (mm * PIXELS_PER_CM) / 10;
+              const x = sqMargin + (mm * PIXELS_PER_CM) / 10;
               const isCm = mm % 10 === 0;
               const isHalf = mm % 5 === 0 && !isCm;
               const h = isCm ? 10 : isHalf ? 7 : 4.5;
@@ -357,16 +461,16 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                 <g key={`sqb-${mm}`}>
                   <line
                     x1={x}
-                    y1={264}
+                    y1={sqBottom}
                     x2={x}
-                    y2={264 - h}
+                    y2={sqBottom - h}
                     stroke="#1e40af"
                     strokeWidth={isCm ? 1.1 : 0.65}
                   />
                   {isCm && (
                     <text
                       x={x}
-                      y={251}
+                      y={sqBottom - 13}
                       textAnchor="middle"
                       fontSize="8"
                       fontWeight="bold"
@@ -380,25 +484,25 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               );
             })}
 
-            {/* Left Leg CM Scale (0..8 cm) */}
+            {/* Left Leg CM Scale */}
             {setSquareLegMm.map((mm) => {
-              const y = 264 - (mm * PIXELS_PER_CM) / 10;
+              const y = sqBottom - (mm * PIXELS_PER_CM) / 10;
               const isCm = mm % 10 === 0;
               const isHalf = mm % 5 === 0 && !isCm;
               const w = isCm ? 10 : isHalf ? 7 : 4.5;
               return (
                 <g key={`sql-${mm}`}>
                   <line
-                    x1={16}
+                    x1={sqMargin}
                     y1={y}
-                    x2={16 + w}
+                    x2={sqMargin + w}
                     y2={y}
                     stroke="#1e40af"
                     strokeWidth={isCm ? 1.1 : 0.65}
                   />
                   {isCm && mm > 0 && (
                     <text
-                      x={30}
+                      x={sqMargin + 14}
                       y={y + 3}
                       fontSize="8"
                       fontWeight="bold"
@@ -412,13 +516,12 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               );
             })}
 
-            {/* Hypotenuse Centered CM Scale (-5..0..+5 cm) along (264,264)->(16,16) */}
+            {/* Hypotenuse Centered CM Scale */}
             {setSquareHypMm.map((mm) => {
               const dist = (mm * PIXELS_PER_CM) / 10;
-              const cx = 140;
-              const cy = 140;
+              const cx = sqSize / 2;
+              const cy = sqSize / 2;
               const invSqrt2 = Math.SQRT1_2;
-              // Tangent along hypotenuse (up-left), inward normal (down-left)
               const px = cx - dist * invSqrt2;
               const py = cy - dist * invSqrt2;
               const nx = -invSqrt2;
@@ -453,48 +556,69 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               );
             })}
 
-            {/* Right-angle marker & label */}
             <rect
-              x="16"
-              y="246"
+              x={sqMargin}
+              y={sqBottom - 18}
               width="18"
               height="18"
               fill="none"
               stroke="#2563eb"
               strokeWidth="1"
             />
-            <text x="64" y="216" fontSize="8" fontWeight="bold" fill="#1d4ed8">
+            <text x={sqMargin + 44} y={sqBottom - 26} fontSize="8" fontWeight="bold" fill="#1d4ed8">
               90° / 45° CM
             </text>
           </svg>
 
           <OverlayControls
             label="បន្ទាត់កែង"
-            state={overlays.setsquare}
+            lengthCm={sqCm}
+            minCm={SETSQUARE_MIN_CM}
+            maxCm={SETSQUARE_MAX_CM}
+            onAdjustLengthCm={(d) => onAdjustLengthCm('setsquare', d)}
             onRotate={(d) => onRotate('setsquare', d)}
-            onScale={(d) => onScale('setsquare', d)}
             onReset={() => onResetTransform('setsquare')}
             onClose={() => onClose('setsquare')}
-            className="absolute left-12 top-36"
+            className="absolute left-8 top-1/2"
           />
+
+          {/* Tactile Drag-to-Extend Grip Handle on right corner */}
+          <button
+            type="button"
+            aria-label="ទាញពន្លូតប្រវែងបន្ទាត់កែង"
+            title="អូសដើម្បីពន្លូត ឬបង្រួមទំហំបន្ទាត់កែង (cm)"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              onStartResizeLength('setsquare', e);
+            }}
+            onPointerMove={(e) => onMoveResizeLength('setsquare', e)}
+            onPointerUp={onEndResizeLength}
+            onPointerCancel={onEndResizeLength}
+            style={{ touchAction: 'none' }}
+            className="absolute right-0 bottom-2 w-6 h-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-nwse-resize"
+          >
+            ⤢
+          </button>
         </div>
       )}
 
-      {/* 3. WinQ 180° Protractor with Degree Scales + Bottom CM Ruler */}
+      {/* 3. WinQ 180° Protractor (true-scale degrees + bottom 5..0..5 cm) */}
       {overlays.protractor.open && (
         <div
           data-testid="geo-protractor"
           onPointerDown={(e) => onStartDrag('protractor', e)}
           onPointerMove={(e) => onMoveDrag('protractor', e)}
           onPointerUp={onEndDrag}
+          onPointerCancel={onEndDrag}
           style={{
             left: `${overlays.protractor.x}px`,
             top: `${overlays.protractor.y}px`,
-            width: `${OVERLAY_DIMENSIONS.protractor.width}px`,
-            height: `${OVERLAY_DIMENSIONS.protractor.height}px`,
-            transform: `rotate(${overlays.protractor.rotation}deg) scale(${overlays.protractor.scale})`,
-            transformOrigin: `${OVERLAY_DIMENSIONS.protractor.originX}px ${OVERLAY_DIMENSIONS.protractor.originY}px`,
+            width: '340px',
+            height: '185px',
+            transform: `rotate(${overlays.protractor.rotation}deg)`,
+            transformOrigin: '170px 160px',
             zIndex: getZIndex('protractor'),
+            touchAction: 'none',
           }}
           className="absolute z-20 cursor-move select-none"
         >
@@ -502,14 +626,12 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             viewBox="0 0 340 185"
             className="w-full h-full drop-shadow-md overflow-visible"
           >
-            {/* Outer Protractor Acrylic Body */}
             <path
               d="M 20 160 A 150 150 0 0 1 320 160 L 324 182 L 16 182 Z"
               fill="rgba(255, 255, 255, 0.78)"
               stroke={activeSnapOverlay === 'protractor' ? '#2563eb' : '#64748b'}
               strokeWidth="1.4"
             />
-            {/* Inner Semi-Circle Cutout & Arcs (strictly upper half y <= 160) */}
             <path
               d="M 135 160 A 35 35 0 0 1 205 160 Z"
               fill="rgba(241, 245, 249, 0.45)"
@@ -529,7 +651,6 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               strokeWidth="0.8"
             />
 
-            {/* 0..180 Degree Ticks & Radial Lines */}
             {protractorDegTicks.map((deg) => {
               const rad = (deg * Math.PI) / 180;
               const cos = Math.cos(rad);
@@ -565,7 +686,6 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                   )}
                   {is10 && (
                     <>
-                      {/* Outer Red Scale 0..180 */}
                       <text
                         x={170 - 125 * cos}
                         y={160 - 125 * sin + 3}
@@ -577,7 +697,6 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                       >
                         {deg}
                       </text>
-                      {/* Inner Black Scale 180..0 */}
                       {deg !== 90 && (
                         <text
                           x={170 - 110 * cos}
@@ -597,7 +716,6 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               );
             })}
 
-            {/* WinQ Protractor Logo */}
             <ellipse cx="170" cy="76" rx="22" ry="7.5" fill="#fff" stroke="#dc2626" strokeWidth="1" />
             <text x="170" y="79" textAnchor="middle" fontSize="8.5" fontWeight="bold" fill="#dc2626">
               WinQ
@@ -606,7 +724,6 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               PROTRACTOR
             </text>
 
-            {/* Baseline & Bottom CM Ruler (-5..0..+5 cm along y=182) */}
             <line x1="20" y1="160" x2="320" y2="160" stroke="#0f172a" strokeWidth="1.2" />
             <line x1="170" y1="125" x2="170" y2="182" stroke="#0f172a" strokeWidth="1" />
             {protractorBottomMm.map((mm) => {
@@ -647,9 +764,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
 
           <OverlayControls
             label="រ៉ាប័រទ័រ"
-            state={overlays.protractor}
             onRotate={(d) => onRotate('protractor', d)}
-            onScale={(d) => onScale('protractor', d)}
             onReset={() => onResetTransform('protractor')}
             onClose={() => onClose('protractor')}
             className="absolute left-1/2 -translate-x-1/2 top-[104px]"
@@ -657,50 +772,67 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
         </div>
       )}
 
-      {/* 4. French Curve / Parabola Ruler with numbered cm graduations */}
+      {/* 4. Clear Acrylic French Curve matching photo silhouette + cm ticks */}
       {overlays.frenchcurve.open && (
         <div
           data-testid="geo-frenchcurve"
           onPointerDown={(e) => onStartDrag('frenchcurve', e)}
           onPointerMove={(e) => onMoveDrag('frenchcurve', e)}
           onPointerUp={onEndDrag}
+          onPointerCancel={onEndDrag}
           style={{
             left: `${overlays.frenchcurve.x}px`,
             top: `${overlays.frenchcurve.y}px`,
-            width: `${OVERLAY_DIMENSIONS.frenchcurve.width}px`,
-            height: `${OVERLAY_DIMENSIONS.frenchcurve.height}px`,
-            transform: `rotate(${overlays.frenchcurve.rotation}deg) scale(${overlays.frenchcurve.scale})`,
-            transformOrigin: `${OVERLAY_DIMENSIONS.frenchcurve.originX}px ${OVERLAY_DIMENSIONS.frenchcurve.originY}px`,
+            width: '320px',
+            height: '195px',
+            transform: `rotate(${overlays.frenchcurve.rotation}deg)`,
+            transformOrigin: '160px 98px',
             zIndex: getZIndex('frenchcurve'),
+            touchAction: 'none',
           }}
           className="absolute z-20 cursor-move select-none"
         >
           <svg
-            viewBox="0 0 300 190"
+            viewBox="0 0 320 195"
             className="w-full h-full drop-shadow-md overflow-visible"
           >
-            {/* Main French Curve Contour */}
+            <defs>
+              <linearGradient id="french-acrylic-grad" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="rgba(241, 245, 249, 0.72)" />
+                <stop offset="50%" stopColor="rgba(203, 213, 225, 0.56)" />
+                <stop offset="100%" stopColor="rgba(226, 232, 240, 0.70)" />
+              </linearGradient>
+            </defs>
+
+            {/* Clear acrylic body with true hollow cutouts via evenodd */}
+            <path
+              d={frenchCurveCombinedPath}
+              fill="url(#french-acrylic-grad)"
+              fillRule="evenodd"
+              stroke={activeSnapOverlay === 'frenchcurve' ? '#2563eb' : '#475569'}
+              strokeWidth="1.9"
+            />
+            {/* Inner bevel highlights matching molded clear acrylic edge in photo */}
             <path
               d={frenchCurvePath}
-              fill="rgba(59, 130, 246, 0.22)"
-              stroke={activeSnapOverlay === 'frenchcurve' ? '#1d4ed8' : '#2563eb'}
-              strokeWidth="1.8"
-            />
-            {/* Inner teardrop/comma cutouts inspired by classic French curve templates */}
-            <path
-              d="M 60 112 C 62 72, 108 58, 126 78 C 134 88, 114 114, 104 128 C 94 142, 58 144, 60 112 Z"
-              fill="rgba(255, 255, 255, 0.52)"
-              stroke="#2563eb"
-              strokeWidth="1.1"
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.8)"
+              strokeWidth="0.8"
             />
             <path
-              d="M 218 42 C 234 42, 248 52, 246 64 C 244 74, 228 68, 220 58 C 214 50, 210 42, 218 42 Z"
-              fill="rgba(255, 255, 255, 0.52)"
-              stroke="#2563eb"
-              strokeWidth="1.1"
+              d={frenchCurveCutouts[0]}
+              fill="none"
+              stroke={activeSnapOverlay === 'frenchcurve' ? '#2563eb' : '#64748b'}
+              strokeWidth="1.2"
+            />
+            <path
+              d={frenchCurveCutouts[1]}
+              fill="none"
+              stroke={activeSnapOverlay === 'frenchcurve' ? '#2563eb' : '#64748b'}
+              strokeWidth="1.2"
             />
 
-            {/* Small numbered CM & MM ticks along outer curve */}
+            {/* Small numbered CM & MM ticks along outer sweeping spine */}
             {frenchCurveTicks.map((t, idx) => (
               <g key={`fct-${idx}`}>
                 <line
@@ -708,7 +840,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                   y1={t.y1}
                   x2={t.x2}
                   y2={t.y2}
-                  stroke="#1e3a8a"
+                  stroke="#0f172a"
                   strokeWidth={t.isMajor ? 1.1 : 0.6}
                 />
                 {t.label && t.labelX !== undefined && t.labelY !== undefined && (
@@ -718,7 +850,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                     textAnchor="middle"
                     fontSize="7"
                     fontWeight="bold"
-                    fill="#1e3a8a"
+                    fill="#0f172a"
                     fontFamily="monospace"
                   >
                     {t.label}
@@ -726,27 +858,14 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                 )}
               </g>
             ))}
-
-            <text
-              x="92"
-              y="108"
-              textAnchor="middle"
-              fontSize="7.5"
-              fontWeight="bold"
-              fill="#1e40af"
-            >
-              បន្ទាត់កោង (cm)
-            </text>
           </svg>
 
           <OverlayControls
             label="បន្ទាត់កោង"
-            state={overlays.frenchcurve}
             onRotate={(d) => onRotate('frenchcurve', d)}
-            onScale={(d) => onScale('frenchcurve', d)}
             onReset={() => onResetTransform('frenchcurve')}
             onClose={() => onClose('frenchcurve')}
-            className="absolute left-6 bottom-2"
+            className="absolute right-1 bottom-1"
           />
         </div>
       )}

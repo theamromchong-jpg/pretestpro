@@ -9,11 +9,13 @@ import {
   evaluateMathFunc,
   filterQuestions,
   formatClock,
+  formatQuestionDateLabel,
   getUniqueSubjects,
   isDuplicateQuestion,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
   scoreMixedExam,
+  sortQuestions,
   validateQuestionInput,
 } from './examLogic';
 import type { Category, Question } from '../types/exam';
@@ -219,3 +221,34 @@ test('validateQuestionInput & getUniqueSubjects validate cleanly', () => {
     'ធរណីមាត្រ',
   ]);
 });
+
+test('sortQuestions orders by newest, oldest, updated date, and alphabetical order cleanly', () => {
+  const timed: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'q_man_1700000100000', question: 'ខ. សំណួរទី២', createdAtMs: 1000, updatedAtMs: 5000 },
+    { ...SAMPLE_QUESTIONS[1], id: 'q_man_1700000200000', question: 'ក. សំណួរទី១', createdAtMs: 3000, updatedAtMs: 3000 },
+    { ...SAMPLE_QUESTIONS[2], id: 'q_man_1700000300000', question: 'គ. សំណួរទី៣', createdAtMs: 2000, updatedAtMs: 9000 },
+  ];
+
+  assert.deepEqual(
+    sortQuestions(timed, 'newest').map((q) => q.createdAtMs),
+    [3000, 2000, 1000]
+  );
+  assert.deepEqual(
+    sortQuestions(timed, 'oldest').map((q) => q.createdAtMs),
+    [1000, 2000, 3000]
+  );
+  assert.deepEqual(
+    sortQuestions(timed, 'date_updated').map((q) => q.updatedAtMs),
+    [9000, 5000, 3000]
+  );
+  assert.deepEqual(
+    sortQuestions(timed, 'alpha_asc').map((q) => q.question[0]),
+    ['ក', 'ខ', 'គ']
+  );
+  assert.deepEqual(
+    sortQuestions(timed, 'alpha_desc').map((q) => q.question[0]),
+    ['គ', 'ខ', 'ក']
+  );
+  assert.match(formatQuestionDateLabel(1765000000000), /^\d{2}\/\d{2}\/\d{4}$/);
+});
+

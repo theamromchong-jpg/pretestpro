@@ -1,7 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  ArrowUpDown,
+  Calendar,
   Check,
+  ChevronRight,
   Clock,
   CloudUpload,
   Copy,
@@ -10,12 +13,15 @@ import {
   Edit2,
   FileSpreadsheet,
   FolderOpen,
+  LayoutList,
   Lock,
   LogIn,
+  Plus,
   Search,
   Send,
   ShieldCheck,
   Sparkles,
+  Table,
   Trash2,
   Upload,
   UserCheck,
@@ -28,6 +34,7 @@ import type {
   BankSubTabId,
   Category,
   Question,
+  QuestionSortMode,
   QuestionType,
   ToastKind,
   UserProfile,
@@ -35,13 +42,17 @@ import type {
 } from '../types/exam';
 import {
   buildAIPrompt,
+  formatQuestionDateLabel,
+  getQuestionCreatedAtMs,
   getUniqueSubjects,
   isDuplicateQuestion,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
+  sortQuestions,
   validateQuestionInput,
 } from '../utils/examLogic';
 import { EditQuestionModal } from './EditQuestionModal';
+import { QuestionExcelGrid } from './QuestionExcelGrid';
 
 interface QuestionBankViewProps {
   subTab: BankSubTabId;
@@ -111,10 +122,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [approvalFilter, setApprovalFilter] = useState<'all' | AccessStatus>('pending');
   const [userSearch, setUserSearch] = useState('');
 
-  // Sub-tab 1: Question List filters & Edit Modal
+  // Sub-tab 1: Question List filters, sort, view mode & Edit Modal
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | QuestionType>('all');
+  const [sortBy, setSortBy] = useState<QuestionSortMode>('newest');
+  const [listViewMode, setListViewMode] = useState<'cards' | 'excel'>('cards');
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
 
   // Sub-tab 2: AI Prompt & Import
@@ -139,11 +152,27 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [manCorrect, setManCorrect] = useState<number>(0);
   const [manExplanation, setManExplanation] = useState('');
 
-  // Sub-tab 4: Categories
+  // Sub-tab 4: Categories & Category Inspector
   const [newCategoryName, setNewCategoryName] = useState('');
   const [searchCategory, setSearchCategory] = useState('');
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingCatName, setEditingCatName] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
+    categories[0]?.id || 'cat_1'
+  );
+  const [catAddOpen, setCatAddOpen] = useState(false);
+  const [catQType, setCatQType] = useState<QuestionType>('mcq');
+  const [catQSubject, setCatQSubject] = useState('');
+  const [catQText, setCatQText] = useState('');
+  const [catQOptions, setCatQOptions] = useState<[string, string, string, string]>([
+    '',
+    '',
+    '',
+    '',
+  ]);
+  const [catQCorrect, setCatQCorrect] = useState<number>(0);
+  const [catQExplanation, setCatQExplanation] = useState('');
+  const [assignExistingQId, setAssignExistingQId] = useState<string>('');
 
   // Sub-tab 5: Excel file input ref
   const excelInputRef = useRef<HTMLInputElement | null>(null);
@@ -299,20 +328,23 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const subjects = getUniqueSubjects(questions);
   const pendingUsersCount = adminUsers.filter((u) => u.accessStatus === 'pending').length;
 
-  const filteredQuestions = questions.filter((q) => {
-    if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
-    if (typeFilter !== 'all' && q.type !== typeFilter) return false;
-    if (searchQuery.trim()) {
-      const needle = searchQuery.trim().toLowerCase();
-      if (
-        !q.question.toLowerCase().includes(needle) &&
-        !q.subject.toLowerCase().includes(needle)
-      ) {
-        return false;
+  const filteredQuestions = useMemo(() => {
+    const filtered = questions.filter((q) => {
+      if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
+      if (typeFilter !== 'all' && q.type !== typeFilter) return false;
+      if (searchQuery.trim()) {
+        const needle = searchQuery.trim().toLowerCase();
+        if (
+          !q.question.toLowerCase().includes(needle) &&
+          !q.subject.toLowerCase().includes(needle)
+        ) {
+          return false;
+        }
       }
-    }
-    return true;
-  });
+      return true;
+    });
+    return sortQuestions(filtered, sortBy);
+  }, [questions, subjectFilter, typeFilter, searchQuery, sortBy]);
 
   const filteredUsers = adminUsers.filter((u) => {
     if (approvalFilter !== 'all' && u.accessStatus !== approvalFilter) return false;
@@ -608,18 +640,18 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         )}
       </div>
 
-      {/* SUB-TAB 1: QUESTION LIST (with Edit & Delete) */}
+      {/* SUB-TAB 1: QUESTION LIST (with Sort, Excel Grid, Edit & Delete) */}
       {subTab === 'list' && (
         <div className="space-y-4">
-          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap gap-3">
+          <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3">
             <div className="flex-1 min-w-[200px] relative">
-              <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
+              <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="ស្វែងរកសំណួរ..."
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
               />
             </div>
 
@@ -627,7 +659,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               aria-label="ចម្រោះតាមមុខវិជ្ជា"
               value={subjectFilter}
               onChange={(e) => setSubjectFilter(e.target.value)}
-              className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+              className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             >
               <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
               {subjects.map((sub) => (
@@ -643,24 +675,82 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               onChange={(e) =>
                 setTypeFilter(e.target.value as 'all' | QuestionType)
               }
-              className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+              className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             >
               <option value="all">គ្រប់ប្រភេទ</option>
               <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
               <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
             </select>
+
+            <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl px-2.5 py-1">
+              <ArrowUpDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              <select
+                aria-label="រៀបលំដាប់សំណួរ"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as QuestionSortMode)}
+                className="bg-transparent py-1 text-xs font-semibold outline-none"
+              >
+                <option value="newest">សំណួរទើបបញ្ចូលថ្មី</option>
+                <option value="oldest">សំណួរចាស់</option>
+                <option value="date_updated">តាមកាលបរិច្ឆេទកែប្រែ</option>
+                <option value="alpha_asc">តាមអក្ខរក្រម (ក → អ)</option>
+                <option value="alpha_desc">តាមអក្ខរក្រម (អ → ក)</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700/80 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setListViewMode('cards')}
+                aria-pressed={listViewMode === 'cards'}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  listViewMode === 'cards'
+                    ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <LayoutList className="w-3.5 h-3.5" />
+                <span>ទម្រង់កាត</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setListViewMode('excel')}
+                aria-pressed={listViewMode === 'excel'}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition ${
+                  listViewMode === 'excel'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                <Table className="w-3.5 h-3.5" />
+                <span>តារាង Excel</span>
+              </button>
+            </div>
           </div>
 
           {filteredQuestions.length === 0 ? (
             <div className="bg-white dark:bg-slate-800 p-8 rounded-2xl text-center text-sm text-slate-500">
               មិនមានសំណួរត្រូវនឹងការស្វែងរកទេ។
             </div>
+          ) : listViewMode === 'excel' ? (
+            <QuestionExcelGrid
+              questions={filteredQuestions}
+              allQuestions={questions}
+              categories={categories}
+              isAdmin={isAdmin}
+              currentUid={userProfile.uid}
+              onEditQuestion={onEditQuestion}
+              onDeleteQuestion={onDeleteQuestion}
+              onRequestConfirm={onRequestConfirm}
+              onNotify={onNotify}
+            />
           ) : (
             <div className="space-y-3">
-              {filteredQuestions.map((q) => {
+              {filteredQuestions.map((q, idx) => {
                 const cat = categories.find((c) => c.id === q.categoryId);
                 const canModify =
                   isAdmin || !q.createdBy || q.createdBy === userProfile.uid;
+                const dateLabel = formatQuestionDateLabel(getQuestionCreatedAtMs(q, idx));
 
                 return (
                   <div
@@ -684,6 +774,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                         >
                           {q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}
                         </span>
+                        {dateLabel && (
+                          <span className="text-[11px] text-slate-400 dark:text-slate-400 flex items-center gap-1 tabular-nums">
+                            <Calendar className="w-3 h-3" />
+                            <span>{dateLabel}</span>
+                          </span>
+                        )}
                       </div>
                       <p className="font-semibold text-sm">{q.question}</p>
                       {q.type === 'mcq' && q.options.length > 0 && (
@@ -1002,152 +1098,487 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         </div>
       )}
 
-      {/* SUB-TAB 4: MANAGE EXAM CATEGORIES */}
-      {subTab === 'categories' && (
-        <div className="max-w-2xl mx-auto bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-5">
-          <h3 className="font-bold text-lg">គ្រប់គ្រងប្រភេទវិញ្ញាសាប្រឡង</h3>
+      {/* SUB-TAB 4: MANAGE EXAM CATEGORIES + CATEGORY QUESTIONS INSPECTOR */}
+      {subTab === 'categories' && (() => {
+        const activeCat =
+          categories.find((c) => c.id === selectedCategoryId) || categories[0] || null;
+        const activeCatQuestions = activeCat
+          ? questions.filter((q) => q.categoryId === activeCat.id)
+          : [];
+        const otherQuestions = activeCat
+          ? questions.filter((q) => q.categoryId !== activeCat.id)
+          : [];
+        const fallbackOtherCategory = activeCat
+          ? categories.find((c) => c.id !== activeCat.id) || null
+          : null;
 
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={newCategoryName}
-              onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder="បញ្ចូលឈ្មោះវិញ្ញាសាថ្មី (ឧ. ប្រឡងបាក់ឌុប ២០២៦)..."
-              className="flex-1 p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            />
-            <button
-              type="button"
-              onClick={handleAddCat}
-              className="px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition shrink-0"
-            >
-              + បង្កើតថ្មី
-            </button>
-          </div>
+        const handleAddQuestionInCategory = () => {
+          if (!activeCat) return;
+          const subjectVal = catQSubject.trim() || 'ទូទៅ';
+          const validationErr = validateQuestionInput({
+            type: catQType,
+            subject: subjectVal,
+            categoryId: activeCat.id,
+            question: catQText,
+            options: catQOptions,
+            correctIndex: catQType === 'mcq' ? catQCorrect : -1,
+            explanation: catQExplanation,
+          });
+          if (validationErr) {
+            onNotify(validationErr, 'warning');
+            return;
+          }
+          if (isDuplicateQuestion(questions, catQText)) {
+            onNotify('សំណួរនេះមានរួចហើយនៅក្នុងឃ្លាំងសំណួរ!', 'warning');
+            return;
+          }
+          const now = Date.now();
+          onAddQuestion({
+            id: `q_cat_${now}`,
+            type: catQType,
+            subject: subjectVal,
+            categoryId: activeCat.id,
+            question: catQText.trim(),
+            options: catQType === 'mcq' ? catQOptions.map((o) => o.trim()) : [],
+            correctIndex: catQType === 'mcq' ? catQCorrect : -1,
+            explanation: catQExplanation.trim(),
+            status: 'unlearned',
+            attempts: 0,
+            correctCount: 0,
+            createdBy: userProfile.uid,
+            createdAtMs: now,
+            updatedAtMs: now,
+          });
+          setCatQText('');
+          setCatQExplanation('');
+          setCatQOptions(['', '', '', '']);
+          setCatAddOpen(false);
+          onNotify(`បានបន្ថែមសំណួរថ្មីចូល "${activeCat.name}"!`, 'success');
+        };
 
-          <div className="relative">
-            <Search className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" />
-            <input
-              type="text"
-              value={searchCategory}
-              onChange={(e) => setSearchCategory(e.target.value)}
-              placeholder="ស្វែងរកប្រភេទវិញ្ញាសា..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            />
-          </div>
+        const handleAssignExistingToCategory = () => {
+          if (!activeCat || !assignExistingQId) return;
+          const target = questions.find((q) => q.id === assignExistingQId);
+          if (!target) return;
+          onEditQuestion({ ...target, categoryId: activeCat.id, updatedAtMs: Date.now() });
+          setAssignExistingQId('');
+        };
 
-          <div className="space-y-2">
-            {filteredCategories.length === 0 ? (
-              <p className="text-center text-sm text-slate-500 py-4">
-                រកមិនឃើញប្រភេទវិញ្ញាសាដែលត្រូវគ្នាទេ។
-              </p>
-            ) : (
-              filteredCategories.map((cat) => {
-                const count = questions.filter((q) => q.categoryId === cat.id).length;
-                const isEditing = editingCatId === cat.id;
-                const canModifyCat =
-                  isAdmin || !cat.createdBy || cat.createdBy === userProfile.uid;
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* Left Column: Category List & CRUD */}
+            <div className="lg:col-span-5 bg-white dark:bg-slate-800 p-5 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
+              <h3 className="font-bold text-lg">គ្រប់គ្រងប្រភេទវិញ្ញាសាប្រឡង</h3>
 
-                return (
-                  <div
-                    key={cat.id}
-                    className="flex items-center justify-between gap-2 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600"
-                  >
-                    {isEditing ? (
-                      <div className="flex-1 flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={editingCatName}
-                          onChange={(e) => setEditingCatName(e.target.value)}
-                          aria-label="កែសម្រួលឈ្មោះវិញ្ញាសា"
-                          className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-blue-400 text-sm outline-none"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (editingCatName.trim()) {
-                              onEditCategory(cat.id, editingCatName.trim());
-                            }
-                            setEditingCatId(null);
-                          }}
-                          aria-label="រក្សាទុកឈ្មោះវិញ្ញាសា"
-                          className="p-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
-                        >
-                          <Check className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingCatId(null)}
-                          aria-label="បោះបង់"
-                          className="p-2 rounded-lg bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <>
-                        <div>
-                          <span className="font-bold text-sm">{cat.name}</span>
-                          <span className="text-xs text-slate-500 ml-2">
-                            ({count} សំណួរ)
-                          </span>
-                        </div>
-                        {canModifyCat ? (
-                          <div className="flex items-center gap-1 shrink-0">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newCategoryName}
+                  onChange={(e) => setNewCategoryName(e.target.value)}
+                  placeholder="ឈ្មោះវិញ្ញាសាថ្មី..."
+                  className="flex-1 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddCat}
+                  className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm transition shrink-0"
+                >
+                  + បង្កើតថ្មី
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="w-4 h-4 absolute left-3.5 top-3 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchCategory}
+                  onChange={(e) => setSearchCategory(e.target.value)}
+                  placeholder="ស្វែងរកប្រភេទវិញ្ញាសា..."
+                  className="w-full pl-10 pr-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                />
+              </div>
+
+              <div className="space-y-2 max-h-[520px] overflow-y-auto pr-1">
+                {filteredCategories.length === 0 ? (
+                  <p className="text-center text-sm text-slate-500 py-4">
+                    រកមិនឃើញប្រភេទវិញ្ញាសាដែលត្រូវគ្នាទេ។
+                  </p>
+                ) : (
+                  filteredCategories.map((cat) => {
+                    const count = questions.filter((q) => q.categoryId === cat.id).length;
+                    const isEditing = editingCatId === cat.id;
+                    const isSelected = activeCat?.id === cat.id;
+                    const canModifyCat =
+                      isAdmin || !cat.createdBy || cat.createdBy === userProfile.uid;
+
+                    return (
+                      <div
+                        key={cat.id}
+                        className={`flex items-center justify-between gap-2 p-3 rounded-xl border transition ${
+                          isSelected
+                            ? 'bg-blue-50/80 dark:bg-blue-900/30 border-blue-400 dark:border-blue-600'
+                            : 'bg-slate-50 dark:bg-slate-700/50 border-slate-200 dark:border-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        {isEditing ? (
+                          <div className="flex-1 flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={editingCatName}
+                              onChange={(e) => setEditingCatName(e.target.value)}
+                              aria-label="កែសម្រួលឈ្មោះវិញ្ញាសា"
+                              className="flex-1 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-blue-400 text-sm outline-none"
+                            />
                             <button
                               type="button"
                               onClick={() => {
-                                setEditingCatId(cat.id);
-                                setEditingCatName(cat.name);
+                                if (editingCatName.trim()) {
+                                  onEditCategory(cat.id, editingCatName.trim());
+                                }
+                                setEditingCatId(null);
                               }}
-                              title="កែសម្រួលឈ្មោះ"
-                              aria-label={`កែសម្រួល ${cat.name}`}
-                              className="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400"
+                              aria-label="រក្សាទុកឈ្មោះវិញ្ញាសា"
+                              className="p-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"
                             >
-                              <Edit2 className="w-4 h-4" />
+                              <Check className="w-4 h-4" />
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (categories.length <= 1) {
-                                  onNotify(
-                                    'ត្រូវរក្សាទុកប្រភេទវិញ្ញាសាយ៉ាងតិច ១!',
-                                    'warning'
-                                  );
-                                  return;
-                                }
-                                onRequestConfirm(
-                                  'លុបប្រភេទវិញ្ញាសា',
-                                  'តើអ្នកពិតជាចង់លុបប្រភេទវិញ្ញាសានេះមែនទេ?',
-                                  () => onDeleteCategory(cat.id),
-                                  'លុប',
-                                  true,
-                                  'danger'
-                                );
-                              }}
-                              title="លុប"
-                              aria-label={`លុប ${cat.name}`}
-                              className="p-2 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-rose-500"
+                              onClick={() => setEditingCatId(null)}
+                              aria-label="បោះបង់"
+                              className="p-2 rounded-lg bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200"
                             >
-                              <Trash2 className="w-4 h-4" />
+                              <X className="w-4 h-4" />
                             </button>
                           </div>
                         ) : (
-                          <span
-                            title="អាចកែសម្រួលបានតែ Admin ឬអ្នកបង្កើត"
-                            className="p-2 text-slate-400"
-                          >
-                            <Lock className="w-4 h-4" />
-                          </span>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedCategoryId(cat.id);
+                                setCatAddOpen(false);
+                              }}
+                              className="flex-1 text-left flex items-center justify-between gap-2 min-w-0"
+                            >
+                              <div className="truncate">
+                                <span className="font-bold text-sm">{cat.name}</span>
+                                <span className="text-xs text-slate-500 ml-2">
+                                  ({count} សំណួរ)
+                                </span>
+                              </div>
+                              <ChevronRight
+                                className={`w-4 h-4 shrink-0 ${
+                                  isSelected ? 'text-blue-600' : 'text-slate-400'
+                                }`}
+                              />
+                            </button>
+                            {canModifyCat ? (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingCatId(cat.id);
+                                    setEditingCatName(cat.name);
+                                  }}
+                                  title="កែសម្រួលឈ្មោះ"
+                                  aria-label={`កែសម្រួល ${cat.name}`}
+                                  className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (categories.length <= 1) {
+                                      onNotify(
+                                        'ត្រូវរក្សាទុកប្រភេទវិញ្ញាសាយ៉ាងតិច ១!',
+                                        'warning'
+                                      );
+                                      return;
+                                    }
+                                    onRequestConfirm(
+                                      'លុបប្រភេទវិញ្ញាសា',
+                                      'តើអ្នកពិតជាចង់លុបប្រភេទវិញ្ញាសានេះមែនទេ?',
+                                      () => onDeleteCategory(cat.id),
+                                      'លុប',
+                                      true,
+                                      'danger'
+                                    );
+                                  }}
+                                  title="លុប"
+                                  aria-label={`លុប ${cat.name}`}
+                                  className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-600 text-rose-500"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                title="អាចកែសម្រួលបានតែ Admin ឬអ្នកបង្កើត"
+                                className="p-1.5 text-slate-400"
+                              >
+                                <Lock className="w-4 h-4" />
+                              </span>
+                            )}
+                          </>
                         )}
-                      </>
-                    )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Right Column: Selected Category Question Inspector */}
+            <div className="lg:col-span-7 bg-white dark:bg-slate-800 p-5 rounded-3xl border border-slate-200 dark:border-slate-700 space-y-4">
+              {activeCat ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3">
+                    <div>
+                      <h4 className="font-bold text-base">
+                        សំណួរក្នុងវិញ្ញាសា៖{' '}
+                        <span className="text-blue-600 dark:text-blue-400">
+                          {activeCat.name}
+                        </span>
+                      </h4>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        សរុប {activeCatQuestions.length} សំណួរ — អាចបន្ថែម កែសម្រួល ដកចេញ ឬលុបបានផ្ទាល់
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCatAddOpen((prev) => !prev)}
+                      className="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>បន្ថែមសំណួរថ្មីចូលវិញ្ញាសា</span>
+                    </button>
                   </div>
-                );
-              })
-            )}
+
+                  {/* Quick Inline Form to Add New Question directly into Selected Category */}
+                  {catAddOpen && (
+                    <div className="p-4 rounded-2xl bg-blue-50/60 dark:bg-slate-900/50 border border-blue-200 dark:border-slate-700 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <select
+                          aria-label="ប្រភេទសំណួរថ្មី"
+                          value={catQType}
+                          onChange={(e) => setCatQType(e.target.value as QuestionType)}
+                          className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none"
+                        >
+                          <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
+                          <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
+                        </select>
+                        <input
+                          type="text"
+                          value={catQSubject}
+                          onChange={(e) => setCatQSubject(e.target.value)}
+                          placeholder="មុខវិជ្ជា (ឧ. គណិតវិទ្យា)"
+                          className="p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                        />
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={catQText}
+                        onChange={(e) => setCatQText(e.target.value)}
+                        placeholder="ខ្លឹមសារសំណួរ..."
+                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                      />
+
+                      {catQType === 'mcq' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {(['ក', 'ខ', 'គ', 'ឃ'] as const).map((lbl, idx) => (
+                            <div key={lbl} className="flex items-center gap-1.5">
+                              <input
+                                type="radio"
+                                name="cat-add-correct"
+                                checked={catQCorrect === idx}
+                                onChange={() => setCatQCorrect(idx)}
+                                aria-label={`ជម្រើសត្រឹមត្រូវ ${lbl}`}
+                              />
+                              <input
+                                type="text"
+                                value={catQOptions[idx]}
+                                onChange={(e) => {
+                                  const next: [string, string, string, string] = [
+                                    ...catQOptions,
+                                  ];
+                                  next[idx] = e.target.value;
+                                  setCatQOptions(next);
+                                }}
+                                placeholder={`ជម្រើស ${lbl}`}
+                                className="flex-1 p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      <textarea
+                        rows={2}
+                        value={catQExplanation}
+                        onChange={(e) => setCatQExplanation(e.target.value)}
+                        placeholder="ការពន្យល់ / អត្រាកំណែគំរូ..."
+                        className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                      />
+
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setCatAddOpen(false)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-200 dark:bg-slate-700 text-xs font-bold"
+                        >
+                          បិទ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleAddQuestionInCategory}
+                          className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                        >
+                          រក្សាទុកចូលវិញ្ញាសា
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Assign Existing Question from Other Categories */}
+                  {otherQuestions.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-700">
+                      <select
+                        aria-label="ជ្រើសរើសសំណួរមានស្រាប់បញ្ចូលវិញ្ញាសា"
+                        value={assignExistingQId}
+                        onChange={(e) => setAssignExistingQId(e.target.value)}
+                        className="flex-1 min-w-[200px] p-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 text-xs outline-none"
+                      >
+                        <option value="">-- បញ្ចូលសំណួរមានស្រាប់ពីវិញ្ញាសាផ្សេង --</option>
+                        {otherQuestions.map((oq) => {
+                          const canMod =
+                            isAdmin || !oq.createdBy || oq.createdBy === userProfile.uid;
+                          if (!canMod) return null;
+                          return (
+                            <option key={oq.id} value={oq.id}>
+                              [{oq.subject}] {oq.question.slice(0, 65)}
+                            </option>
+                          );
+                        })}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!assignExistingQId}
+                        onClick={handleAssignExistingToCategory}
+                        className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-bold shrink-0"
+                      >
+                        + បញ្ចូលវិញ្ញាសានេះ
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Questions List inside Active Category */}
+                  {activeCatQuestions.length === 0 ? (
+                    <div className="py-10 text-center text-sm text-slate-500">
+                      មិនទាន់មានសំណួរនៅក្នុងប្រភេទវិញ្ញាសានេះទេ។
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
+                      {activeCatQuestions.map((q, qIdx) => {
+                        const canModify =
+                          isAdmin || !q.createdBy || q.createdBy === userProfile.uid;
+                        return (
+                          <div
+                            key={q.id}
+                            className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/40 border border-slate-200 dark:border-slate-600 flex items-start justify-between gap-3"
+                          >
+                            <div className="space-y-1 flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[11px] font-mono font-bold text-slate-400">
+                                  #{qIdx + 1}
+                                </span>
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
+                                  {q.subject}
+                                </span>
+                                <span className="text-[11px] px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
+                                  {q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}
+                                </span>
+                              </div>
+                              <p className="text-sm font-semibold">{q.question}</p>
+                              {q.type === 'mcq' && q.options.length > 0 && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                                  ចម្លើយត្រូវ៖ {q.options[q.correctIndex] || '-'}
+                                </p>
+                              )}
+                            </div>
+
+                            {canModify ? (
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingQuestion(q)}
+                                  title="កែសម្រួលសំណួរ"
+                                  aria-label={`កែសម្រួល ${q.question}`}
+                                  className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-100 dark:text-blue-400 dark:hover:bg-blue-900/40"
+                                >
+                                  <Edit2 className="w-4 h-4" />
+                                </button>
+                                {fallbackOtherCategory && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onEditQuestion({
+                                        ...q,
+                                        categoryId: fallbackOtherCategory.id,
+                                        updatedAtMs: Date.now(),
+                                      })
+                                    }
+                                    title={`ដកចេញពី ${activeCat.name}`}
+                                    aria-label={`ដក ${q.question} ចេញពីវិញ្ញាសានេះ`}
+                                    className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-900/40"
+                                  >
+                                    <X className="w-4 h-4" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onRequestConfirm(
+                                      'លុបសំណួរ',
+                                      'តើអ្នកពិតជាចង់លុបសំណួរនេះចេញពីឃ្លាំងមែនទេ?',
+                                      () => onDeleteQuestion(q.id),
+                                      'លុបចោល',
+                                      true,
+                                      'danger'
+                                    )
+                                  }
+                                  title="លុបសំណួរចេញពីឃ្លាំង"
+                                  aria-label={`លុប ${q.question}`}
+                                  className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                title="អាចកែសម្រួលបានតែ Admin ឬអ្នកបង្កើត"
+                                className="p-1.5 text-slate-400"
+                              >
+                                <Lock className="w-4 h-4" />
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <p className="text-sm text-slate-500 text-center py-8">
+                  សូមបង្កើតប្រភេទវិញ្ញាសាជាមុនសិន។
+                </p>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SUB-TAB 5: EXCEL EXPORT & IMPORT */}
       {subTab === 'excel' && (

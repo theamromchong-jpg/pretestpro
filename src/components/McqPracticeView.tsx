@@ -11,6 +11,10 @@ import {
 import type { Category, Question, QuestionStatus, ToastKind } from '../types/exam';
 import { clampMinutes, filterQuestions, getUniqueSubjects } from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
+import {
+  QuestionPickerPanel,
+  type QuestionSelectionMode,
+} from './QuestionPickerPanel';
 
 interface McqPracticeViewProps {
   questions: Question[];
@@ -45,6 +49,8 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
   const [countInput, setCountInput] = useState<string>('10');
   const [minutesInput, setMinutesInput] = useState<string>('15');
+  const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Active session state
   const [sessionQuestions, setSessionQuestions] = useState<Question[] | null>(null);
@@ -54,6 +60,14 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
 
   const subjects = getUniqueSubjects(questions);
+
+  const candidateMcqQuestions = questions.filter((q) => {
+    if (q.type !== 'mcq') return false;
+    if (subject !== 'all' && q.subject !== subject) return false;
+    if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
+    if (statusFilter !== 'all' && q.status !== statusFilter) return false;
+    return true;
+  });
 
   // Launch custom MCQ session when coming from Mistakes Review
   useEffect(() => {
@@ -68,23 +82,35 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   }, [overrideSession]);
 
   const handleStart = () => {
-    const count = Math.max(1, Math.min(100, parseInt(countInput, 10) || 10));
     const mins = clampMinutes(minutesInput, 15, 180);
-    const filtered = filterQuestions(questions, {
-      type: 'mcq',
-      subject,
-      categoryId,
-      status: statusFilter,
-      count,
-    });
+    let chosen: Question[] = [];
 
-    if (filtered.length === 0) {
-      onNotify('រកមិនឃើញសំណួរពហុជ្រើសរើសតាមលក្ខខណ្ឌនេះទេ!', 'warning');
-      return;
+    if (selectionMode === 'manual') {
+      const idMap = new Map(questions.map((q) => [q.id, q]));
+      chosen = selectedIds
+        .map((id) => idMap.get(id))
+        .filter((q): q is Question => Boolean(q && q.type === 'mcq'));
+      if (chosen.length === 0) {
+        onNotify('សូមជ្រើសរើសសំណួរយ៉ាងតិច ១ សំណួរ!', 'warning');
+        return;
+      }
+    } else {
+      const count = Math.max(1, Math.min(100, parseInt(countInput, 10) || 10));
+      chosen = filterQuestions(questions, {
+        type: 'mcq',
+        subject,
+        categoryId,
+        status: statusFilter,
+        count,
+      });
+      if (chosen.length === 0) {
+        onNotify('រកមិនឃើញសំណួរពហុជ្រើសរើសតាមលក្ខខណ្ឌនេះទេ!', 'warning');
+        return;
+      }
     }
 
     onClearOverride();
-    setSessionQuestions(filtered);
+    setSessionQuestions(chosen);
     setCurrentIndex(0);
     setStreak(0);
     setScore(0);
@@ -214,9 +240,10 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
                 type="number"
                 min={1}
                 max={100}
-                value={countInput}
+                disabled={selectionMode === 'manual'}
+                value={selectionMode === 'manual' ? String(selectedIds.length || 0) : countInput}
                 onChange={(e) => setCountInput(e.target.value)}
-                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none disabled:opacity-60"
               />
             </div>
             <div>
@@ -235,6 +262,16 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
             </div>
           </div>
         </div>
+
+        <QuestionPickerPanel
+          mode={selectionMode}
+          onModeChange={setSelectionMode}
+          candidateQuestions={candidateMcqQuestions}
+          selectedIds={selectedIds}
+          onChangeSelectedIds={setSelectedIds}
+          categories={categories}
+          accentColor="blue"
+        />
 
         <button
           type="button"

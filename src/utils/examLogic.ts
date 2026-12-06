@@ -94,6 +94,73 @@ export function isDuplicateQuestion(
   );
 }
 
+export function extractQuestionTimestamp(id: string): number | null {
+  const match = id.match(/(?:^|_)(\d{12,15})(?:_|$)/);
+  if (match) {
+    const parsed = Number(match[1]);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  const numMatch = id.match(/^q_(\d+)$/);
+  if (numMatch) {
+    // Deterministic baseline order for seeded sample questions q_101..q_112
+    const seq = Number(numMatch[1]);
+    if (Number.isFinite(seq)) return 1700000000000 + seq * 60000;
+  }
+  return null;
+}
+
+export function getQuestionCreatedAtMs(q: Question, fallbackIndex = 0): number {
+  if (typeof q.createdAtMs === 'number' && Number.isFinite(q.createdAtMs)) {
+    return q.createdAtMs;
+  }
+  return extractQuestionTimestamp(q.id) ?? 1700000000000 + fallbackIndex * 1000;
+}
+
+export function getQuestionUpdatedAtMs(q: Question, fallbackIndex = 0): number {
+  if (typeof q.updatedAtMs === 'number' && Number.isFinite(q.updatedAtMs)) {
+    return q.updatedAtMs;
+  }
+  return getQuestionCreatedAtMs(q, fallbackIndex);
+}
+
+export function formatQuestionDateLabel(timestampMs: number): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return '';
+  const d = new Date(timestampMs);
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+export function sortQuestions(
+  questions: Question[],
+  sortBy: 'newest' | 'oldest' | 'date_updated' | 'alpha_asc' | 'alpha_desc'
+): Question[] {
+  const indexed = questions.map((q, idx) => ({
+    q,
+    created: getQuestionCreatedAtMs(q, idx),
+    updated: getQuestionUpdatedAtMs(q, idx),
+  }));
+
+  indexed.sort((a, b) => {
+    if (sortBy === 'newest') {
+      return b.created - a.created;
+    }
+    if (sortBy === 'oldest') {
+      return a.created - b.created;
+    }
+    if (sortBy === 'date_updated') {
+      return b.updated - a.updated;
+    }
+    const cmp = a.q.question.localeCompare(b.q.question, ['km', 'en'], {
+      sensitivity: 'base',
+    });
+    return sortBy === 'alpha_asc' ? cmp : -cmp;
+  });
+
+  return indexed.map((item) => item.q);
+}
+
 export function scoreMixedExam(
   examQuestions: Question[],
   answers: Record<string, number | string | undefined>
