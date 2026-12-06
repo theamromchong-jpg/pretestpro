@@ -78,6 +78,7 @@ interface QuestionBankViewProps {
   onAddCategory: (name: string) => void;
   onEditCategory: (id: string, name: string) => void;
   onDeleteCategory: (id: string) => void;
+  onRenameSubject: (oldSubject: string, newSubject: string) => void;
   onExportExcel: () => void;
   onRequestConfirm: (
     title: string,
@@ -110,6 +111,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   onAddCategory,
   onEditCategory,
   onDeleteCategory,
+  onRenameSubject,
   onExportExcel,
   onRequestConfirm,
   onNotify,
@@ -129,6 +131,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [sortBy, setSortBy] = useState<QuestionSortMode>('newest');
   const [listViewMode, setListViewMode] = useState<'cards' | 'excel'>('cards');
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
+  const [subjectManagerOpen, setSubjectManagerOpen] = useState(false);
+  const [editingSubjectName, setEditingSubjectName] = useState<string | null>(null);
+  const [nextSubjectInput, setNextSubjectInput] = useState('');
 
   // Sub-tab 2: AI Prompt & Import
   const [aiSubject, setAiSubject] = useState('គណិតវិទ្យា');
@@ -655,19 +660,40 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               />
             </div>
 
-            <select
-              aria-label="ចម្រោះតាមមុខវិជ្ជា"
-              value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
-              className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            >
-              <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
-              {subjects.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5">
+              <select
+                aria-label="ចម្រោះតាមមុខវិជ្ជា"
+                value={subjectFilter}
+                onChange={(e) => setSubjectFilter(e.target.value)}
+                className="p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+              >
+                <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
+                {subjects.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (subjectFilter !== 'all') {
+                    setEditingSubjectName(subjectFilter);
+                    setNextSubjectInput(subjectFilter);
+                  } else {
+                    setEditingSubjectName(null);
+                    setNextSubjectInput('');
+                  }
+                  setSubjectManagerOpen(true);
+                }}
+                title="កែឈ្មោះមុខវិជ្ជា"
+                aria-label="កែឈ្មោះមុខវិជ្ជា"
+                className="px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/30 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 text-xs font-bold flex items-center gap-1 transition shrink-0"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>កែឈ្មោះមុខវិជ្ជា</span>
+              </button>
+            </div>
 
             <select
               aria-label="ចម្រោះតាមប្រភេទសំណួរ"
@@ -759,6 +785,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                   >
                     <div className="space-y-1 flex-1 min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-900/5 dark:bg-slate-700 text-slate-700 dark:text-slate-200 tabular-nums">
+                          #{idx + 1}
+                        </span>
                         <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
                           {q.subject}
                         </span>
@@ -1800,6 +1829,130 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         }}
         onNotify={onNotify}
       />
+
+      {/* Subject Rename Manager Modal */}
+      {subjectManagerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="subject-manager-title"
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-700">
+              <div>
+                <h3 id="subject-manager-title" className="font-bold text-lg">
+                  កែឈ្មោះមុខវិជ្ជា
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  ប្តូរឈ្មោះមុខវិជ្ជាសម្រាប់សំណួរទាំងអស់ក្នុងក្រុមតែមួយ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSubjectManagerOpen(false);
+                  setEditingSubjectName(null);
+                }}
+                aria-label="បិទផ្ទាំងកែឈ្មោះមុខវិជ្ជា"
+                className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-2.5 overflow-y-auto">
+              {subjects.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-6">
+                  មិនទាន់មានមុខវិជ្ជានៅក្នុងឃ្លាំងទេ។
+                </p>
+              ) : (
+                subjects.map((sub) => {
+                  const subCount = questions.filter((q) => q.subject.trim() === sub).length;
+                  const isEditingThis = editingSubjectName === sub;
+
+                  return (
+                    <div
+                      key={sub}
+                      className="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600"
+                    >
+                      {isEditingThis ? (
+                        <div className="flex-1 flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={nextSubjectInput}
+                            onChange={(e) => setNextSubjectInput(e.target.value)}
+                            aria-label={`ឈ្មោះថ្មីសម្រាប់មុខវិជ្ជា ${sub}`}
+                            placeholder="បញ្ចូលឈ្មោះមុខវិជ្ជាថ្មី..."
+                            className="flex-1 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-blue-500 text-sm outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const trimmed = nextSubjectInput.trim();
+                              if (!trimmed) {
+                                onNotify('សូមបញ្ចូលឈ្មោះមុខវិជ្ជាថ្មី!', 'warning');
+                                return;
+                              }
+                              if (trimmed === sub) {
+                                setEditingSubjectName(null);
+                                return;
+                              }
+                              onRenameSubject(sub, trimmed);
+                              if (subjectFilter === sub) {
+                                setSubjectFilter(trimmed);
+                              }
+                              setEditingSubjectName(null);
+                              setNextSubjectInput('');
+                            }}
+                            aria-label="រក្សាទុកឈ្មោះមុខវិជ្ជា"
+                            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            <span>រក្សាទុក</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSubjectName(null);
+                              setNextSubjectInput('');
+                            }}
+                            aria-label="បោះបង់"
+                            className="p-2 rounded-xl bg-slate-200 dark:bg-slate-600 text-slate-700 dark:text-slate-200"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="min-w-0">
+                            <span className="font-bold text-sm">{sub}</span>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 ml-2">
+                              ({subCount} សំណួរ)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSubjectName(sub);
+                              setNextSubjectInput(sub);
+                            }}
+                            aria-label={`កែឈ្មោះមុខវិជ្ជា ${sub}`}
+                            className="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-600 hover:border-blue-500 text-blue-600 dark:text-blue-400 text-xs font-bold flex items-center gap-1 shrink-0"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>កែឈ្មោះ</span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

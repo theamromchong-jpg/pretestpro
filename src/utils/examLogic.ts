@@ -35,6 +35,44 @@ export function getUniqueSubjects(questions: Question[]): string[] {
   return Array.from(set);
 }
 
+export function renameSubjectInQuestions(
+  questions: Question[],
+  oldSubject: string,
+  newSubject: string,
+  canModify: (q: Question) => boolean = () => true,
+  nowMs: number = Date.now()
+): {
+  questions: Question[];
+  updatedQuestions: Question[];
+  skippedCount: number;
+} {
+  const from = oldSubject.trim();
+  const to = newSubject.trim();
+  if (!from || !to || from === to) {
+    return { questions, updatedQuestions: [], skippedCount: 0 };
+  }
+
+  const updatedQuestions: Question[] = [];
+  let skippedCount = 0;
+
+  const nextQuestions = questions.map((q) => {
+    if (q.subject.trim() !== from) return q;
+    if (!canModify(q)) {
+      skippedCount += 1;
+      return q;
+    }
+    const updated: Question = {
+      ...q,
+      subject: to,
+      updatedAtMs: nowMs,
+    };
+    updatedQuestions.push(updated);
+    return updated;
+  });
+
+  return { questions: nextQuestions, updatedQuestions, skippedCount };
+}
+
 export function shuffleQuestions<T>(items: T[], rng: () => number = Math.random): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {

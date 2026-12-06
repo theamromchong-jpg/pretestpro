@@ -14,6 +14,7 @@ import {
   isDuplicateQuestion,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
+  renameSubjectInQuestions,
   scoreMixedExam,
   sortQuestions,
   validateQuestionInput,
@@ -251,4 +252,28 @@ test('sortQuestions orders by newest, oldest, updated date, and alphabetical ord
   );
   assert.match(formatQuestionDateLabel(1765000000000), /^\d{2}\/\d{2}\/\d{4}$/);
 });
+
+test('renameSubjectInQuestions renames modifiable matching questions and skips locked ones', () => {
+  const items: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'q1', subject: 'គណិតវិទ្យា', createdBy: 'u1' },
+    { ...SAMPLE_QUESTIONS[1], id: 'q2', subject: 'គណិតវិទ្យា', createdBy: 'u2' },
+    { ...SAMPLE_QUESTIONS[2], id: 'q3', subject: 'រូបវិទ្យា', createdBy: 'u1' },
+  ];
+
+  const res = renameSubjectInQuestions(
+    items,
+    'គណិតវិទ្យា',
+    'គណិតវិទ្យា (ថ្នាក់ទី១២)',
+    (q) => q.createdBy === 'u1',
+    999999
+  );
+
+  assert.equal(res.updatedQuestions.length, 1);
+  assert.equal(res.skippedCount, 1);
+  assert.equal(res.questions[0].subject, 'គណិតវិទ្យា (ថ្នាក់ទី១២)');
+  assert.equal(res.questions[0].updatedAtMs, 999999);
+  assert.equal(res.questions[1].subject, 'គណិតវិទ្យា');
+  assert.equal(res.questions[2].subject, 'រូបវិទ្យា');
+});
+
 

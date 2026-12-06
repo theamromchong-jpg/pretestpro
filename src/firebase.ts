@@ -603,6 +603,30 @@ export async function updateQuestionInFirestore(q: Question): Promise<void> {
   }
 }
 
+export async function batchRenameSubjectInFirestore(
+  questionsToUpdate: Question[],
+  nextSubject: string
+): Promise<void> {
+  if (questionsToUpdate.length === 0) return;
+  const cleanSubject = nextSubject.trim().slice(0, 100);
+  const chunkSize = 400;
+  for (let i = 0; i < questionsToUpdate.length; i += chunkSize) {
+    const chunk = questionsToUpdate.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const q of chunk) {
+      batch.update(doc(db, 'questions', q.id), {
+        subject: cleanSubject,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'questions');
+    }
+  }
+}
+
 export async function deleteQuestionInFirestore(qId: string): Promise<void> {
   const path = `questions/${qId}`;
   try {

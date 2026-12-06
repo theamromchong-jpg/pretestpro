@@ -62,16 +62,21 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {mistakes.map((q) => (
+          {mistakes.map((q, idx) => (
             <div
               key={q.id}
               className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col justify-between gap-4"
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400">
-                    {q.subject}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 tabular-nums">
+                      #{idx + 1}
+                    </span>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400">
+                      {q.subject}
+                    </span>
+                  </div>
                   <span className="text-xs text-slate-400">
                     {q.type === 'mcq' ? 'ពហុជ្រើសរើស' : 'សរសេរតាមប៊ិក'}
                   </span>
