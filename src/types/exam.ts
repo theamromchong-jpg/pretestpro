@@ -164,6 +164,8 @@ export interface SavedMcqSession {
   score: number;
   streak: number;
   selectedIdx: number | null;
+  shuffleOptions?: boolean;
+  optionOrders?: Record<string, number[]>;
   remainingSeconds: number;
   savedAtMs: number;
 }
@@ -185,6 +187,8 @@ export interface SavedExamSession {
   mode: 'exam';
   questionIds: string[];
   answers: Record<string, number | string | undefined>;
+  shuffleOptions?: boolean;
+  optionOrders?: Record<string, number[]>;
   remainingSeconds: number;
   savedAtMs: number;
 }

@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Clock,
   Flame,
+  ListOrdered,
   Play,
+  Shuffle,
   Trash2,
   XCircle,
 } from 'lucide-react';
@@ -20,6 +22,8 @@ import type {
   ToastKind,
 } from '../types/exam';
 import {
+  applySessionOptionOrders,
+  buildSessionOptionOrders,
   clampMinutes,
   filterQuestions,
   formatClock,
@@ -81,9 +85,14 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const [minutesInput, setMinutesInput] = useState<string>('15');
   const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(false);
 
   // Active session state
   const [sessionQuestions, setSessionQuestions] = useState<Question[] | null>(null);
+  const [sessionShuffled, setSessionShuffled] = useState<boolean>(false);
+  const [sessionOptionOrders, setSessionOptionOrders] = useState<Record<string, number[]>>(
+    {}
+  );
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [streak, setStreak] = useState<number>(0);
   const [score, setScore] = useState<number>(0);
@@ -91,6 +100,8 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
 
   const latestRef = useRef({
     sessionQuestions,
+    sessionShuffled,
+    sessionOptionOrders,
     currentIndex,
     streak,
     score,
@@ -98,6 +109,8 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   });
   latestRef.current = {
     sessionQuestions,
+    sessionShuffled,
+    sessionOptionOrders,
     currentIndex,
     streak,
     score,
@@ -108,6 +121,8 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     onStopAndHideTimer();
     onClearOverride();
     setSessionQuestions(null);
+    setSessionShuffled(false);
+    setSessionOptionOrders({});
     setSelectedIdx(null);
   }, [onStopAndHideTimer, onClearOverride]);
 
@@ -128,6 +143,8 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           score: cur.score,
           streak: cur.streak,
           selectedIdx: cur.selectedIdx,
+          shuffleOptions: cur.sessionShuffled,
+          optionOrders: cur.sessionShuffled ? cur.sessionOptionOrders : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
           savedAtMs: Date.now(),
         };
@@ -154,7 +171,11 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   useEffect(() => {
     if (!overrideSession || overrideSession.questions.length === 0) return;
     const mins = clampMinutes(minutesInput, 15, 180);
-    setSessionQuestions(overrideSession.questions);
+    const orders = buildSessionOptionOrders(overrideSession.questions, shuffleOptions);
+    const prepared = applySessionOptionOrders(overrideSession.questions, orders);
+    setSessionShuffled(shuffleOptions);
+    setSessionOptionOrders(orders);
+    setSessionQuestions(prepared);
     setCurrentIndex(0);
     setStreak(0);
     setScore(0);
@@ -190,9 +211,13 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
       }
     }
 
+    const orders = buildSessionOptionOrders(chosen, shuffleOptions);
+    const prepared = applySessionOptionOrders(chosen, orders);
     onClearOverride();
     onClearSavedDraft();
-    setSessionQuestions(chosen);
+    setSessionShuffled(shuffleOptions);
+    setSessionOptionOrders(orders);
+    setSessionQuestions(prepared);
     setCurrentIndex(0);
     setStreak(0);
     setScore(0);
@@ -202,17 +227,23 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
 
   const handleResumeDraft = () => {
     if (!savedDraft) return;
-    const restored = resolveSavedQuestions(savedDraft.questionIds, questions);
-    if (restored.length === 0) {
+    const baseRestored = resolveSavedQuestions(savedDraft.questionIds, questions);
+    if (baseRestored.length === 0) {
       onClearSavedDraft();
       onNotify('សំណួរដែលបានរក្សាទុកមិនមាននៅក្នុងឃ្លាំងទៀតទេ', 'warning');
       return;
     }
+    const useShuffle = Boolean(savedDraft.shuffleOptions);
+    const orders = savedDraft.optionOrders || {};
+    const restored = applySessionOptionOrders(baseRestored, orders);
     const safeIdx = Math.min(savedDraft.currentIndex, restored.length - 1);
     const secs = Math.max(1, savedDraft.remainingSeconds);
     const mins = Math.max(1, Math.ceil(secs / 60));
     onClearOverride();
     onClearSavedDraft();
+    setShuffleOptions(useShuffle);
+    setSessionShuffled(useShuffle);
+    setSessionOptionOrders(orders);
     setSessionQuestions(restored);
     setCurrentIndex(safeIdx);
     setStreak(savedDraft.streak);
@@ -284,6 +315,12 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
                     <Clock className="w-3.5 h-3.5" />
                     ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
                   </span>
+                  {savedDraft.shuffleOptions && (
+                    <>
+                      <span>•</span>
+                      <span>ចម្រុះជម្រើស</span>
+                    </>
+                  )}
                 </p>
               </div>
             </div>
@@ -414,6 +451,40 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           </div>
         </div>
 
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-2xl bg-slate-100 dark:bg-slate-700/60">
+          <span className="text-xs font-bold text-slate-600 dark:text-slate-300 px-2">
+            ជម្រើសចម្លើយ (ក ខ គ ឃ)៖
+          </span>
+          <div className="grid grid-cols-2 gap-1.5 flex-1 sm:max-w-md">
+            <button
+              type="button"
+              onClick={() => setShuffleOptions(false)}
+              aria-pressed={!shuffleOptions}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                !shuffleOptions
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+              }`}
+            >
+              <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+              <span>លំដាប់ដើម</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShuffleOptions(true)}
+              aria-pressed={shuffleOptions}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                shuffleOptions
+                  ? 'bg-blue-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5 shrink-0" />
+              <span>ចម្រុះជម្រើស</span>
+            </button>
+          </div>
+        </div>
+
         <QuestionPickerPanel
           mode={selectionMode}
           onModeChange={setSelectionMode}
@@ -490,6 +561,12 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium">
             {catName}
           </span>
+          {sessionShuffled && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs font-semibold inline-flex items-center gap-1">
+              <Shuffle className="w-3 h-3" />
+              <span>ចម្រុះជម្រើស</span>
+            </span>
+          )}
         </div>
 
         <h3 className="text-lg sm:text-xl font-bold leading-relaxed mb-6">

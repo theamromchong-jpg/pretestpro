@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyOptionOrderToQuestion,
+  applySessionOptionOrders,
   buildAIPrompt,
   buildExcelExportRows,
+  buildSessionOptionOrders,
   calculateAccuracy,
   calculateOverallProgress,
   calculateProgressByCategory,
   calculateProgressByLesson,
   calculateProgressBySubject,
   clampMinutes,
+  createShuffledOptionOrder,
   evaluateMathExpression,
   evaluateMathFunc,
   filterQuestions,
@@ -390,6 +394,65 @@ test('lesson field is preserved through AI JSON and Excel import/export', () => 
 
   const xlImported = parseExcelQuestionRows(xlRows as unknown as Record<string, unknown>[], [], SAMPLE_CATEGORIES, 6000);
   assert.equal(xlImported.addedQuestions[0].lesson, 'អាស៊ីត-បាស');
+});
+
+test('option shuffling permutes MCQ options, remaps correctIndex accurately, and leaves original untouched', () => {
+  const original: Question = {
+    ...SAMPLE_QUESTIONS[0],
+    id: 'q_shuffle_1',
+    type: 'mcq',
+    options: ['ចម្លើយ ក', 'ចម្លើយ ខ (ត្រូវ)', 'ចម្លើយ គ', 'ចម្លើយ ឃ'],
+    correctIndex: 1,
+  };
+
+  // Fixed deterministic RNG that reverses/scrambles order cleanly
+  let step = 0;
+  const deterministicRng = () => {
+    const seq = [0.1, 0.7, 0.2, 0.8];
+    return seq[step++ % seq.length];
+  };
+
+  const order = createShuffledOptionOrder(original.options.length, deterministicRng);
+  assert.equal(order.length, 4);
+  assert.deepEqual([...order].sort((a, b) => a - b), [0, 1, 2, 3]);
+
+  const shuffled = applyOptionOrderToQuestion(original, order);
+  assert.equal(shuffled.options[shuffled.correctIndex], 'ចម្លើយ ខ (ត្រូវ)');
+  // Original remains unchanged
+  assert.equal(original.correctIndex, 1);
+  assert.equal(original.options[0], 'ចម្លើយ ក');
+
+  // Non-shuffled buildSessionOptionOrders returns empty map & preserves original order
+  assert.deepEqual(buildSessionOptionOrders([original, SAMPLE_QUESTIONS[2]], false), {});
+  const orders = buildSessionOptionOrders([original, SAMPLE_QUESTIONS[2]], true, () => 0);
+  assert.ok(Array.isArray(orders['q_shuffle_1']));
+  assert.equal(orders['q3'], undefined);
+
+  const prepared = applySessionOptionOrders([original, SAMPLE_QUESTIONS[2]], orders);
+  assert.equal(prepared[0].options[prepared[0].correctIndex], 'ចម្លើយ ខ (ត្រូវ)');
+  assert.equal(prepared[1].type, 'essay');
+});
+
+test('saved session draft preserves shuffleOptions and optionOrders across JSON roundtrip', () => {
+  const saved = upsertSavedSession({}, {
+    mode: 'mcq',
+    questionIds: ['q1', 'q2'],
+    currentIndex: 0,
+    score: 10,
+    streak: 1,
+    selectedIdx: 2,
+    shuffleOptions: true,
+    optionOrders: { q1: [3, 1, 0, 2], q2: [2, 0, 3, 1] },
+    remainingSeconds: 600,
+    savedAtMs: 789,
+  });
+
+  const parsed = parseSavedSessionsMap(JSON.stringify(saved));
+  assert.equal(parsed.mcq?.shuffleOptions, true);
+  assert.deepEqual(parsed.mcq?.optionOrders, {
+    q1: [3, 1, 0, 2],
+    q2: [2, 0, 3, 1],
+  });
 });
 
 

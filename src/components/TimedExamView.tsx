@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Clock,
   FileClock,
+  ListOrdered,
   Play,
   Send,
   ShieldCheck,
+  Shuffle,
   Trash2,
   Trophy,
   XCircle,
@@ -23,6 +25,8 @@ import type {
   ToastKind,
 } from '../types/exam';
 import {
+  applySessionOptionOrders,
+  buildSessionOptionOrders,
   clampMinutes,
   filterQuestions,
   formatClock,
@@ -89,20 +93,39 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   const [minutesInput, setMinutesInput] = useState<string>('20');
   const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [shuffleOptions, setShuffleOptions] = useState<boolean>(false);
 
   // Exam session state
   const [examQuestions, setExamQuestions] = useState<Question[] | null>(null);
+  const [sessionShuffled, setSessionShuffled] = useState<boolean>(false);
+  const [sessionOptionOrders, setSessionOptionOrders] = useState<Record<string, number[]>>(
+    {}
+  );
   const [answers, setAnswers] = useState<Record<string, number | string | undefined>>(
     {}
   );
   const [result, setResult] = useState<ExamResultSummary | null>(null);
 
-  const latestRef = useRef({ examQuestions, answers, result });
-  latestRef.current = { examQuestions, answers, result };
+  const latestRef = useRef({
+    examQuestions,
+    sessionShuffled,
+    sessionOptionOrders,
+    answers,
+    result,
+  });
+  latestRef.current = {
+    examQuestions,
+    sessionShuffled,
+    sessionOptionOrders,
+    answers,
+    result,
+  };
 
   const exitImmediately = useCallback(() => {
     onStopAndHideTimer();
     setExamQuestions(null);
+    setSessionShuffled(false);
+    setSessionOptionOrders({});
     setAnswers({});
     setResult(null);
   }, [onStopAndHideTimer]);
@@ -125,6 +148,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           mode: 'exam',
           questionIds: cur.examQuestions.map((q) => q.id),
           answers: { ...cur.answers },
+          shuffleOptions: cur.sessionShuffled,
+          optionOrders: cur.sessionShuffled ? cur.sessionOptionOrders : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
           savedAtMs: Date.now(),
         };
@@ -210,8 +235,12 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       }
     }
 
+    const orders = buildSessionOptionOrders(chosen, shuffleOptions);
+    const prepared = applySessionOptionOrders(chosen, orders);
     onClearSavedDraft();
-    setExamQuestions(chosen);
+    setSessionShuffled(shuffleOptions);
+    setSessionOptionOrders(orders);
+    setExamQuestions(prepared);
     setAnswers({});
     setResult(null);
     onStartExamTimer(mins);
@@ -219,15 +248,21 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
 
   const handleResumeDraft = () => {
     if (!savedDraft) return;
-    const restored = resolveSavedQuestions(savedDraft.questionIds, questions);
-    if (restored.length === 0) {
+    const baseRestored = resolveSavedQuestions(savedDraft.questionIds, questions);
+    if (baseRestored.length === 0) {
       onClearSavedDraft();
       onNotify('សំណួរប្រឡងដែលបានរក្សាទុកមិនមាននៅក្នុងឃ្លាំងទៀតទេ', 'warning');
       return;
     }
+    const useShuffle = Boolean(savedDraft.shuffleOptions);
+    const orders = savedDraft.optionOrders || {};
+    const restored = applySessionOptionOrders(baseRestored, orders);
     const secs = Math.max(1, savedDraft.remainingSeconds);
     const mins = Math.max(1, Math.ceil(secs / 60));
     onClearSavedDraft();
+    setShuffleOptions(useShuffle);
+    setSessionShuffled(useShuffle);
+    setSessionOptionOrders(orders);
     setExamQuestions(restored);
     setAnswers(savedDraft.answers || {});
     setResult(null);
@@ -442,13 +477,21 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                   key={q.id}
                   className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
                 >
-                  <div className="flex items-center justify-between mb-2">
+                  <div className="flex items-center justify-between gap-2 mb-2">
                     <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
                       សំណួរទី {index + 1} • {q.subject}
                     </span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
-                      ពហុជ្រើសរើស
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {sessionShuffled && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
+                          <Shuffle className="w-3 h-3" />
+                          <span>ចម្រុះ</span>
+                        </span>
+                      )}
+                      <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
+                        ពហុជ្រើសរើស
+                      </span>
+                    </div>
                   </div>
                   <p className="font-bold text-base mb-4">{q.question}</p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -532,6 +575,12 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                   <Clock className="w-3.5 h-3.5" />
                   ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
                 </span>
+                {savedDraft.shuffleOptions && (
+                  <>
+                    <span>•</span>
+                    <span>ចម្រុះជម្រើស</span>
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -673,6 +722,42 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           />
         </div>
       </div>
+
+      {qtype !== 'essay' && (
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2 rounded-2xl bg-slate-100 dark:bg-slate-700/60">
+          <span className="text-xs font-bold text-slate-600 dark:text-slate-300 px-2">
+            ជម្រើសចម្លើយពហុជ្រើសរើស៖
+          </span>
+          <div className="grid grid-cols-2 gap-1.5 flex-1 sm:max-w-md">
+            <button
+              type="button"
+              onClick={() => setShuffleOptions(false)}
+              aria-pressed={!shuffleOptions}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                !shuffleOptions
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+              }`}
+            >
+              <ListOrdered className="w-3.5 h-3.5 shrink-0" />
+              <span>លំដាប់ដើម</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShuffleOptions(true)}
+              aria-pressed={shuffleOptions}
+              className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                shuffleOptions
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/60 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Shuffle className="w-3.5 h-3.5 shrink-0" />
+              <span>ចម្រុះជម្រើស</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       <QuestionPickerPanel
         mode={selectionMode}

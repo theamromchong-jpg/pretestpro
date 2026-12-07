@@ -158,6 +158,20 @@ export function resolveSavedQuestions(
     .filter((q): q is Question => Boolean(q));
 }
 
+function sanitizeOptionOrders(raw: unknown): Record<string, number[]> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const result: Record<string, number[]> = {};
+  let hasAny = false;
+  for (const [qId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(val) || val.length === 0) continue;
+    const nums = val.map((n) => Math.floor(Number(n)));
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) continue;
+    result[qId] = nums;
+    hasAny = true;
+  }
+  return hasAny ? result : undefined;
+}
+
 export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
   if (!raw) return {};
   try {
@@ -172,6 +186,7 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       Array.isArray(mcqRaw.questionIds) &&
       mcqRaw.questionIds.length > 0
     ) {
+      const optionOrders = sanitizeOptionOrders(mcqRaw.optionOrders);
       out.mcq = {
         mode: 'mcq',
         questionIds: mcqRaw.questionIds.map((id) => String(id)),
@@ -180,6 +195,10 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
         streak: Math.max(0, Math.floor(Number(mcqRaw.streak) || 0)),
         selectedIdx:
           typeof mcqRaw.selectedIdx === 'number' ? mcqRaw.selectedIdx : null,
+        ...(typeof mcqRaw.shuffleOptions === 'boolean'
+          ? { shuffleOptions: mcqRaw.shuffleOptions }
+          : {}),
+        ...(optionOrders ? { optionOrders } : {}),
         remainingSeconds: Math.max(1, Math.floor(Number(mcqRaw.remainingSeconds) || 900)),
         savedAtMs: Number(mcqRaw.savedAtMs) || Date.now(),
       };
@@ -219,11 +238,16 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       Array.isArray(examRaw.questionIds) &&
       examRaw.questionIds.length > 0
     ) {
+      const optionOrders = sanitizeOptionOrders(examRaw.optionOrders);
       out.exam = {
         mode: 'exam',
         questionIds: examRaw.questionIds.map((id) => String(id)),
         answers:
           examRaw.answers && typeof examRaw.answers === 'object' ? examRaw.answers : {},
+        ...(typeof examRaw.shuffleOptions === 'boolean'
+          ? { shuffleOptions: examRaw.shuffleOptions }
+          : {}),
+        ...(optionOrders ? { optionOrders } : {}),
         remainingSeconds: Math.max(1, Math.floor(Number(examRaw.remainingSeconds) || 1200)),
         savedAtMs: Number(examRaw.savedAtMs) || Date.now(),
       };
@@ -339,6 +363,71 @@ export function shuffleQuestions<T>(items: T[], rng: () => number = Math.random)
     [copy[i], copy[j]] = [copy[j], copy[i]];
   }
   return copy;
+}
+
+export function createShuffledOptionOrder(
+  optionCount: number,
+  rng: () => number = Math.random
+): number[] {
+  const indices = Array.from({ length: Math.max(0, optionCount) }, (_, idx) => idx);
+  return shuffleQuestions(indices, rng);
+}
+
+export function applyOptionOrderToQuestion(
+  question: Question,
+  order?: number[]
+): Question {
+  if (
+    question.type !== 'mcq' ||
+    !order ||
+    order.length !== question.options.length ||
+    question.options.length <= 1
+  ) {
+    return question;
+  }
+
+  const seen = new Set<number>();
+  for (const idx of order) {
+    if (!Number.isInteger(idx) || idx < 0 || idx >= question.options.length || seen.has(idx)) {
+      return question;
+    }
+    seen.add(idx);
+  }
+
+  const options = order.map((origIdx) => question.options[origIdx]);
+  const correctIndex =
+    question.correctIndex >= 0 && question.correctIndex < question.options.length
+      ? order.indexOf(question.correctIndex)
+      : question.correctIndex;
+
+  return {
+    ...question,
+    options,
+    correctIndex,
+  };
+}
+
+export function buildSessionOptionOrders(
+  questions: Question[],
+  shuffleOptions: boolean,
+  rng: () => number = Math.random
+): Record<string, number[]> {
+  if (!shuffleOptions) return {};
+  const orders: Record<string, number[]> = {};
+  for (const q of questions) {
+    if (q.type === 'mcq' && q.options.length > 1) {
+      orders[q.id] = createShuffledOptionOrder(q.options.length, rng);
+    }
+  }
+  return orders;
+}
+
+export function applySessionOptionOrders(
+  questions: Question[],
+  optionOrders?: Record<string, number[]>
+): Question[] {
+  if (!optionOrders) return questions;
+  return questions.map((q) => applyOptionOrderToQuestion(q, optionOrders[q.id]));
 }
 
 export interface FilterQuestionsOptions {
