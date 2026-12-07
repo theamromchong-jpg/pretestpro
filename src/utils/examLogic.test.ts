@@ -5,6 +5,7 @@ import {
   applySessionOptionOrders,
   buildAIPrompt,
   buildExcelExportRows,
+  buildReviewLaunchBatch,
   buildSessionOptionOrders,
   calculateAccuracy,
   calculateOverallProgress,
@@ -20,6 +21,7 @@ import {
   formatQuestionDateLabel,
   getUniqueSubjects,
   isDuplicateQuestion,
+  mergeShuffledMistakeOrder,
   moveQuestionsToSubject,
   parseAIQuestionsJson,
   parseExcelQuestionRows,
@@ -453,6 +455,44 @@ test('saved session draft preserves shuffleOptions and optionOrders across JSON 
     q1: [3, 1, 0, 2],
     q2: [2, 0, 3, 1],
   });
+});
+
+test('review mode helpers shuffle mistake cards stably and build shuffled MCQ/Pen launch batches', () => {
+  const items: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'r1', type: 'mcq', status: 'review' },
+    { ...SAMPLE_QUESTIONS[1], id: 'r2', type: 'mcq', status: 'review' },
+    { ...SAMPLE_QUESTIONS[2], id: 'r3', type: 'essay', status: 'review' },
+    { ...SAMPLE_QUESTIONS[0], id: 'l1', type: 'mcq', status: 'learned' },
+  ];
+
+  // Reverse order via deterministic rng () => 0
+  const reviewOnly = items.filter((q) => q.status === 'review');
+  const firstOrder = mergeShuffledMistakeOrder([], reviewOnly, () => 0);
+  assert.deepEqual(
+    firstOrder.map((q) => q.id),
+    ['r2', 'r3', 'r1']
+  );
+
+  // Removing one resolved card preserves relative order of remaining cards
+  const afterResolve = mergeShuffledMistakeOrder(
+    firstOrder.map((q) => q.id),
+    reviewOnly.filter((q) => q.id !== 'r3'),
+    () => 0
+  );
+  assert.deepEqual(
+    afterResolve.map((q) => q.id),
+    ['r2', 'r1']
+  );
+
+  const batch = buildReviewLaunchBatch(items, () => 0);
+  assert.deepEqual(
+    batch.mcqQuestions.map((q) => q.id),
+    ['r2', 'r1']
+  );
+  assert.deepEqual(
+    batch.penQuestions.map((q) => q.id),
+    ['r3']
+  );
 });
 
 

@@ -49,6 +49,7 @@ import type {
 import {
   SAVED_SESSIONS_STORAGE_KEY,
   buildExcelExportRows,
+  buildReviewLaunchBatch,
   moveQuestionsToSubject,
   parseSavedSessionsMap,
   removeSavedSession,
@@ -165,6 +166,7 @@ export default function App() {
   const [mcqOverride, setMcqOverride] = useState<{
     questions: Question[];
     token: number;
+    forceShuffleOptions?: boolean;
   } | null>(null);
   const [penOverride, setPenOverride] = useState<{
     questions: Question[];
@@ -910,7 +912,11 @@ export default function App() {
             onRetrySingle={(q) => {
               playSound('click');
               if (q.type === 'mcq') {
-                setMcqOverride({ questions: [q], token: Date.now() });
+                setMcqOverride({
+                  questions: [q],
+                  forceShuffleOptions: true,
+                  token: Date.now(),
+                });
                 setActiveTab('mcq');
               } else {
                 setPenOverride({ questions: [q], token: Date.now() });
@@ -919,17 +925,18 @@ export default function App() {
             }}
             onPracticeAllMistakes={() => {
               playSound('click');
-              const mcqMistakes = appData.questions.filter(
-                (q) => q.status === 'review' && q.type === 'mcq'
+              const { mcqQuestions, penQuestions } = buildReviewLaunchBatch(
+                appData.questions
               );
-              const penMistakes = appData.questions.filter(
-                (q) => q.status === 'review' && q.type === 'essay'
-              );
-              if (mcqMistakes.length > 0) {
-                setMcqOverride({ questions: mcqMistakes, token: Date.now() });
+              if (mcqQuestions.length > 0) {
+                setMcqOverride({
+                  questions: mcqQuestions,
+                  forceShuffleOptions: true,
+                  token: Date.now(),
+                });
                 setActiveTab('mcq');
-              } else if (penMistakes.length > 0) {
-                setPenOverride({ questions: penMistakes, token: Date.now() });
+              } else if (penQuestions.length > 0) {
+                setPenOverride({ questions: penQuestions, token: Date.now() });
                 setActiveTab('pen');
               }
             }}

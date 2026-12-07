@@ -680,9 +680,13 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           <select
             id="exam-status"
             value={statusFilter}
-            onChange={(e) =>
-              setStatusFilter(e.target.value as QuestionStatus | 'all')
-            }
+            onChange={(e) => {
+              const next = e.target.value as QuestionStatus | 'all';
+              setStatusFilter(next);
+              if (next === 'review') {
+                setShuffleOptions(true);
+              }
+            }}
             className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
           >
             <option value="all">គ្រប់សំណួរទាំងអស់</option>

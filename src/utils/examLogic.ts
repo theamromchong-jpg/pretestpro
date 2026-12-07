@@ -430,6 +430,43 @@ export function applySessionOptionOrders(
   return questions.map((q) => applyOptionOrderToQuestion(q, optionOrders[q.id]));
 }
 
+export function mergeShuffledMistakeOrder(
+  currentOrderIds: string[],
+  reviewQuestions: Question[],
+  rng: () => number = Math.random
+): Question[] {
+  const byId = new Map(reviewQuestions.map((q) => [q.id, q]));
+  const kept: Question[] = [];
+  const keptIds = new Set<string>();
+
+  for (const id of currentOrderIds) {
+    const found = byId.get(id);
+    if (found && !keptIds.has(id)) {
+      kept.push(found);
+      keptIds.add(id);
+    }
+  }
+
+  const incoming = reviewQuestions.filter((q) => !keptIds.has(q.id));
+  if (incoming.length === 0) return kept;
+  return [...kept, ...shuffleQuestions(incoming, rng)];
+}
+
+export function buildReviewLaunchBatch(
+  questions: Question[],
+  rng: () => number = Math.random
+): {
+  mcqQuestions: Question[];
+  penQuestions: Question[];
+} {
+  const mcqMistakes = questions.filter((q) => q.status === 'review' && q.type === 'mcq');
+  const penMistakes = questions.filter((q) => q.status === 'review' && q.type === 'essay');
+  return {
+    mcqQuestions: shuffleQuestions(mcqMistakes, rng),
+    penQuestions: shuffleQuestions(penMistakes, rng),
+  };
+}
+
 export interface FilterQuestionsOptions {
   type?: QuestionType | 'all';
   subject?: string;

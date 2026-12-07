@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
   CheckCircle,
   Play,
   RotateCw,
+  Shuffle,
 } from 'lucide-react';
 import type { Question } from '../types/exam';
+import { mergeShuffledMistakeOrder } from '../utils/examLogic';
 
 interface MistakesViewProps {
   questions: Question[];
@@ -21,7 +23,31 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
   onPracticeAllMistakes,
   onResolveMistake,
 }) => {
-  const mistakes = questions.filter((q) => q.status === 'review');
+  const reviewQuestions = useMemo(
+    () => questions.filter((q) => q.status === 'review'),
+    [questions]
+  );
+
+  const [orderedIds, setOrderedIds] = useState<string[]>(() =>
+    mergeShuffledMistakeOrder(
+      [],
+      questions.filter((q) => q.status === 'review')
+    ).map((q) => q.id)
+  );
+
+  useEffect(() => {
+    setOrderedIds((prev) =>
+      mergeShuffledMistakeOrder(prev, reviewQuestions).map((q) => q.id)
+    );
+  }, [reviewQuestions]);
+
+  const mistakes = useMemo(() => {
+    const byId = new Map(reviewQuestions.map((q) => [q.id, q]));
+    const resolved = orderedIds
+      .map((id) => byId.get(id))
+      .filter((q): q is Question => Boolean(q));
+    return resolved.length === reviewQuestions.length ? resolved : reviewQuestions;
+  }, [orderedIds, reviewQuestions]);
 
   return (
     <div className="space-y-6">
@@ -34,6 +60,10 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             ប្រមូលផ្តុំសំណួរដែលធ្លាប់ធ្វើខុស ឬមិនទាន់ស្ទាត់ ដើម្បីហាត់ធ្វើឡើងវិញឱ្យច្បាស់លាស់
           </p>
+          <span className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/30 px-2.5 py-1 rounded-lg">
+            <Shuffle className="w-3.5 h-3.5 shrink-0" />
+            <span>ចម្រុះសំណួរ និងជម្រើសចម្លើយ QCM ដោយស្វ័យប្រវត្តិ</span>
+          </span>
         </div>
 
         {mistakes.length > 0 && (

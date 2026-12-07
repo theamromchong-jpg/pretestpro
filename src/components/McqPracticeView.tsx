@@ -45,7 +45,11 @@ export interface ActiveMcqSessionHandle {
 interface McqPracticeViewProps {
   questions: Question[];
   categories: Category[];
-  overrideSession: { questions: Question[]; token: number } | null;
+  overrideSession: {
+    questions: Question[];
+    token: number;
+    forceShuffleOptions?: boolean;
+  } | null;
   onClearOverride: () => void;
   savedDraft?: SavedMcqSession;
   onClearSavedDraft: () => void;
@@ -167,13 +171,14 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     return true;
   });
 
-  // Launch custom MCQ session when coming from Mistakes Review
+  // Launch custom MCQ session when coming from Mistakes Review (auto-shuffles QCM options)
   useEffect(() => {
     if (!overrideSession || overrideSession.questions.length === 0) return;
     const mins = clampMinutes(minutesInput, 15, 180);
-    const orders = buildSessionOptionOrders(overrideSession.questions, shuffleOptions);
+    const shouldShuffleOpts = overrideSession.forceShuffleOptions ?? shuffleOptions;
+    const orders = buildSessionOptionOrders(overrideSession.questions, shouldShuffleOpts);
     const prepared = applySessionOptionOrders(overrideSession.questions, orders);
-    setSessionShuffled(shuffleOptions);
+    setSessionShuffled(shouldShuffleOpts);
     setSessionOptionOrders(orders);
     setSessionQuestions(prepared);
     setCurrentIndex(0);
@@ -406,9 +411,13 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
             <select
               id="mcq-status"
               value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as QuestionStatus | 'all')
-              }
+              onChange={(e) => {
+                const next = e.target.value as QuestionStatus | 'all';
+                setStatusFilter(next);
+                if (next === 'review') {
+                  setShuffleOptions(true);
+                }
+              }}
               className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
             >
               <option value="all">ទាំងអស់ (All)</option>
