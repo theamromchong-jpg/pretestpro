@@ -68,6 +68,7 @@ import { McqPracticeView, type ActiveMcqSessionHandle } from './components/McqPr
 import { PenPracticeView, type ActivePenSessionHandle } from './components/PenPracticeView';
 import { TimedExamView, type ActiveExamSessionHandle } from './components/TimedExamView';
 import { MistakesView } from './components/MistakesView';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuestionBankView } from './components/QuestionBankView';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
@@ -1285,6 +1286,8 @@ export default function App() {
           setToasts((prev) => prev.filter((t) => t.id !== id))
         }
       />
+
+      <OfflineIndicator />
     </div>
   );
 }
