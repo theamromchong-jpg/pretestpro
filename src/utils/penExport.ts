@@ -2,7 +2,8 @@ import { jsPDF } from 'jspdf';
 import { Document, ImageRun, Packer, PageBreak, Paragraph } from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
-import type { PaperStyle, Question } from '../types/exam';
+import type { PaperElement, PaperStyle, Question } from '../types/exam';
+import { getKhmerFontCss } from './paperElements';
 
 export type PenExportFormat = 'pdf' | 'docx' | 'pptx' | 'jpg' | 'png';
 export type PenExportScope = 'current' | 'selected' | 'all';
@@ -181,6 +182,43 @@ function drawPaperPattern(
 
     ctx.fillStyle = '#0f172a';
     ctx.fillRect(48, 0, 2, height);
+  } else if (paperStyle === 'paper-khmer-notebook') {
+    const marginX = 84;
+    const gridPitch = 40;
+    const subPitch = 10;
+
+    // 1. Minor horizontal sub-lines (right of magenta margin only)
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = subPitch; y < height; y += subPitch) {
+      if (y % gridPitch === 0) continue;
+      ctx.moveTo(marginX + 2, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+    }
+    ctx.stroke();
+
+    // 2. Vertical column lines (right of magenta margin)
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = marginX + 2 + gridPitch; x < width; x += gridPitch) {
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, height);
+    }
+    ctx.stroke();
+
+    // 3. Major horizontal lines (full width, including left margin)
+    ctx.beginPath();
+    for (let y = gridPitch; y < height; y += gridPitch) {
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(width, y + 0.5);
+    }
+    ctx.stroke();
+
+    // 4. Bold pink/magenta margin line
+    ctx.fillStyle = '#ec4899';
+    ctx.fillRect(marginX, 0, 2.5, height);
   }
   ctx.restore();
 }
@@ -226,12 +264,150 @@ async function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement | nul
   });
 }
 
+async function drawPaperElementsOnCtx(
+  ctx: CanvasRenderingContext2D,
+  elements: PaperElement[]
+): Promise<void> {
+  for (const el of elements) {
+    if (el.type === 'image') {
+      const img = await loadDataUrlImage(el.src);
+      if (img) {
+        ctx.save();
+        ctx.drawImage(img, el.x, el.y, el.width, el.height);
+        ctx.restore();
+      }
+      continue;
+    }
+
+    if (el.type === 'textbox') {
+      ctx.save();
+      if (el.boxed) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+        ctx.fillRect(el.x, el.y, el.width, el.height);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(el.x, el.y, el.width, el.height);
+      }
+
+      const fontCss = getKhmerFontCss(el.fontFamily);
+      const weight = el.bold ? 'bold ' : '';
+      const style = el.italic ? 'italic ' : '';
+      ctx.font = `${style}${weight}${el.fontSize}px ${fontCss}`;
+      ctx.fillStyle = el.color || '#0f172a';
+      ctx.textBaseline = 'top';
+
+      const padX = 8;
+      const padY = 6;
+      const maxTextW = Math.max(20, el.width - padX * 2);
+      const lineHeight = Math.round(el.fontSize * 1.45);
+      const rawParas = (el.text || '').split('\n');
+      const lines: string[] = [];
+
+      for (const para of rawParas) {
+        if (!para.trim()) {
+          lines.push('');
+          continue;
+        }
+        const words = para.split(/\s+/);
+        let cur = '';
+        for (const w of words) {
+          const cand = cur ? `${cur} ${w}` : w;
+          if (ctx.measureText(cand).width <= maxTextW) {
+            cur = cand;
+          } else {
+            if (cur) lines.push(cur);
+            cur = w;
+          }
+        }
+        if (cur) lines.push(cur);
+      }
+
+      ctx.beginPath();
+      ctx.rect(el.x, el.y, el.width, el.height);
+      ctx.clip();
+
+      lines.forEach((line, idx) => {
+        const ty = el.y + padY + idx * lineHeight;
+        let tx = el.x + padX;
+        if (el.align === 'center') {
+          ctx.textAlign = 'center';
+          tx = el.x + el.width / 2;
+        } else if (el.align === 'right') {
+          ctx.textAlign = 'right';
+          tx = el.x + el.width - padX;
+        } else {
+          ctx.textAlign = 'left';
+        }
+        ctx.fillText(line, tx, ty);
+
+        if (el.underline && line.length > 0) {
+          const metrics = ctx.measureText(line);
+          const uY = ty + el.fontSize + 2;
+          let uStart = tx;
+          if (el.align === 'center') uStart = tx - metrics.width / 2;
+          else if (el.align === 'right') uStart = tx - metrics.width;
+          ctx.beginPath();
+          ctx.strokeStyle = el.color || '#0f172a';
+          ctx.lineWidth = 1;
+          ctx.moveTo(uStart, uY);
+          ctx.lineTo(uStart + metrics.width, uY);
+          ctx.stroke();
+        }
+      });
+
+      ctx.restore();
+      continue;
+    }
+
+    if (el.type === 'table') {
+      ctx.save();
+      const fontCss = getKhmerFontCss(el.fontFamily);
+      const colW = el.width / Math.max(1, el.cols);
+      const baseRowH = Math.max(30, Math.round(el.fontSize * 1.9));
+      const totalH = baseRowH * el.rows;
+
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(el.x, el.y, el.width, totalH);
+
+      for (let r = 0; r < el.rows; r++) {
+        const ry = el.y + r * baseRowH;
+        if (el.headerRow && r === 0) {
+          ctx.fillStyle = '#f1f5f9';
+          ctx.fillRect(el.x, ry, el.width, baseRowH);
+        }
+        for (let c = 0; c < el.cols; c++) {
+          const cx = el.x + c * colW;
+          ctx.strokeStyle = '#64748b';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cx, ry, colW, baseRowH);
+
+          const cellText = el.cells[r]?.[c] ?? '';
+          if (cellText) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(cx + 4, ry + 2, colW - 8, baseRowH - 4);
+            ctx.clip();
+            ctx.fillStyle = el.color || '#0f172a';
+            ctx.font = `${el.headerRow && r === 0 ? 'bold ' : ''}${el.fontSize}px ${fontCss}`;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(cellText, cx + 6, ry + baseRowH / 2);
+            ctx.restore();
+          }
+        }
+      }
+      ctx.restore();
+    }
+  }
+}
+
 export async function renderPenSheetComposite(params: {
   meta: PenSheetMeta;
   logicalWidth: number;
   logicalHeight: number;
   sourceCanvas?: HTMLCanvasElement | null;
   sourceDataUrl?: string;
+  elements?: PaperElement[];
   paperStyle: PaperStyle;
   includePaperBackground: boolean;
   includeHeader: boolean;
@@ -243,11 +419,20 @@ export async function renderPenSheetComposite(params: {
     logicalHeight,
     sourceCanvas,
     sourceDataUrl,
+    elements,
     paperStyle,
     includePaperBackground,
     includeHeader,
     forceOpaqueBackground,
   } = params;
+
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // Ignore font readiness errors
+    }
+  }
 
   const w = Math.max(400, Math.round(logicalWidth));
   const h = Math.max(300, Math.round(logicalHeight));
@@ -305,6 +490,10 @@ export async function renderPenSheetComposite(params: {
   } else if (forceOpaqueBackground) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
+  }
+
+  if (elements && elements.length > 0) {
+    await drawPaperElementsOnCtx(ctx, elements);
   }
 
   if (sourceCanvas && sourceCanvas.width > 0 && sourceCanvas.height > 0) {

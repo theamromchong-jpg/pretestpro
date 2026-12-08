@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowLeft,
   ArrowUpRight,
+  Bold,
   BookmarkCheck,
   BookOpenCheck,
   ChevronLeft,
@@ -16,9 +20,12 @@ import {
   FilePlus2,
   Gauge,
   Highlighter,
+  ImagePlus,
+  Italic,
   Lock,
   Minus,
   MoreHorizontal,
+  MousePointer2,
   Pen,
   Pencil,
   PenTool,
@@ -28,9 +35,12 @@ import {
   Ruler,
   Spline,
   Square,
+  Table2,
   ThumbsUp,
   Trash2,
   Triangle,
+  Type,
+  Underline,
   Undo2,
   Unlock,
   ZoomIn,
@@ -39,7 +49,9 @@ import {
 import type {
   Category,
   GeoOverlayType,
+  KhmerFontId,
   OverlayState,
+  PaperElement,
   PaperStyle,
   PenToolType,
   Question,
@@ -76,6 +88,7 @@ import {
 } from '../utils/geometrySnap';
 import type { SoundEffect } from '../utils/sound';
 import { GeometryRulersOverlay } from './GeometryRulersOverlay';
+import { PaperElementsOverlay } from './PaperElementsOverlay';
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import {
@@ -84,6 +97,16 @@ import {
   filterSheetsByScope,
   renderPenSheetComposite,
 } from '../utils/penExport';
+import {
+  KHMER_FONT_OPTIONS,
+  createImageElement,
+  createTableElement,
+  createTextBoxElement,
+  getKhmerFontCss,
+  makePageElementsKey,
+  resizeTableGrid,
+  shiftPageElementsOnDelete,
+} from '../utils/paperElements';
 
 export interface ActivePenSessionHandle {
   mode: SessionMode;
@@ -240,7 +263,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   paperZoomRef.current = paperZoom;
   paperPanRef.current = paperPan;
 
-  // Drawing tool state
+  // Drawing tool & Keyboard/Table/Image element state
   const [tool, setTool] = useState<PenToolType>('pen');
   const [penColor, setPenColor] = useState<string>('#0f172a');
   const [penWidth, setPenWidth] = useState<number>(4);
@@ -248,6 +271,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
   const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
   const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
+  const [pageElements, setPageElements] = useState<Record<string, PaperElement[]>>({});
+  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [textFont, setTextFont] = useState<KhmerFontId>('khmer-battambang');
+  const [textSize, setTextSize] = useState<number>(16);
+  const [showTableMenu, setShowTableMenu] = useState<boolean>(false);
+  const [tableRowsInput, setTableRowsInput] = useState<number>(3);
+  const [tableColsInput, setTableColsInput] = useState<number>(3);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Interactive geometry overlays (scale locked to 1 for exact cm markings; length extendable)
   const [overlays, setOverlays] = useState<Record<GeoOverlayType, OverlayState>>({
@@ -495,6 +526,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageSnapshotsRef.current = {};
     loadedSheetKeyRef.current = null;
     setPageCounts({});
+    setPageElements({});
+    setSelectedElementId(null);
     setSessionQuestions(overrideSession.questions);
     setCurrentIndex(0);
     setActivePageIndex(0);
@@ -539,6 +572,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     resumedDrawingsRef.current = {};
     loadedSheetKeyRef.current = null;
     setPageCounts({});
+    setPageElements({});
+    setSelectedElementId(null);
     setSessionQuestions(chosen);
     setCurrentIndex(0);
     setActivePageIndex(0);
@@ -555,6 +590,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageCounts,
     activePageIndex,
     paperStyle,
+    pageElements,
   });
   latestPenRef.current = {
     sessionQuestions,
@@ -563,6 +599,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageCounts,
     activePageIndex,
     paperStyle,
+    pageElements,
   };
 
   const exitImmediately = useCallback(() => {
@@ -571,6 +608,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setSessionQuestions(null);
     setPageLocked(false);
     setShowExportModal(false);
+    setShowTableMenu(false);
+    setSelectedElementId(null);
     loadedSheetKeyRef.current = null;
     resumedDrawingsRef.current = {};
   }, [onStopAndHideTimer, onClearOverride]);
@@ -644,6 +683,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           activePageIndex: cur.activePageIndex,
           paperStyle: cur.paperStyle,
           pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
+          pageElements:
+            Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
           savedAtMs: Date.now(),
         };
@@ -673,6 +714,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     resumedDrawingsRef.current = savedDraft.pageDrawings || {};
     loadedSheetKeyRef.current = null;
     setPageCounts(savedDraft.pageCounts || {});
+    setPageElements(savedDraft.pageElements || {});
+    setSelectedElementId(null);
     setPaperStyle(savedDraft.paperStyle || 'paper-exam');
     setSessionQuestions(restored);
     setCurrentIndex(safeIdx);
@@ -708,6 +751,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       saveCurrentPageSnapshot(currentQ.id, activePageIndex);
     }
     setShowSolution(false);
+    setSelectedElementId(null);
+    setShowTableMenu(false);
     setCurrentIndex(nextIdx);
     setActivePageIndex(0);
   };
@@ -721,6 +766,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       return;
     }
     saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+    setSelectedElementId(null);
+    setShowTableMenu(false);
     setActivePageIndex(nextPageIdx);
   };
 
@@ -732,6 +779,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const currentTotal = pageCounts[currentQ.id] ?? 1;
     const nextTotal = currentTotal + 1;
     setPageCounts((prev) => ({ ...prev, [currentQ.id]: nextTotal }));
+    setSelectedElementId(null);
+    setShowTableMenu(false);
     setActivePageIndex(nextTotal - 1);
     onNotify(`បានបន្ថែមក្រដាសទំព័រទី ${nextTotal}`, 'success');
   };
@@ -753,6 +802,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
     }
     pageSnapshotsRef.current[currentQ.id] = shifted;
+    setPageElements((prev) =>
+      shiftPageElementsOnDelete(prev, currentQ.id, activePageIndex, currentTotal)
+    );
+    setSelectedElementId(null);
     const nextTotal = currentTotal - 1;
     const nextIdx = Math.min(activePageIndex, nextTotal - 1);
     setPageCounts((prev) => ({ ...prev, [currentQ.id]: nextTotal }));
@@ -845,6 +898,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
           const resumedUrl =
             resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
+          const sheetElements =
+            pageElements[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
 
           return renderPenSheetComposite({
             meta,
@@ -852,6 +907,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             logicalHeight,
             sourceCanvas: snapCanvas,
             sourceDataUrl: resumedUrl,
+            elements: sheetElements,
             paperStyle,
             includePaperBackground: req.includePaperBackground,
             includeHeader: req.includeHeader,
@@ -899,6 +955,156 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       onNotify('អនុញ្ញាតទាំងប៊ិក Stylus និងម្រាមដៃ', 'info');
     }
   };
+
+  const activeSheetKey = sessionQuestions?.[currentIndex]
+    ? makePageElementsKey(sessionQuestions[currentIndex].id, activePageIndex)
+    : '';
+
+  const currentSheetElements = useMemo(
+    () => (activeSheetKey ? pageElements[activeSheetKey] || [] : []),
+    [pageElements, activeSheetKey]
+  );
+
+  const selectedElement = useMemo(
+    () => currentSheetElements.find((el) => el.id === selectedElementId) || null,
+    [currentSheetElements, selectedElementId]
+  );
+
+  const appendElementToCurrentSheet = useCallback(
+    (element: PaperElement) => {
+      if (!activeSheetKey) return;
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: [...(prev[activeSheetKey] || []), element],
+      }));
+      setSelectedElementId(element.id);
+    },
+    [activeSheetKey]
+  );
+
+  const handleChangeElement = useCallback(
+    (updated: PaperElement) => {
+      if (!activeSheetKey) return;
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: (prev[activeSheetKey] || []).map((el) =>
+          el.id === updated.id ? updated : el
+        ),
+      }));
+    },
+    [activeSheetKey]
+  );
+
+  const handleDeleteElement = useCallback(
+    (id: string) => {
+      if (!activeSheetKey) return;
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: (prev[activeSheetKey] || []).filter((el) => el.id !== id),
+      }));
+      setSelectedElementId((prev) => (prev === id ? null : prev));
+    },
+    [activeSheetKey]
+  );
+
+  const handleAddTextBoxAt = useCallback(
+    (x: number, y: number) => {
+      const tb = createTextBoxElement({
+        x,
+        y,
+        fontFamily: textFont,
+        fontSize: textSize,
+        color: penColor,
+      });
+      appendElementToCurrentSheet(tb);
+      setTool('text');
+    },
+    [appendElementToCurrentSheet, textFont, textSize, penColor]
+  );
+
+  const handleQuickAddTextBox = () => {
+    const offset = (currentSheetElements.length % 5) * 24;
+    handleAddTextBoxAt(105 + offset, 52 + offset);
+  };
+
+  const handleInsertTable = (rows: number, cols: number) => {
+    const offset = (currentSheetElements.length % 4) * 24;
+    const tbl = createTableElement({
+      x: 105 + offset,
+      y: 64 + offset,
+      rows,
+      cols,
+      fontFamily: textFont,
+      fontSize: Math.max(13, Math.min(18, textSize)),
+      color: penColor,
+    });
+    appendElementToCurrentSheet(tbl);
+    setShowTableMenu(false);
+    setTool('select');
+    onNotify(`បានបន្ថែមតារាង ${rows}×${cols}`, 'success');
+  };
+
+  const insertImageFile = useCallback(
+    (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const src = typeof reader.result === 'string' ? reader.result : '';
+        if (!src) return;
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1600;
+          let finalSrc = src;
+          if (img.naturalWidth > maxDim || img.naturalHeight > maxDim) {
+            const ratio = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight);
+            const tmp = document.createElement('canvas');
+            tmp.width = Math.round(img.naturalWidth * ratio);
+            tmp.height = Math.round(img.naturalHeight * ratio);
+            const tCtx = tmp.getContext('2d');
+            if (tCtx) {
+              tCtx.drawImage(img, 0, 0, tmp.width, tmp.height);
+              finalSrc = tmp.toDataURL('image/png');
+            }
+          }
+          const offset = (currentSheetElements.length % 4) * 20;
+          const imgEl = createImageElement({
+            x: 110 + offset,
+            y: 50 + offset,
+            src: finalSrc,
+            naturalWidth: img.naturalWidth,
+            naturalHeight: img.naturalHeight,
+            maxInitialWidth: 340,
+          });
+          appendElementToCurrentSheet(imgEl);
+          setTool('select');
+          onNotify('បានបញ្ចូលរូបភាពទៅលើក្រដាស!', 'success');
+        };
+        img.src = src;
+      };
+      reader.readAsDataURL(file);
+    },
+    [appendElementToCurrentSheet, currentSheetElements.length, onNotify]
+  );
+
+  // Support Ctrl+V image paste directly onto the active writing sheet
+  useEffect(() => {
+    if (!sessionQuestions) return;
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            e.preventDefault();
+            insertImageFile(blob);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [sessionQuestions, insertImageFile]);
 
   const getPointerPosFromRect = (
     clientX: number,
@@ -1012,6 +1218,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (tool === 'text' || tool === 'select') return;
     if (e.pointerType === 'touch' && activeTouchesRef.current.size >= 2) return;
     if (palmRejection && e.pointerType === 'touch') return;
 
@@ -1670,6 +1877,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     { id: 'rect', title: 'ប្រអប់ចតុកោណ', icon: Square },
     { id: 'compass', title: 'ដែកឈានគូសរង្វង់ (Compass)', icon: Compass },
     { id: 'parabola', title: 'គូសប៉ារ៉ាបូល (Parabola)', label: '∪ ប៉ារ៉ាបូល' },
+    { id: 'text', title: 'សរសេរ Keyboard (TextBox)', icon: Type },
+    { id: 'select', title: 'ជ្រើស & រំកិល (TextBox/តារាង/រូបភាព)', icon: MousePointer2 },
   ];
 
   return (
@@ -1748,7 +1957,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             const active = tool === btn.id;
             return (
               <React.Fragment key={btn.id}>
-                {i === 3 && (
+                {(i === 3 || i === 9) && (
                   <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
                 )}
                 <button
@@ -1774,6 +1983,115 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </React.Fragment>
             );
           })}
+
+          {/* Quick Insert: TextBox, Table, Image */}
+          <button
+            type="button"
+            onClick={handleQuickAddTextBox}
+            title="បន្ថែមប្រអប់សរសេរ Keyboard (TextBox)"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 transition"
+          >
+            <Type className="w-3.5 h-3.5" />
+            <span>+ TextBox</span>
+          </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowTableMenu((prev) => !prev)}
+              aria-expanded={showTableMenu}
+              title="បញ្ចូលតារាង"
+              className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 transition"
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>+ តារាង</span>
+            </button>
+
+            {showTableMenu && (
+              <div className="absolute left-0 top-full mt-2 z-50 w-60 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl space-y-2.5">
+                <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  ជ្រើសទំហំតារាង
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    [2, 2],
+                    [3, 3],
+                    [4, 3],
+                    [5, 4],
+                  ].map(([r, c]) => (
+                    <button
+                      key={`${r}x${c}`}
+                      type="button"
+                      onClick={() => handleInsertTable(r, c)}
+                      className="py-1.5 rounded-lg bg-slate-100 hover:bg-purple-600 hover:text-white dark:bg-slate-700 text-xs font-bold tabular-nums transition"
+                    >
+                      {r}×{c}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-700">
+                  <label className="text-[11px] font-semibold">
+                    ជួរដេក
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={tableRowsInput}
+                      onChange={(e) =>
+                        setTableRowsInput(
+                          Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1))
+                        )
+                      }
+                      className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
+                    />
+                  </label>
+                  <label className="text-[11px] font-semibold">
+                    ជួរឈរ
+                    <input
+                      type="number"
+                      min={1}
+                      max={10}
+                      value={tableColsInput}
+                      onChange={(e) =>
+                        setTableColsInput(
+                          Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1))
+                        )
+                      }
+                      className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
+                    />
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleInsertTable(tableRowsInput, tableColsInput)}
+                  className="w-full py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition"
+                >
+                  បង្កើតតារាង ({tableRowsInput}×{tableColsInput})
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            title="បញ្ចូលរូបភាពពីឧបករណ៍ (ឬ Paste Ctrl+V)"
+            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 transition"
+          >
+            <ImagePlus className="w-3.5 h-3.5" />
+            <span>+ រូបភាព</span>
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) insertImageFile(file);
+              e.target.value = '';
+            }}
+          />
 
           <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
 
@@ -2052,6 +2370,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
           >
             <option value="paper-exam">ក្រដាសប្រឡងស្តង់ដា</option>
+            <option value="paper-khmer-notebook">ក្រឡាសៀវភៅ (បន្ទាត់មេ ៤ ជាន់)</option>
             <option value="paper-grid">ក្រឡាការ៉ូ</option>
             <option value="paper-lined">បន្ទាត់ផ្តេក</option>
             <option value="paper-dotted">ក្រឡាចំណុច</option>
@@ -2079,6 +2398,247 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Keyboard / Font / Element Formatting Bar */}
+      {(tool === 'text' || tool === 'select' || selectedElement !== null) && (
+        <div className="bg-indigo-50/90 dark:bg-slate-800/95 px-3 py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-2 shadow-xs">
+          <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+            {tool === 'text'
+              ? 'ចុចលើក្រដាសដើម្បីសរសេរ Keyboard៖'
+              : 'កំណែទម្រង់អក្សរ & ធាតុ៖'}
+          </span>
+
+          <select
+            aria-label="ពុម្ពអក្សរ"
+            value={
+              selectedElement &&
+              (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                ? selectedElement.fontFamily
+                : textFont
+            }
+            onChange={(e) => {
+              const nextFont = e.target.value as KhmerFontId;
+              setTextFont(nextFont);
+              if (
+                selectedElement &&
+                (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+              ) {
+                handleChangeElement({ ...selectedElement, fontFamily: nextFont });
+              }
+            }}
+            style={{
+              fontFamily: getKhmerFontCss(
+                selectedElement &&
+                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                  ? selectedElement.fontFamily
+                  : textFont
+              ),
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none"
+          >
+            {KHMER_FONT_OPTIONS.map((f) => (
+              <option key={f.id} value={f.id} style={{ fontFamily: f.cssFamily }}>
+                {f.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="ទំហំអក្សរ"
+            value={
+              selectedElement &&
+              (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                ? selectedElement.fontSize
+                : textSize
+            }
+            onChange={(e) => {
+              const nextSize = parseInt(e.target.value, 10) || 16;
+              setTextSize(nextSize);
+              if (
+                selectedElement &&
+                (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+              ) {
+                handleChangeElement({ ...selectedElement, fontSize: nextSize });
+              }
+            }}
+            className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none tabular-nums"
+          >
+            {[12, 14, 16, 18, 20, 24, 28, 36].map((sz) => (
+              <option key={sz} value={sz}>
+                {sz}px
+              </option>
+            ))}
+          </select>
+
+          {selectedElement?.type === 'textbox' && (
+            <>
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
+                <button
+                  type="button"
+                  aria-label="អក្សរដិត (Bold)"
+                  aria-pressed={selectedElement.bold}
+                  onClick={() =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      bold: !selectedElement.bold,
+                    })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.bold ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <Bold className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="អក្សរទ្រេត (Italic)"
+                  aria-pressed={selectedElement.italic}
+                  onClick={() =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      italic: !selectedElement.italic,
+                    })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.italic ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <Italic className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="គូសបន្ទាត់ពីក្រោម (Underline)"
+                  aria-pressed={selectedElement.underline}
+                  onClick={() =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      underline: !selectedElement.underline,
+                    })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.underline ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <Underline className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
+                <button
+                  type="button"
+                  aria-label="តម្រឹមឆ្វេង"
+                  onClick={() =>
+                    handleChangeElement({ ...selectedElement, align: 'left' })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.align === 'left' ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <AlignLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="តម្រឹមកណ្តាល"
+                  onClick={() =>
+                    handleChangeElement({ ...selectedElement, align: 'center' })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.align === 'center' ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <AlignCenter className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="តម្រឹមស្តាំ"
+                  onClick={() =>
+                    handleChangeElement({ ...selectedElement, align: 'right' })
+                  }
+                  className={`p-1.5 rounded-lg ${
+                    selectedElement.align === 'right' ? 'bg-indigo-600 text-white' : ''
+                  }`}
+                >
+                  <AlignRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  handleChangeElement({
+                    ...selectedElement,
+                    boxed: !selectedElement.boxed,
+                  })
+                }
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                  selectedElement.boxed
+                    ? 'bg-white dark:bg-slate-700 border-indigo-400 text-indigo-700 dark:text-indigo-200'
+                    : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {selectedElement.boxed ? 'ផ្ទៃប្រអប់៖ បើក' : 'ផ្ទៃប្រអប់៖ ថ្លា'}
+              </button>
+            </>
+          )}
+
+          {selectedElement &&
+            (selectedElement.type === 'textbox' || selectedElement.type === 'table') && (
+              <input
+                type="color"
+                aria-label="ពណ៌អក្សរ"
+                value={selectedElement.color}
+                onChange={(e) =>
+                  handleChangeElement({ ...selectedElement, color: e.target.value })
+                }
+                className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0"
+              />
+            )}
+
+          {selectedElement?.type === 'table' && (
+            <button
+              type="button"
+              onClick={() =>
+                handleChangeElement({
+                  ...selectedElement,
+                  headerRow: !selectedElement.headerRow,
+                })
+              }
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                selectedElement.headerRow
+                  ? 'bg-indigo-600 text-white border-indigo-600'
+                  : 'bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600'
+              }`}
+            >
+              ក្បាលតារាង
+            </button>
+          )}
+
+          {selectedElement && (
+            <button
+              type="button"
+              onClick={() => handleDeleteElement(selectedElement.id)}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>លុប</span>
+            </button>
+          )}
+
+          {(tool === 'text' || tool === 'select') && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('pen');
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 ml-auto"
+            >
+              <Pen className="w-3.5 h-3.5" />
+              <span>ត្រឡប់ទៅគូសប៊ិក</span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Zoomable HiDPI Paper Viewport with Interactive Geometry Tools Overlay */}
       <div
@@ -2128,7 +2688,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onPointerCancel={handleCanvasPointerUp}
             onLostPointerCapture={handleCanvasPointerUp}
             style={{ touchAction: 'none' }}
-            className="drawing-surface w-full h-full block"
+            className="drawing-surface relative z-20 w-full h-full block"
+          />
+
+          <PaperElementsOverlay
+            elements={currentSheetElements}
+            interactive={tool === 'text' || tool === 'select'}
+            addTextOnClick={tool === 'text'}
+            selectedId={selectedElementId}
+            paperZoom={paperZoom}
+            onSelect={setSelectedElementId}
+            onAddTextBoxAt={handleAddTextBoxAt}
+            onChangeElement={handleChangeElement}
+            onDeleteElement={handleDeleteElement}
           />
 
           <GeometryRulersOverlay

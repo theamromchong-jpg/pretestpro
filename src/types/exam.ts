@@ -39,6 +39,7 @@ export type ThemeMode = 'light' | 'dark';
 
 export type PaperStyle =
   | 'paper-exam'
+  | 'paper-khmer-notebook'
   | 'paper-grid'
   | 'paper-lined'
   | 'paper-dotted'
@@ -54,7 +55,65 @@ export type PenToolType =
   | 'rect'
   | 'compass'
   | 'parabola'
-  | 'eraser';
+  | 'eraser'
+  | 'text'
+  | 'select';
+
+export type KhmerFontId =
+  | 'khmer-muollight'
+  | 'khmer-battambang'
+  | 'khmer-siemreap'
+  | 'openschool'
+  | 'kantumruy';
+
+export interface PaperTextBoxElement {
+  id: string;
+  type: 'textbox';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  fontFamily: KhmerFontId;
+  fontSize: number;
+  color: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  align: 'left' | 'center' | 'right';
+  boxed: boolean;
+}
+
+export interface PaperTableElement {
+  id: string;
+  type: 'table';
+  x: number;
+  y: number;
+  width: number;
+  rows: number;
+  cols: number;
+  cells: string[][];
+  fontFamily: KhmerFontId;
+  fontSize: number;
+  color: string;
+  headerRow: boolean;
+}
+
+export interface PaperImageElement {
+  id: string;
+  type: 'image';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  src: string;
+  aspectRatio: number;
+}
+
+export type PaperElement =
+  | PaperTextBoxElement
+  | PaperTableElement
+  | PaperImageElement;
 
 export type GeoOverlayType = 'ruler' | 'setsquare' | 'protractor' | 'frenchcurve';
 
@@ -180,6 +239,7 @@ export interface SavedPenSession {
   activePageIndex: number;
   paperStyle: PaperStyle;
   pageDrawings?: Record<string, Record<number, string>>;
+  pageElements?: Record<string, PaperElement[]>;
   remainingSeconds: number;
   savedAtMs: number;
 }

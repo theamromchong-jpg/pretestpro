@@ -79,6 +79,28 @@
   background-position: 0 0, 0 28px;
 }
 
+.paper-khmer-notebook {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 86.5px, transparent 86.5px),
+    linear-gradient(to bottom, #64748b 1px, transparent 1px),
+    linear-gradient(to right, #ffffff 84px, transparent 84px),
+    linear-gradient(to right, #64748b 1px, transparent 1px),
+    linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 40px,
+    100% 100%,
+    40px 100%,
+    100% 10px;
+  background-position:
+    0 0,
+    0 0,
+    0 0,
+    86px 0,
+    0 0;
+}
+
 /* Dark Mode Canvas Paper */
 .dark .paper-blank {
   background-color: #1e293b;
@@ -111,6 +133,28 @@
     linear-gradient(to bottom, #334155 1px, transparent 1px);
   background-size: 100% 100%, 100% 30px;
   background-position: 0 0, 0 28px;
+}
+
+.dark .paper-khmer-notebook {
+  background-color: #1e293b;
+  background-image:
+    linear-gradient(to right, transparent 84px, #f472b6 84px, #f472b6 86.5px, transparent 86.5px),
+    linear-gradient(to bottom, #64748b 1px, transparent 1px),
+    linear-gradient(to right, #1e293b 84px, transparent 84px),
+    linear-gradient(to right, #475569 1px, transparent 1px),
+    linear-gradient(to bottom, #334155 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 40px,
+    100% 100%,
+    40px 100%,
+    100% 10px;
+  background-position:
+    0 0,
+    0 0,
+    0 0,
+    86px 0,
+    0 0;
 }
 
 /* Prevent touch scrolling on canvas */
