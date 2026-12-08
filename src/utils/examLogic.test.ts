@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  NO_LESSON_FILTER_KEY,
   applyOptionOrderToQuestion,
   applySessionOptionOrders,
+  assignQuestionsToCategory,
   buildAIPrompt,
   buildExcelExportRows,
   buildReviewLaunchBatch,
@@ -16,9 +18,11 @@ import {
   createShuffledOptionOrder,
   evaluateMathExpression,
   evaluateMathFunc,
+  filterCandidateQuestionsForCategory,
   filterQuestions,
   formatClock,
   formatQuestionDateLabel,
+  getAvailableLessonOptions,
   getUniqueSubjects,
   isDuplicateQuestion,
   mergeShuffledMistakeOrder,
@@ -493,6 +497,55 @@ test('review mode helpers shuffle mistake cards stably and build shuffled MCQ/Pe
     batch.penQuestions.map((q) => q.id),
     ['r3']
   );
+});
+
+test('category candidate filtering by subject/lesson and batch assignment work reliably', () => {
+  const pool: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'p1', subject: 'គណិតវិទ្យា', lesson: 'លីមីត', categoryId: 'cat_2' },
+    { ...SAMPLE_QUESTIONS[1], id: 'p2', subject: 'គណិតវិទ្យា', lesson: 'ដេរីវេ', categoryId: 'cat_2' },
+    { ...SAMPLE_QUESTIONS[2], id: 'p3', subject: 'រូបវិទ្យា', lesson: undefined, categoryId: 'cat_2' },
+    { ...SAMPLE_QUESTIONS[0], id: 'p4', subject: 'គណិតវិទ្យា', lesson: 'លីមីត', categoryId: 'cat_1' },
+  ];
+
+  // Excludes questions already in cat_1
+  const allCandidates = filterCandidateQuestionsForCategory(pool, 'cat_1', 'all', 'all');
+  assert.deepEqual(
+    allCandidates.map((q) => q.id),
+    ['p1', 'p2', 'p3']
+  );
+
+  // Lesson options scoped by subject
+  const mathLessons = getAvailableLessonOptions(allCandidates, 'គណិតវិទ្យា');
+  assert.deepEqual(mathLessons.lessons, ['ដេរីវេ', 'លីមីត']);
+  assert.equal(mathLessons.hasWithoutLesson, false);
+
+  const physLessons = getAvailableLessonOptions(allCandidates, 'រូបវិទ្យា');
+  assert.deepEqual(physLessons.lessons, []);
+  assert.equal(physLessons.hasWithoutLesson, true);
+
+  // Filter by subject + lesson
+  assert.deepEqual(
+    filterCandidateQuestionsForCategory(pool, 'cat_1', 'គណិតវិទ្យា', 'លីមីត').map((q) => q.id),
+    ['p1']
+  );
+  assert.deepEqual(
+    filterCandidateQuestionsForCategory(pool, 'cat_1', 'រូបវិទ្យា', NO_LESSON_FILTER_KEY).map((q) => q.id),
+    ['p3']
+  );
+
+  // Batch assign selected questions into cat_1, respecting permissions
+  const assigned = assignQuestionsToCategory(
+    pool,
+    ['p1', 'p3'],
+    'cat_1',
+    (q) => q.id !== 'p3',
+    99999
+  );
+  assert.equal(assigned.updatedQuestions.length, 1);
+  assert.equal(assigned.updatedQuestions[0].id, 'p1');
+  assert.equal(assigned.updatedQuestions[0].categoryId, 'cat_1');
+  assert.equal(assigned.updatedQuestions[0].updatedAtMs, 99999);
+  assert.equal(assigned.skippedCount, 1);
 });
 
 

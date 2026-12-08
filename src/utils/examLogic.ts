@@ -356,6 +356,94 @@ export function moveQuestionsToSubject(
   return { questions: nextQuestions, updatedQuestions, skippedCount };
 }
 
+export const NO_LESSON_FILTER_KEY = '__no_lesson__';
+
+export function getAvailableLessonOptions(
+  questions: Question[],
+  subjectFilter: string
+): { lessons: string[]; hasWithoutLesson: boolean } {
+  const lessonSet = new Set<string>();
+  let hasWithoutLesson = false;
+
+  for (const q of questions) {
+    if (subjectFilter !== 'all' && q.subject.trim() !== subjectFilter) continue;
+    const lesson = (q.lesson || '').trim();
+    if (lesson) {
+      lessonSet.add(lesson);
+    } else {
+      hasWithoutLesson = true;
+    }
+  }
+
+  return {
+    lessons: Array.from(lessonSet).sort((a, b) =>
+      a.localeCompare(b, ['km', 'en'], { sensitivity: 'base' })
+    ),
+    hasWithoutLesson,
+  };
+}
+
+export function filterCandidateQuestionsForCategory(
+  questions: Question[],
+  targetCategoryId: string,
+  subjectFilter: string,
+  lessonFilter: string,
+  canModify: (q: Question) => boolean = () => true
+): Question[] {
+  return questions.filter((q) => {
+    if (q.categoryId === targetCategoryId) return false;
+    if (!canModify(q)) return false;
+    if (subjectFilter !== 'all' && q.subject.trim() !== subjectFilter) return false;
+    const lesson = (q.lesson || '').trim();
+    if (lessonFilter === NO_LESSON_FILTER_KEY) {
+      return lesson === '';
+    }
+    if (lessonFilter !== 'all' && lesson !== lessonFilter) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function assignQuestionsToCategory(
+  questions: Question[],
+  questionIds: string[],
+  targetCategoryId: string,
+  canModify: (q: Question) => boolean = () => true,
+  nowMs: number = Date.now()
+): {
+  questions: Question[];
+  updatedQuestions: Question[];
+  skippedCount: number;
+} {
+  const targetId = targetCategoryId.trim();
+  const selectedSet = new Set(questionIds);
+  if (!targetId || selectedSet.size === 0) {
+    return { questions, updatedQuestions: [], skippedCount: 0 };
+  }
+
+  const updatedQuestions: Question[] = [];
+  let skippedCount = 0;
+
+  const nextQuestions = questions.map((q) => {
+    if (!selectedSet.has(q.id)) return q;
+    if (!canModify(q)) {
+      skippedCount += 1;
+      return q;
+    }
+    if (q.categoryId === targetId) return q;
+    const updated: Question = {
+      ...q,
+      categoryId: targetId,
+      updatedAtMs: nowMs,
+    };
+    updatedQuestions.push(updated);
+    return updated;
+  });
+
+  return { questions: nextQuestions, updatedQuestions, skippedCount };
+}
+
 export function shuffleQuestions<T>(items: T[], rng: () => number = Math.random): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i -= 1) {

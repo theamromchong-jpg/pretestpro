@@ -5,6 +5,7 @@ import { DEFAULT_CATEGORIES, DEFAULT_QUESTIONS } from './data/defaultQuestions';
 import {
   adminUpdateUserAccess,
   auth,
+  batchAssignCategoryInFirestore,
   batchImportToFirestore,
   batchRenameSubjectInFirestore,
   createCategoryInFirestore,
@@ -48,6 +49,7 @@ import type {
 } from './types/exam';
 import {
   SAVED_SESSIONS_STORAGE_KEY,
+  assignQuestionsToCategory,
   buildExcelExportRows,
   buildReviewLaunchBatch,
   moveQuestionsToSubject,
@@ -1235,6 +1237,74 @@ export default function App() {
                   const cat = appData.categories.find((c) => c.id === lq.categoryId);
                   const ensureCat =
                     cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+                  void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
+                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  });
+                }
+              }
+            }}
+            onAssignQuestionsToCategory={(questionIds, targetCategoryId) => {
+              const canModifyFn = (q: Question) =>
+                isAdmin || !q.createdBy || q.createdBy === uid;
+              const result = assignQuestionsToCategory(
+                appData.questions,
+                questionIds,
+                targetCategoryId,
+                canModifyFn
+              );
+              if (result.updatedQuestions.length === 0) {
+                if (result.skippedCount > 0) {
+                  notify(
+                    'អាចបញ្ចូលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+                    'warning'
+                  );
+                }
+                return;
+              }
+              setAppData((prev) => ({
+                ...prev,
+                questions: assignQuestionsToCategory(
+                  prev.questions,
+                  questionIds,
+                  targetCategoryId,
+                  canModifyFn
+                ).questions,
+              }));
+              playSound('correct');
+              const targetCatName =
+                appData.categories.find((c) => c.id === targetCategoryId)?.name ||
+                'វិញ្ញាសា';
+              const suffix =
+                result.skippedCount > 0
+                  ? ` (រំលង ${result.skippedCount} សំណួររបស់អ្នកដទៃ)`
+                  : '';
+              notify(
+                `បានបញ្ចូលសំណួរចំនួន ${result.updatedQuestions.length} ទៅក្នុងវិញ្ញាសា "${targetCatName}"${suffix}`,
+                'success'
+              );
+              if (uid && hasBankAccess) {
+                const cloudUpdated = result.updatedQuestions.filter((q) =>
+                  cloudQuestionIdSet.has(q.id)
+                );
+                const localUpdated = result.updatedQuestions.filter(
+                  (q) => !cloudQuestionIdSet.has(q.id)
+                );
+                if (cloudUpdated.length > 0) {
+                  void batchAssignCategoryInFirestore(
+                    cloudUpdated,
+                    targetCategoryId
+                  ).catch((err) => {
+                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  });
+                }
+                const targetCat = appData.categories.find(
+                  (c) => c.id === targetCategoryId
+                );
+                const ensureCat =
+                  targetCat && !cloudCatIdSet.has(targetCat.id)
+                    ? targetCat
+                    : undefined;
+                for (const lq of localUpdated) {
                   void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
                     setAsyncError(err instanceof Error ? err : new Error(String(err)));
                   });
