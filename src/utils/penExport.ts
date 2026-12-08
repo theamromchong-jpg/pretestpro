@@ -1,9 +1,9 @@
 import { jsPDF } from 'jspdf';
-import { Document, ImageRun, Packer, PageBreak, Paragraph } from 'docx';
+import { Document, ImageRun, Packer, PageBreak, PageOrientation, Paragraph } from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import type { PaperElement, PaperStyle, Question } from '../types/exam';
-import { getKhmerFontCss } from './paperElements';
+import { getKhmerFontCss, wrapCanvasTextLines } from './paperElements';
 
 export type PenExportFormat = 'pdf' | 'docx' | 'pptx' | 'jpg' | 'png';
 export type PenExportScope = 'current' | 'selected' | 'all';
@@ -300,27 +300,11 @@ async function drawPaperElementsOnCtx(
       const padY = 6;
       const maxTextW = Math.max(20, el.width - padX * 2);
       const lineHeight = Math.round(el.fontSize * 1.45);
-      const rawParas = (el.text || '').split('\n');
-      const lines: string[] = [];
-
-      for (const para of rawParas) {
-        if (!para.trim()) {
-          lines.push('');
-          continue;
-        }
-        const words = para.split(/\s+/);
-        let cur = '';
-        for (const w of words) {
-          const cand = cur ? `${cur} ${w}` : w;
-          if (ctx.measureText(cand).width <= maxTextW) {
-            cur = cand;
-          } else {
-            if (cur) lines.push(cur);
-            cur = w;
-          }
-        }
-        if (cur) lines.push(cur);
-      }
+      const lines = wrapCanvasTextLines(
+        (candidate) => ctx.measureText(candidate).width,
+        el.text || '',
+        maxTextW
+      );
 
       ctx.beginPath();
       ctx.rect(el.x, el.y, el.width, el.height);
@@ -582,9 +566,14 @@ export async function exportRenderedSheets(params: {
   }
 
   if (format === 'docx') {
+    const first = sheets[0];
+    const isLandscape = first.width > first.height;
+    const maxBoxW = isLandscape ? 780 : 540;
+    const maxBoxH = isLandscape ? 510 : 760;
+
     const children: Paragraph[] = [];
     sheets.forEach((sheet, idx) => {
-      const box = computeContainedImageRect(sheet.width, sheet.height, 600, 780);
+      const box = computeContainedImageRect(sheet.width, sheet.height, maxBoxW, maxBoxH);
       const imageBytes = base64ToUint8Array(sheet.pngDataUrl);
 
       if (idx > 0) {
@@ -611,6 +600,9 @@ export async function exportRenderedSheets(params: {
         {
           properties: {
             page: {
+              size: isLandscape
+                ? { width: 16838, height: 11906, orientation: PageOrientation.LANDSCAPE }
+                : { width: 11906, height: 16838, orientation: PageOrientation.PORTRAIT },
               margin: { top: 480, right: 480, bottom: 480, left: 480 },
             },
           },

@@ -281,6 +281,12 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
             : {},
         activePageIndex: Math.max(0, Math.floor(Number(penRaw.activePageIndex) || 0)),
         paperStyle: penRaw.paperStyle || 'paper-exam',
+        paperSize:
+          penRaw.paperSize === 'a4-portrait' ||
+          penRaw.paperSize === 'a4-landscape' ||
+          penRaw.paperSize === 'screen'
+            ? penRaw.paperSize
+            : undefined,
         pageDrawings:
           penRaw.pageDrawings && typeof penRaw.pageDrawings === 'object'
             ? penRaw.pageDrawings

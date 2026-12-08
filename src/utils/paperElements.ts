@@ -46,6 +46,108 @@ export const KHMER_FONT_OPTIONS: KhmerFontOption[] = [
   },
 ];
 
+export const MIN_FONT_SIZE = 8;
+export const MAX_FONT_SIZE = 160;
+export const FONT_SIZE_PRESETS = [10, 12, 14, 16, 18, 20, 24, 28, 36, 48, 64, 72, 96, 120] as const;
+
+export function clampFontSize(raw: number): number {
+  if (!Number.isFinite(raw)) return 16;
+  return Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, Math.round(raw)));
+}
+
+export function computeScaledTextBoxDimensions(
+  tb: PaperTextBoxElement,
+  nextFontSize: number,
+  maxPaperWidth: number = 1120
+): { width: number; height: number } {
+  const safeSize = clampFontSize(nextFontSize);
+  const availableW = Math.max(180, Math.round(maxPaperWidth - tb.x - 16));
+  const rawParas = (tb.text || '').split('\n');
+  const longestParaLen = rawParas.reduce((m, p) => Math.max(m, p.length), 0);
+
+  let nextWidth = tb.width;
+  if (safeSize > tb.fontSize) {
+    const scaleRatio = safeSize / Math.max(12, tb.fontSize);
+    const estimatedTextWidth = longestParaLen > 0 ? Math.round(longestParaLen * safeSize * 0.65 + 32) : 0;
+    const scaledWidth = Math.round(tb.width * Math.min(2.2, scaleRatio));
+    nextWidth = Math.min(availableW, Math.max(tb.width, Math.max(scaledWidth, estimatedTextWidth)));
+  }
+
+  const charsPerLine = Math.max(4, Math.floor((nextWidth - 16) / (safeSize * 0.62)));
+  const totalLines = rawParas.reduce(
+    (sum, p) => sum + Math.max(1, Math.ceil(Math.max(1, p.length) / charsPerLine)),
+    0
+  );
+  const lineH = Math.round(safeSize * 1.5);
+  const minHeight = Math.max(44, totalLines * lineH + 20, Math.round(safeSize * 2.1) + 16);
+
+  return {
+    width: Math.max(120, nextWidth),
+    height: Math.max(tb.height, minHeight),
+  };
+}
+
+function segmentGraphemes(text: string): string[] {
+  if (typeof Intl !== 'undefined' && 'Segmenter' in Intl) {
+    const seg = new Intl.Segmenter('km', { granularity: 'grapheme' });
+    return Array.from(seg.segment(text), (s) => s.segment);
+  }
+  return Array.from(text);
+}
+
+export function wrapCanvasTextLines(
+  measureFn: (candidate: string) => number,
+  text: string,
+  maxWidth: number
+): string[] {
+  const safeMaxW = Math.max(20, maxWidth);
+  const rawParas = (text || '').split('\n');
+  const lines: string[] = [];
+
+  for (const para of rawParas) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let cur = '';
+
+    const pushWrappedWord = (word: string) => {
+      if (measureFn(word) <= safeMaxW) {
+        cur = word;
+        return;
+      }
+      const graphemes = segmentGraphemes(word);
+      let chunk = '';
+      for (const g of graphemes) {
+        const nextChunk = chunk + g;
+        if (chunk && measureFn(nextChunk) > safeMaxW) {
+          lines.push(chunk);
+          chunk = g;
+        } else {
+          chunk = nextChunk;
+        }
+      }
+      cur = chunk;
+    };
+
+    for (const w of words) {
+      if (!w) continue;
+      const cand = cur ? `${cur} ${w}` : w;
+      if (measureFn(cand) <= safeMaxW) {
+        cur = cand;
+      } else {
+        if (cur) lines.push(cur);
+        cur = '';
+        pushWrappedWord(w);
+      }
+    }
+    if (cur) lines.push(cur);
+  }
+
+  return lines;
+}
+
 export function getKhmerFontCss(fontId: KhmerFontId): string {
   const found = KHMER_FONT_OPTIONS.find((f) => f.id === fontId);
   return found ? found.cssFamily : KHMER_FONT_OPTIONS[0].cssFamily;
@@ -70,16 +172,18 @@ export function createTextBoxElement(params: {
   text?: string;
   boxed?: boolean;
 }): PaperTextBoxElement {
+  const safeSize = clampFontSize(params.fontSize ?? 16);
+  const minAutoHeight = Math.max(44, Math.round(safeSize * 2.1) + 16);
   return {
     id: createElementId('tb'),
     type: 'textbox',
     x: Math.max(8, Math.round(params.x)),
     y: Math.max(8, Math.round(params.y)),
-    width: Math.max(120, Math.round(params.width ?? 260)),
-    height: Math.max(44, Math.round(params.height ?? 76)),
+    width: Math.max(120, Math.round(params.width ?? Math.max(260, safeSize * 7))),
+    height: Math.max(minAutoHeight, Math.round(params.height ?? 76)),
     text: params.text ?? '',
     fontFamily: params.fontFamily ?? 'khmer-battambang',
-    fontSize: params.fontSize ?? 16,
+    fontSize: safeSize,
     color: params.color ?? '#0f172a',
     bold: false,
     italic: false,
@@ -102,6 +206,7 @@ export function createTableElement(params: {
 }): PaperTableElement {
   const safeRows = Math.max(1, Math.min(12, Math.round(params.rows)));
   const safeCols = Math.max(1, Math.min(10, Math.round(params.cols)));
+  const safeSize = Math.min(72, clampFontSize(params.fontSize ?? 14));
   const cells = Array.from({ length: safeRows }, () =>
     Array.from({ length: safeCols }, () => '')
   );
@@ -110,12 +215,12 @@ export function createTableElement(params: {
     type: 'table',
     x: Math.max(8, Math.round(params.x)),
     y: Math.max(8, Math.round(params.y)),
-    width: Math.max(180, Math.round(params.width ?? Math.min(520, Math.max(240, safeCols * 110)))),
+    width: Math.max(180, Math.round(params.width ?? Math.min(580, Math.max(260, safeCols * 120)))),
     rows: safeRows,
     cols: safeCols,
     cells,
     fontFamily: params.fontFamily ?? 'khmer-battambang',
-    fontSize: params.fontSize ?? 14,
+    fontSize: safeSize,
     color: params.color ?? '#0f172a',
     headerRow: params.headerRow ?? true,
   };

@@ -45,6 +45,10 @@ export type PaperStyle =
   | 'paper-dotted'
   | 'paper-blank';
 
+export type PaperSizeMode = 'screen' | 'a4-portrait' | 'a4-landscape';
+
+export type SlideshowTransition = 'fade' | 'slide' | 'zoom' | 'flip' | 'push' | 'none';
+
 export type PenToolType =
   | 'pen'
   | 'pencil'
@@ -238,6 +242,7 @@ export interface SavedPenSession {
   pageCounts: Record<string, number>;
   activePageIndex: number;
   paperStyle: PaperStyle;
+  paperSize?: PaperSizeMode;
   pageDrawings?: Record<string, Record<number, string>>;
   pageElements?: Record<string, PaperElement[]>;
   remainingSeconds: number;

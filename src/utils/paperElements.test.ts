@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   KHMER_FONT_OPTIONS,
+  clampFontSize,
+  computeScaledTextBoxDimensions,
   createImageElement,
   createTableElement,
   createTextBoxElement,
@@ -10,7 +12,46 @@ import {
   resizeTableGrid,
   shiftPageElementsOnDelete,
   updateTableCellText,
+  wrapCanvasTextLines,
 } from './paperElements';
+
+test('clampFontSize supports wide custom range 8px..160px', () => {
+  assert.equal(clampFontSize(2), 8);
+  assert.equal(clampFontSize(42), 42);
+  assert.equal(clampFontSize(120), 120);
+  assert.equal(clampFontSize(300), 160);
+  assert.equal(clampFontSize(NaN), 16);
+
+  const bigBox = createTextBoxElement({ x: 20, y: 20, fontSize: 72 });
+  assert.equal(bigBox.fontSize, 72);
+  assert.ok(bigBox.height >= 160);
+
+  const bigTable = createTableElement({ x: 20, y: 20, rows: 2, cols: 2, fontSize: 36 });
+  assert.equal(bigTable.fontSize, 36);
+});
+
+test('computeScaledTextBoxDimensions expands multi-line Khmer textbox cleanly at 46px', () => {
+  const tb = createTextBoxElement({
+    x: 40,
+    y: 40,
+    fontSize: 16,
+    text: 'មេរៀនទី ១៖\nអនុគមន៍អិចស្ប៉ូណង់ស្យែល',
+  });
+  const scaled = computeScaledTextBoxDimensions(tb, 46, 794);
+  assert.ok(scaled.width > tb.width, 'width should expand for large font');
+  assert.ok(scaled.width <= 794 - 40 - 16, 'width should stay inside A4 portrait paper');
+  assert.ok(scaled.height >= 158, 'height must fit 2+ lines at 46px without clipping');
+});
+
+test('wrapCanvasTextLines splits unspaced Khmer phrases at grapheme boundaries within maxWidth', () => {
+  const measure = (s: string) => s.length * 10;
+  const wrapped = wrapCanvasTextLines(measure, 'មេរៀនទី១\nអនុគមន៍អិចស្ប៉ូណង់ស្យែល', 80);
+  assert.ok(wrapped.length >= 3);
+  assert.equal(wrapped[0], 'មេរៀនទី១');
+  for (const line of wrapped) {
+    assert.ok(measure(line) <= 80, `line "${line}" exceeds 80px`);
+  }
+});
 
 test('KHMER_FONT_OPTIONS exposes Muol Light, Battambang, Siemreap, and OpenSchool fonts', () => {
   const labels = KHMER_FONT_OPTIONS.map((f) => f.label).join(' ');

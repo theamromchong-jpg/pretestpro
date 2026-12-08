@@ -299,7 +299,15 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                 placeholder={interactive ? 'សរសេរអក្សរនៅទីនេះ...' : ''}
                 readOnly={!interactive}
                 onFocus={() => onSelect(el.id)}
-                onChange={(e) => onChangeElement({ ...el, text: e.target.value })}
+                onChange={(e) => {
+                  const nextText = e.target.value;
+                  const neededH = Math.max(el.height, e.target.scrollHeight + 4);
+                  onChangeElement({
+                    ...el,
+                    text: nextText,
+                    height: neededH,
+                  });
+                }}
                 style={{
                   fontFamily: fontCss,
                   fontSize: `${el.fontSize}px`,
@@ -310,7 +318,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                   textAlign: el.align,
                   lineHeight: 1.45,
                 }}
-                className="w-full h-full bg-transparent resize-none outline-none px-2 py-1.5 rounded-lg placeholder:text-slate-400/70"
+                className="w-full h-full bg-transparent resize-none overflow-hidden outline-none px-2 py-1.5 rounded-lg placeholder:text-slate-400/70"
               />
 
               {isSelected && (
@@ -449,8 +457,9 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                             fontSize: `${el.fontSize}px`,
                             color: el.color,
                             fontWeight: el.headerRow && rIdx === 0 ? 700 : 400,
+                            lineHeight: 1.35,
                           }}
-                          className="w-full bg-transparent outline-none px-1.5 py-1.5 text-sm"
+                          className="w-full bg-transparent outline-none px-2 py-1.5"
                         />
                       </td>
                     ))}

@@ -31,6 +31,7 @@ import {
   PenTool,
   Play,
   Plus,
+  Presentation,
   RotateCcw,
   Ruler,
   Spline,
@@ -52,6 +53,7 @@ import type {
   KhmerFontId,
   OverlayState,
   PaperElement,
+  PaperSizeMode,
   PaperStyle,
   PenToolType,
   Question,
@@ -73,9 +75,13 @@ import {
   MIN_PAPER_ZOOM,
   canModifyPageStructure,
   canSwitchPage,
+  clampPaperPan,
   clampPaperZoom,
+  computeFitPageZoom,
   computeQuadraticMidpoint,
+  computeSafeBackingScale,
   computeStrokeWidth,
+  resolvePaperDimensions,
   shouldFlushStrokeBatch,
 } from '../utils/inkEngine';
 import {
@@ -91,20 +97,26 @@ import { GeometryRulersOverlay } from './GeometryRulersOverlay';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
+import { PenSlideshowModal } from './PenSlideshowModal';
 import {
   buildSessionSheetMetas,
   exportRenderedSheets,
   filterSheetsByScope,
   renderPenSheetComposite,
+  type RenderedPenSheet,
 } from '../utils/penExport';
 import {
+  FONT_SIZE_PRESETS,
   KHMER_FONT_OPTIONS,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  clampFontSize,
+  computeScaledTextBoxDimensions,
   createImageElement,
   createTableElement,
   createTextBoxElement,
   getKhmerFontCss,
   makePageElementsKey,
-  resizeTableGrid,
   shiftPageElementsOnDelete,
 } from '../utils/paperElements';
 
@@ -133,15 +145,8 @@ interface PenPracticeViewProps {
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
 const MAX_UNDO_STEPS = 16;
 
-function getBackingScale(): number {
-  if (typeof window === 'undefined') return 2.5;
-  return Math.max(window.devicePixelRatio || 1, 2.5);
-}
-
 function getFast2DContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
-  return (
-    canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d')
-  );
+  return canvas.getContext('2d');
 }
 
 function cloneCanvasSnapshot(source: HTMLCanvasElement): HTMLCanvasElement | null {
@@ -158,14 +163,21 @@ function cloneCanvasSnapshot(source: HTMLCanvasElement): HTMLCanvasElement | nul
 function restoreCanvasFromSnapshot(
   target: HTMLCanvasElement,
   snapshot: HTMLCanvasElement,
-  backingScale: number
+  backingScale: number,
+  drawLogicalWidth?: number,
+  drawLogicalHeight?: number
 ): void {
   const ctx = getFast2DContext(target);
   if (!ctx) return;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, target.width, target.height);
-  ctx.drawImage(snapshot, 0, 0, target.width, target.height);
+  if (drawLogicalWidth && drawLogicalHeight) {
+    ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
+    ctx.drawImage(snapshot, 0, 0, drawLogicalWidth, drawLogicalHeight);
+  } else {
+    ctx.drawImage(snapshot, 0, 0, target.width, target.height);
+  }
   ctx.restore();
   ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
 }
@@ -253,14 +265,28 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
 
-  // Paper Zoom, Pan & Page Lock state (crisp HiDPI ink preserved at all zoom levels)
+  // Paper Size, Zoom, Pan & Page Lock state (crisp GPU-safe ink preserved at all zoom levels)
+  const [paperSize, setPaperSize] = useState<PaperSizeMode>('screen');
+  const [paperBaseScale, setPaperBaseScale] = useState<number>(1);
+  const [paperLogicalSize, setPaperLogicalSize] = useState<{ width: number; height: number }>({
+    width: 800,
+    height: 560,
+  });
   const [paperZoom, setPaperZoom] = useState<number>(1);
   const [paperPan, setPaperPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [pageLocked, setPageLocked] = useState<boolean>(false);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
+  const [slideshowSlides, setSlideshowSlides] = useState<RenderedPenSheet[]>([]);
+  const [slideshowStartIndex, setSlideshowStartIndex] = useState<number>(0);
+  const [slideshowLoading, setSlideshowLoading] = useState<boolean>(false);
   const paperZoomRef = useRef<number>(1);
+  const paperBaseScaleRef = useRef<number>(1);
+  const paperSizeRef = useRef<PaperSizeMode>('screen');
   const paperPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   paperZoomRef.current = paperZoom;
+  paperBaseScaleRef.current = paperBaseScale;
+  paperSizeRef.current = paperSize;
   paperPanRef.current = paperPan;
 
   // Drawing tool & Keyboard/Table/Image element state
@@ -275,6 +301,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [textFont, setTextFont] = useState<KhmerFontId>('khmer-battambang');
   const [textSize, setTextSize] = useState<number>(16);
+  const [fontSizeInput, setFontSizeInput] = useState<string>('16');
   const [showTableMenu, setShowTableMenu] = useState<boolean>(false);
   const [tableRowsInput, setTableRowsInput] = useState<number>(3);
   const [tableColsInput, setTableColsInput] = useState<number>(3);
@@ -309,7 +336,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const canvasRectRef = useRef<DOMRect | null>(null);
   const snapDotRef = useRef<HTMLDivElement | null>(null);
   const logicalSizeRef = useRef<{ width: number; height: number }>({ width: 800, height: 560 });
-  const backingScaleRef = useRef<number>(getBackingScale());
+  const backingScaleRef = useRef<number>(
+    computeSafeBackingScale(800, 560, typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1)
+  );
+  const pinchRafRef = useRef<number | null>(null);
+  const pendingPinchZoomRef = useRef<{ zoom: number; pan: { x: number; y: number } } | null>(null);
 
   const isDrawingRef = useRef<boolean>(false);
   const hasMovedRef = useRef<boolean>(false);
@@ -371,14 +402,37 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (!canvas || !wrapper) return;
 
     const rect = wrapper.getBoundingClientRect();
-    const logicalW = Math.max(1, Math.floor(rect.width || wrapper.clientWidth || 800));
-    const logicalH = Math.max(1, Math.floor(rect.height || wrapper.clientHeight || 560));
-    const scale = getBackingScale();
+    const wrapperW = Math.max(320, Math.floor(rect.width || wrapper.clientWidth || 800));
+    const wrapperH = Math.max(240, Math.floor(rect.height || wrapper.clientHeight || 560));
+
+    const dims = resolvePaperDimensions(paperSizeRef.current, wrapperW, wrapperH);
+    const logicalW = dims.logicalWidth;
+    const logicalH = dims.logicalHeight;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const scale = computeSafeBackingScale(logicalW, logicalH, dpr);
     const targetW = Math.round(logicalW * scale);
     const targetH = Math.round(logicalH * scale);
 
+    const prevLogical = logicalSizeRef.current;
     logicalSizeRef.current = { width: logicalW, height: logicalH };
     backingScaleRef.current = scale;
+    paperBaseScaleRef.current = dims.baseScale;
+    setPaperBaseScale(dims.baseScale);
+    setPaperLogicalSize((prev) =>
+      prev.width === logicalW && prev.height === logicalH
+        ? prev
+        : { width: logicalW, height: logicalH }
+    );
+    setPaperPan((prevPan) =>
+      clampPaperPan(
+        prevPan,
+        wrapperW,
+        wrapperH,
+        logicalW,
+        logicalH,
+        dims.baseScale * paperZoomRef.current
+      )
+    );
 
     if (canvas.width === targetW && canvas.height === targetH) {
       if (!ctxRef.current) {
@@ -408,7 +462,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     ctx.lineJoin = 'round';
 
     if (tempSnap) {
-      restoreCanvasFromSnapshot(canvas, tempSnap, scale);
+      restoreCanvasFromSnapshot(
+        canvas,
+        tempSnap,
+        scale,
+        prevLogical.width,
+        prevLogical.height
+      );
     }
   }, []);
 
@@ -487,7 +547,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     []
   );
 
-  // Resize canvas when workspace activates or window resizes
+  // Resize canvas when workspace activates, paperSize changes, or window resizes
   useEffect(() => {
     if (!sessionQuestions) return;
     const id = window.setTimeout(() => {
@@ -502,7 +562,33 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       window.clearTimeout(id);
       window.removeEventListener('resize', resizeCanvas);
     };
-  }, [sessionQuestions, resizeCanvas, currentIndex, activePageIndex, restorePageSnapshot]);
+  }, [sessionQuestions, paperSize, resizeCanvas, currentIndex, activePageIndex, restorePageSnapshot]);
+
+  // Recover gracefully if browser resets GPU backing store on 2D canvas during prolonged zoom
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !sessionQuestions) return;
+
+    const handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+    };
+
+    const handleContextRestored = () => {
+      ctxRef.current = null;
+      resizeCanvas();
+      const activeQ = sessionQuestions[currentIndex];
+      if (activeQ) {
+        restorePageSnapshot(activeQ.id, activePageIndex);
+      }
+    };
+
+    canvas.addEventListener('contextlost', handleContextLost);
+    canvas.addEventListener('contextrestored', handleContextRestored);
+    return () => {
+      canvas.removeEventListener('contextlost', handleContextLost);
+      canvas.removeEventListener('contextrestored', handleContextRestored);
+    };
+  }, [sessionQuestions, currentIndex, activePageIndex, resizeCanvas, restorePageSnapshot]);
 
   // Reset or restore sheet when question/page changes
   useEffect(() => {
@@ -590,6 +676,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageCounts,
     activePageIndex,
     paperStyle,
+    paperSize,
     pageElements,
   });
   latestPenRef.current = {
@@ -599,6 +686,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageCounts,
     activePageIndex,
     paperStyle,
+    paperSize,
     pageElements,
   };
 
@@ -608,6 +696,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setSessionQuestions(null);
     setPageLocked(false);
     setShowExportModal(false);
+    setSlideshowOpen(false);
     setShowTableMenu(false);
     setSelectedElementId(null);
     loadedSheetKeyRef.current = null;
@@ -682,6 +771,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           pageCounts: { ...cur.pageCounts },
           activePageIndex: cur.activePageIndex,
           paperStyle: cur.paperStyle,
+          paperSize: cur.paperSize,
           pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
           pageElements:
             Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
@@ -717,6 +807,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageElements(savedDraft.pageElements || {});
     setSelectedElementId(null);
     setPaperStyle(savedDraft.paperStyle || 'paper-exam');
+    setPaperSize(savedDraft.paperSize || 'screen');
     setSessionQuestions(restored);
     setCurrentIndex(safeIdx);
     setActivePageIndex(savedDraft.activePageIndex || 0);
@@ -816,30 +907,93 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
   const handleAdjustPaperZoom = (delta: number) => {
     if (!canModifyPageStructure(pageLocked)) return;
+    const wrapper = wrapperRef.current;
+    const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
+    const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
+    const logicalW = logicalSizeRef.current.width;
+    const logicalH = logicalSizeRef.current.height;
+    const baseScale = paperBaseScaleRef.current;
+
     setPaperZoom((prevZoom) => {
       const nextZoom = clampPaperZoom(prevZoom + delta);
-      const wrapper = wrapperRef.current;
-      if (wrapper && nextZoom !== prevZoom) {
-        const cx = wrapper.clientWidth / 2;
-        const cy = paperPanRef.current.y === 0 && prevZoom <= 1 ? 0 : wrapper.clientHeight / 2;
+      if (nextZoom !== prevZoom) {
+        const cx = wrapperW / 2;
+        const cy = paperPanRef.current.y === 0 && prevZoom <= 1 ? 0 : wrapperH / 2;
         setPaperPan((prevPan) => {
-          if (nextZoom <= 1) return { x: 0, y: 0 };
-          const anchorX = (cx - prevPan.x) / prevZoom;
-          const anchorY = (cy - prevPan.y) / prevZoom;
-          return {
-            x: Math.min(0, cx - anchorX * nextZoom),
-            y: Math.min(0, cy - anchorY * nextZoom),
-          };
+          const prevEff = baseScale * prevZoom;
+          const nextEff = baseScale * nextZoom;
+          const anchorX = (cx - prevPan.x) / prevEff;
+          const anchorY = (cy - prevPan.y) / prevEff;
+          return clampPaperPan(
+            {
+              x: cx - anchorX * nextEff,
+              y: cy - anchorY * nextEff,
+            },
+            wrapperW,
+            wrapperH,
+            logicalW,
+            logicalH,
+            nextEff
+          );
         });
       }
       return nextZoom;
     });
   };
 
+  const handleFitPaperPage = () => {
+    if (!canModifyPageStructure(pageLocked)) return;
+    const wrapper = wrapperRef.current;
+    const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
+    const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
+    const fitZoom = computeFitPageZoom(paperSizeRef.current, wrapperW, wrapperH);
+    setPaperZoom(fitZoom);
+    setPaperPan(
+      clampPaperPan(
+        { x: 0, y: 0 },
+        wrapperW,
+        wrapperH,
+        logicalSizeRef.current.width,
+        logicalSizeRef.current.height,
+        paperBaseScaleRef.current * fitZoom
+      )
+    );
+  };
+
   const handleResetPaperZoom = () => {
     if (!canModifyPageStructure(pageLocked)) return;
+    const wrapper = wrapperRef.current;
+    const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
+    const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
+    setPaperZoom(1);
+    setPaperPan(
+      clampPaperPan(
+        { x: 0, y: 0 },
+        wrapperW,
+        wrapperH,
+        logicalSizeRef.current.width,
+        logicalSizeRef.current.height,
+        paperBaseScaleRef.current
+      )
+    );
+  };
+
+  const handleChangePaperSize = (nextSize: PaperSizeMode) => {
+    if (!canModifyPageStructure(pageLocked)) return;
+    const currentQ = sessionQuestions?.[currentIndex];
+    if (currentQ) {
+      saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+    }
+    paperSizeRef.current = nextSize;
+    setPaperSize(nextSize);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
+    const labels: Record<PaperSizeMode, string> = {
+      screen: 'ទំហំក្រដាស៖ ពេញអេក្រង់',
+      'a4-portrait': 'ទំហំក្រដាស៖ A4 បញ្ឈរ (210×297mm)',
+      'a4-landscape': 'ទំហំក្រដាស៖ A4 ផ្តេក (297×210mm)',
+    };
+    onNotify(labels[nextSize], 'info');
   };
 
   const handleUndo = () => {
@@ -863,6 +1017,58 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       saveCurrentPageSnapshot(currentQ.id, activePageIndex);
     }
     setShowExportModal(true);
+  };
+
+  const handleOpenSlideshow = async () => {
+    if (!sessionQuestions) return;
+    const currentQ = sessionQuestions[currentIndex];
+    if (!currentQ) return;
+
+    saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+    const activeKey = `${currentQ.id}::${activePageIndex}`;
+    const startIdx = Math.max(
+      0,
+      allSessionSheets.findIndex((s) => s.key === activeKey)
+    );
+    setSlideshowStartIndex(startIdx);
+    setSlideshowOpen(true);
+    setSlideshowLoading(true);
+
+    const { width: logicalWidth, height: logicalHeight } = logicalSizeRef.current;
+    try {
+      const rendered = await Promise.all(
+        allSessionSheets.map((meta) => {
+          const isLiveActive =
+            meta.questionId === currentQ.id && meta.pageIndex === activePageIndex;
+          const snapCanvas = isLiveActive
+            ? canvasRef.current
+            : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
+          const resumedUrl =
+            resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
+          const sheetElements =
+            pageElements[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
+
+          return renderPenSheetComposite({
+            meta,
+            logicalWidth,
+            logicalHeight,
+            sourceCanvas: snapCanvas,
+            sourceDataUrl: resumedUrl,
+            elements: sheetElements,
+            paperStyle,
+            includePaperBackground: true,
+            includeHeader: true,
+            forceOpaqueBackground: true,
+          });
+        })
+      );
+      setSlideshowSlides(rendered);
+    } catch {
+      onNotify('មិនអាចរៀបចំស្លាយបង្ហាញបានទេ', 'error');
+      setSlideshowOpen(false);
+    } finally {
+      setSlideshowLoading(false);
+    }
   };
 
   const handleExportSheets = async (req: PenExportRequest) => {
@@ -1007,6 +1213,44 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [activeSheetKey]
   );
 
+  const applyFontSizeToSelectionOrDefault = useCallback(
+    (rawSize: number) => {
+      const nextSize = clampFontSize(rawSize);
+      setTextSize(nextSize);
+      setFontSizeInput(String(nextSize));
+      if (selectedElement?.type === 'textbox') {
+        const { width: nextWidth, height: nextHeight } = computeScaledTextBoxDimensions(
+          selectedElement,
+          nextSize,
+          logicalSizeRef.current.width
+        );
+        handleChangeElement({
+          ...selectedElement,
+          fontSize: nextSize,
+          width: nextWidth,
+          height: nextHeight,
+        });
+      } else if (selectedElement?.type === 'table') {
+        handleChangeElement({
+          ...selectedElement,
+          fontSize: Math.min(72, nextSize),
+        });
+      }
+    },
+    [selectedElement, handleChangeElement]
+  );
+
+  useEffect(() => {
+    if (
+      selectedElement &&
+      (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+    ) {
+      setFontSizeInput(String(selectedElement.fontSize));
+    } else {
+      setFontSizeInput(String(textSize));
+    }
+  }, [selectedElement, textSize]);
+
   const handleAddTextBoxAt = useCallback(
     (x: number, y: number) => {
       const tb = createTextBoxElement({
@@ -1035,7 +1279,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       rows,
       cols,
       fontFamily: textFont,
-      fontSize: Math.max(13, Math.min(18, textSize)),
+      fontSize: Math.min(72, clampFontSize(textSize)),
       color: penColor,
     });
     appendElementToCurrentSheet(tbl);
@@ -1113,10 +1357,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pressure: number,
     rect: DOMRect
   ) => {
-    const zoom = paperZoomRef.current || 1;
+    const logicalW = logicalSizeRef.current.width || rect.width || 1;
+    const logicalH = logicalSizeRef.current.height || rect.height || 1;
+    const scaleX = rect.width > 0 ? logicalW / rect.width : 1 / (paperBaseScaleRef.current * paperZoomRef.current || 1);
+    const scaleY = rect.height > 0 ? logicalH / rect.height : 1 / (paperBaseScaleRef.current * paperZoomRef.current || 1);
     return {
-      x: (clientX - rect.left) / zoom,
-      y: (clientY - rect.top) / zoom,
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
       pressure: pointerType === 'pen' && pressure > 0 ? pressure : 0.5,
     };
   };
@@ -1141,13 +1388,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       tool === 'line' ||
       tool === 'dashed');
 
-  // Wrapper touch tracking so two-finger pinch-to-zoom & pan work (disabled when pageLocked is active)
+  // Wrapper touch tracking so two-finger pinch-to-zoom & pan work (throttled with rAF & clamped cleanly)
   const handleWrapperPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'touch') return;
     activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activeTouchesRef.current.size === 2) {
-      // Cancel any active 1-finger ink stroke cleanly so pinch never leaves a stray mark
       if (isDrawingRef.current) {
         isDrawingRef.current = false;
         lockedSnapRef.current = null;
@@ -1173,13 +1419,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const midX = (pts[0].x + pts[1].x) / 2 - wRect.left;
       const midY = (pts[0].y + pts[1].y) / 2 - wRect.top;
       const zoom0 = paperZoomRef.current;
+      const eff0 = paperBaseScaleRef.current * zoom0;
       const pan0 = paperPanRef.current;
 
       pinchStateRef.current = {
         dist0,
         zoom0,
-        anchorX: (midX - pan0.x) / zoom0,
-        anchorY: (midY - pan0.y) / zoom0,
+        anchorX: (midX - pan0.x) / eff0,
+        anchorY: (midY - pan0.y) / eff0,
       };
     }
   };
@@ -1201,11 +1448,28 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
       const { dist0, zoom0, anchorX, anchorY } = pinchStateRef.current;
       const nextZoom = clampPaperZoom(zoom0 * (dist1 / dist0));
-      setPaperZoom(nextZoom);
-      setPaperPan({
-        x: midX1 - anchorX * nextZoom,
-        y: midY1 - anchorY * nextZoom,
-      });
+      const nextEff = paperBaseScaleRef.current * nextZoom;
+      const nextPan = clampPaperPan(
+        {
+          x: midX1 - anchorX * nextEff,
+          y: midY1 - anchorY * nextEff,
+        },
+        wrapper.clientWidth,
+        wrapper.clientHeight,
+        logicalSizeRef.current.width,
+        logicalSizeRef.current.height,
+        nextEff
+      );
+      pendingPinchZoomRef.current = { zoom: nextZoom, pan: nextPan };
+      if (pinchRafRef.current === null) {
+        pinchRafRef.current = window.requestAnimationFrame(() => {
+          pinchRafRef.current = null;
+          const pending = pendingPinchZoomRef.current;
+          if (!pending) return;
+          setPaperZoom(pending.zoom);
+          setPaperPan(pending.pan);
+        });
+      }
     }
   };
 
@@ -1214,6 +1478,58 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     activeTouchesRef.current.delete(e.pointerId);
     if (activeTouchesRef.current.size < 2) {
       pinchStateRef.current = null;
+    }
+  };
+
+  const handleWrapperWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (pageLocked) return;
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const wRect = wrapper.getBoundingClientRect();
+    const wrapperW = wrapper.clientWidth;
+    const wrapperH = wrapper.clientHeight;
+    const logicalW = logicalSizeRef.current.width;
+    const logicalH = logicalSizeRef.current.height;
+    const baseScale = paperBaseScaleRef.current;
+
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      const cx = e.clientX - wRect.left;
+      const cy = e.clientY - wRect.top;
+      const prevZoom = paperZoomRef.current;
+      const nextZoom = clampPaperZoom(prevZoom + delta);
+      if (nextZoom === prevZoom) return;
+      const prevEff = baseScale * prevZoom;
+      const nextEff = baseScale * nextZoom;
+      const anchorX = (cx - paperPanRef.current.x) / prevEff;
+      const anchorY = (cy - paperPanRef.current.y) / prevEff;
+      setPaperZoom(nextZoom);
+      setPaperPan(
+        clampPaperPan(
+          { x: cx - anchorX * nextEff, y: cy - anchorY * nextEff },
+          wrapperW,
+          wrapperH,
+          logicalW,
+          logicalH,
+          nextEff
+        )
+      );
+      return;
+    }
+
+    const eff = baseScale * paperZoomRef.current;
+    if (logicalH * eff > wrapperH || logicalW * eff > wrapperW) {
+      setPaperPan((prev) =>
+        clampPaperPan(
+          { x: prev.x - e.deltaX, y: prev.y - e.deltaY },
+          wrapperW,
+          wrapperH,
+          logicalW,
+          logicalH,
+          eff
+        )
+      );
     }
   };
 
@@ -1602,7 +1918,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     if (overlayDragRef.current.type !== type) return;
-    const zoom = paperZoomRef.current || 1;
+    const zoom = paperBaseScaleRef.current * paperZoomRef.current || 1;
     const dx = (e.clientX - overlayDragRef.current.startX) / zoom;
     const dy = (e.clientY - overlayDragRef.current.startY) / zoom;
     setOverlays((prev) => ({
@@ -1639,7 +1955,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     e: React.PointerEvent<HTMLButtonElement>
   ) => {
     if (overlayResizeRef.current.type !== type) return;
-    const zoom = paperZoomRef.current || 1;
+    const zoom = paperBaseScaleRef.current * paperZoomRef.current || 1;
     const dx = (e.clientX - overlayResizeRef.current.startX) / zoom;
     const dy = (e.clientY - overlayResizeRef.current.startY) / zoom;
     const rad = (overlays[type].rotation * Math.PI) / 180;
@@ -1915,20 +2231,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
           <button
             type="button"
             onClick={() => setShowSolution((prev) => !prev)}
-            className="px-3.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
           >
             <Eye className="w-4 h-4" />
             <span>អត្រាកំណែគំរូ</span>
           </button>
           <button
             type="button"
+            onClick={handleOpenSlideshow}
+            aria-label="បញ្ចាំងស្លាយជាមួយ Animation"
+            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+          >
+            <Presentation className="w-4 h-4" />
+            <span>បញ្ចាំងស្លាយ</span>
+          </button>
+          <button
+            type="button"
             onClick={handleOpenExportModal}
             aria-label="ទាញយកសន្លឹកកិច្ចការ (PDF, Word, PowerPoint, JPG)"
-            className="px-3.5 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/40 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-xs font-bold flex items-center gap-1.5 transition"
+            className="px-3 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/40 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-xs font-bold flex items-center gap-1.5 transition"
           >
             <Download className="w-4 h-4" />
             <span>ទាញយក</span>
@@ -2294,6 +2619,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             >
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
+            {paperSize !== 'screen' && (
+              <button
+                type="button"
+                onClick={handleFitPaperPage}
+                disabled={pageLocked}
+                aria-label="សមល្មមទំព័រ A4"
+                title="បង្ហាញពេញទំព័រ A4"
+                className="px-2 py-1 text-[11px] font-bold hover:bg-white dark:hover:bg-slate-600 rounded-lg text-indigo-600 dark:text-indigo-300 disabled:opacity-40"
+              >
+                សមល្មម
+              </button>
+            )}
             {(paperZoom !== 1 || paperPan.x !== 0 || paperPan.y !== 0) && (
               <button
                 type="button"
@@ -2361,6 +2698,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </button>
             )}
           </div>
+
+          {/* Paper Size & Orientation (Screen / A4 Portrait / A4 Landscape) */}
+          <select
+            aria-label="ទំហំក្រដាស (A4 ផ្តេក/បញ្ឈរ)"
+            disabled={pageLocked}
+            value={paperSize}
+            onChange={(e) => handleChangePaperSize(e.target.value as PaperSizeMode)}
+            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
+          >
+            <option value="screen">ទំហំ: ពេញអេក្រង់</option>
+            <option value="a4-portrait">A4 បញ្ឈរ (Portrait)</option>
+            <option value="a4-landscape">A4 ផ្តេក (Landscape)</option>
+          </select>
 
           <select
             aria-label="ប្រភេទក្រដាស"
@@ -2443,32 +2793,69 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             ))}
           </select>
 
-          <select
-            aria-label="ទំហំអក្សរ"
-            value={
-              selectedElement &&
-              (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                ? selectedElement.fontSize
-                : textSize
-            }
-            onChange={(e) => {
-              const nextSize = parseInt(e.target.value, 10) || 16;
-              setTextSize(nextSize);
-              if (
-                selectedElement &&
-                (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-              ) {
-                handleChangeElement({ ...selectedElement, fontSize: nextSize });
-              }
-            }}
-            className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none tabular-nums"
-          >
-            {[12, 14, 16, 18, 20, 24, 28, 36].map((sz) => (
-              <option key={sz} value={sz}>
-                {sz}px
-              </option>
-            ))}
-          </select>
+          {/* Customizable Free Font Size (8px - 160px) */}
+          <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl p-0.5">
+            <button
+              type="button"
+              aria-label="បង្រួមទំហំអក្សរ"
+              title="បង្រួមទំហំអក្សរ (-2px)"
+              onClick={() => {
+                const cur =
+                  selectedElement &&
+                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                    ? selectedElement.fontSize
+                    : textSize;
+                applyFontSizeToSelectionOrDefault(cur - (cur > 36 ? 4 : 2));
+              }}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <input
+              type="number"
+              aria-label="ទំហំអក្សរ (px)"
+              title="វាយទំហំអក្សរតាមចិត្ត (8 - 160px)"
+              list="pen-font-size-presets"
+              min={MIN_FONT_SIZE}
+              max={MAX_FONT_SIZE}
+              value={fontSizeInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                setFontSizeInput(raw);
+                const parsed = parseInt(raw, 10);
+                if (Number.isFinite(parsed) && parsed >= MIN_FONT_SIZE && parsed <= MAX_FONT_SIZE) {
+                  applyFontSizeToSelectionOrDefault(parsed);
+                }
+              }}
+              onBlur={() => {
+                const parsed = parseInt(fontSizeInput, 10);
+                applyFontSizeToSelectionOrDefault(Number.isFinite(parsed) ? parsed : textSize);
+              }}
+              className="w-14 text-center bg-transparent text-xs font-bold tabular-nums outline-none"
+            />
+            <span className="text-[11px] font-semibold text-slate-400 pr-1">px</span>
+            <datalist id="pen-font-size-presets">
+              {FONT_SIZE_PRESETS.map((sz) => (
+                <option key={sz} value={sz} />
+              ))}
+            </datalist>
+            <button
+              type="button"
+              aria-label="ពង្រីកទំហំអក្សរ"
+              title="ពង្រីកទំហំអក្សរ (+2px)"
+              onClick={() => {
+                const cur =
+                  selectedElement &&
+                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                    ? selectedElement.fontSize
+                    : textSize;
+                applyFontSizeToSelectionOrDefault(cur + (cur >= 36 ? 4 : 2));
+              }}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           {selectedElement?.type === 'textbox' && (
             <>
@@ -2640,7 +3027,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
-      {/* Zoomable HiDPI Paper Viewport with Interactive Geometry Tools Overlay */}
+      {/* Zoomable GPU-Safe Paper Viewport with Interactive Geometry Tools Overlay */}
       <div
         ref={wrapperRef}
         id="canvas-wrapper"
@@ -2648,8 +3035,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerMove={handleWrapperPointerMove}
         onPointerUp={handleWrapperPointerUpOrCancel}
         onPointerCancel={handleWrapperPointerUpOrCancel}
+        onWheel={handleWrapperWheel}
         style={{ touchAction: 'none' }}
-        className={`relative w-full h-[480px] sm:h-[580px] rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/70 dark:bg-slate-900/80 transition-colors ${
+        className={`relative w-full h-[500px] sm:h-[600px] rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/80 dark:bg-slate-900/90 transition-colors ${
           pageLocked
             ? 'border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
             : 'border-slate-200 dark:border-slate-700'
@@ -2671,13 +3059,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         <div
           ref={surfaceRef}
           id="paper-surface"
+          data-paper-size={paperSize}
           style={{
-            width: '100%',
-            height: '100%',
-            transform: `translate(${paperPan.x}px, ${paperPan.y}px) scale(${paperZoom})`,
+            width: paperSize === 'screen' ? '100%' : `${paperLogicalSize.width}px`,
+            height: paperSize === 'screen' ? '100%' : `${paperLogicalSize.height}px`,
+            transform: `translate3d(${paperPan.x}px, ${paperPan.y}px, 0) scale(${
+              paperBaseScale * paperZoom
+            })`,
             transformOrigin: '0 0',
           }}
-          className={`relative shadow-sm ${paperStyle}`}
+          className={`relative shadow-md ${paperStyle}`}
         >
           <canvas
             ref={canvasRef}
@@ -2696,7 +3087,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             interactive={tool === 'text' || tool === 'select'}
             addTextOnClick={tool === 'text'}
             selectedId={selectedElementId}
-            paperZoom={paperZoom}
+            paperZoom={paperBaseScale * paperZoom}
             onSelect={setSelectedElementId}
             onAddTextBoxAt={handleAddTextBoxAt}
             onChangeElement={handleChangeElement}
@@ -2795,6 +3186,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         currentPageIndex={activePageIndex}
         onClose={() => setShowExportModal(false)}
         onExport={handleExportSheets}
+      />
+
+      <PenSlideshowModal
+        open={slideshowOpen}
+        slides={slideshowSlides}
+        initialIndex={slideshowStartIndex}
+        loading={slideshowLoading}
+        onClose={() => setSlideshowOpen(false)}
       />
     </div>
   );
