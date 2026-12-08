@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   AlignCenter,
+  AlignJustify,
   AlignLeft,
   AlignRight,
   ArrowLeft,
@@ -21,7 +22,11 @@ import {
   Gauge,
   Highlighter,
   ImagePlus,
+  IndentDecrease,
+  IndentIncrease,
   Italic,
+  List,
+  ListOrdered,
   Lock,
   Minus,
   MoreHorizontal,
@@ -61,6 +66,7 @@ import type {
   SavedPenSession,
   SessionMode,
   ToastKind,
+  WordParagraphBlock,
 } from '../types/exam';
 import {
   clampMinutes,
@@ -95,6 +101,11 @@ import {
 import type { SoundEffect } from '../utils/sound';
 import { GeometryRulersOverlay } from './GeometryRulersOverlay';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
+import {
+  PaperWordEditor,
+  type PaperWordEditorHandle,
+  type WordSelectionState,
+} from './PaperWordEditor';
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import { PenSlideshowModal } from './PenSlideshowModal';
@@ -119,6 +130,12 @@ import {
   makePageElementsKey,
   shiftPageElementsOnDelete,
 } from '../utils/paperElements';
+import {
+  DEFAULT_WORD_LINE_HEIGHT,
+  createEmptyWordBlock,
+  shiftPageWordDocsOnDelete,
+  wordBlocksHaveContent,
+} from '../utils/wordDocument';
 
 export interface ActivePenSessionHandle {
   mode: SessionMode;
@@ -289,8 +306,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   paperSizeRef.current = paperSize;
   paperPanRef.current = paperPan;
 
-  // Drawing tool & Keyboard/Table/Image element state
+  // Drawing tool & Keyboard Word / Table / Image element state
   const [tool, setTool] = useState<PenToolType>('pen');
+  const [mobileToolbarSection, setMobileToolbarSection] = useState<
+    'draw' | 'word' | 'geometry' | 'paper'
+  >('draw');
   const [penColor, setPenColor] = useState<string>('#0f172a');
   const [penWidth, setPenWidth] = useState<number>(4);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
@@ -298,10 +318,24 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
   const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
   const [pageElements, setPageElements] = useState<Record<string, PaperElement[]>>({});
+  const [pageWordDocs, setPageWordDocs] = useState<Record<string, WordParagraphBlock[]>>({});
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
   const [textFont, setTextFont] = useState<KhmerFontId>('khmer-battambang');
   const [textSize, setTextSize] = useState<number>(16);
   const [fontSizeInput, setFontSizeInput] = useState<string>('16');
+  const [wordSelection, setWordSelection] = useState<WordSelectionState>({
+    fontFamily: 'khmer-battambang',
+    fontSize: 16,
+    color: '#0f172a',
+    bold: false,
+    italic: false,
+    underline: false,
+    align: 'left',
+    lineHeight: DEFAULT_WORD_LINE_HEIGHT,
+    listType: 'none',
+    indent: 0,
+  });
+  const wordEditorRef = useRef<PaperWordEditorHandle | null>(null);
   const [showTableMenu, setShowTableMenu] = useState<boolean>(false);
   const [tableRowsInput, setTableRowsInput] = useState<number>(3);
   const [tableColsInput, setTableColsInput] = useState<number>(3);
@@ -613,6 +647,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setPageElements({});
+    setPageWordDocs({});
     setSelectedElementId(null);
     setSessionQuestions(overrideSession.questions);
     setCurrentIndex(0);
@@ -659,6 +694,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setPageElements({});
+    setPageWordDocs({});
     setSelectedElementId(null);
     setSessionQuestions(chosen);
     setCurrentIndex(0);
@@ -678,6 +714,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     paperStyle,
     paperSize,
     pageElements,
+    pageWordDocs,
   });
   latestPenRef.current = {
     sessionQuestions,
@@ -688,6 +725,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     paperStyle,
     paperSize,
     pageElements,
+    pageWordDocs,
   };
 
   const exitImmediately = useCallback(() => {
@@ -775,6 +813,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
           pageElements:
             Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
+          pageWordDocs:
+            Object.keys(cur.pageWordDocs).length > 0 ? cur.pageWordDocs : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
           savedAtMs: Date.now(),
         };
@@ -805,6 +845,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     loadedSheetKeyRef.current = null;
     setPageCounts(savedDraft.pageCounts || {});
     setPageElements(savedDraft.pageElements || {});
+    setPageWordDocs(savedDraft.pageWordDocs || {});
     setSelectedElementId(null);
     setPaperStyle(savedDraft.paperStyle || 'paper-exam');
     setPaperSize(savedDraft.paperSize || 'screen');
@@ -895,6 +936,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageSnapshotsRef.current[currentQ.id] = shifted;
     setPageElements((prev) =>
       shiftPageElementsOnDelete(prev, currentQ.id, activePageIndex, currentTotal)
+    );
+    setPageWordDocs((prev) =>
+      shiftPageWordDocsOnDelete(prev, currentQ.id, activePageIndex, currentTotal)
     );
     setSelectedElementId(null);
     const nextTotal = currentTotal - 1;
@@ -1047,6 +1091,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
           const sheetElements =
             pageElements[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
+          const sheetWordBlocks =
+            pageWordDocs[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
 
           return renderPenSheetComposite({
             meta,
@@ -1055,6 +1101,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             sourceCanvas: snapCanvas,
             sourceDataUrl: resumedUrl,
             elements: sheetElements,
+            wordBlocks: sheetWordBlocks,
             paperStyle,
             includePaperBackground: true,
             includeHeader: true,
@@ -1106,6 +1153,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
           const sheetElements =
             pageElements[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
+          const sheetWordBlocks =
+            pageWordDocs[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
 
           return renderPenSheetComposite({
             meta,
@@ -1114,6 +1163,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             sourceCanvas: snapCanvas,
             sourceDataUrl: resumedUrl,
             elements: sheetElements,
+            wordBlocks: sheetWordBlocks,
             paperStyle,
             includePaperBackground: req.includePaperBackground,
             includeHeader: req.includeHeader,
@@ -1126,6 +1176,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         sheets: rendered,
         format: req.format,
         scope: req.scope,
+        docxMode: req.docxMode,
+        imageBundleMode: req.imageBundleMode,
       });
 
       const formatLabel =
@@ -1171,6 +1223,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [pageElements, activeSheetKey]
   );
 
+  const currentSheetWordBlocks = useMemo(() => {
+    if (!activeSheetKey) return [createEmptyWordBlock()];
+    return pageWordDocs[activeSheetKey] || [
+      createEmptyWordBlock({ fontFamily: textFont, fontSize: textSize, color: penColor }),
+    ];
+  }, [pageWordDocs, activeSheetKey, textFont, textSize, penColor]);
+
+  const anySheetHasWordContent = useMemo(
+    () => Object.values(pageWordDocs).some((blocks) => wordBlocksHaveContent(blocks)),
+    [pageWordDocs]
+  );
+
+  const handleChangeCurrentWordBlocks = useCallback(
+    (nextBlocks: WordParagraphBlock[]) => {
+      if (!activeSheetKey) return;
+      setPageWordDocs((prev) => ({
+        ...prev,
+        [activeSheetKey]: nextBlocks,
+      }));
+    },
+    [activeSheetKey]
+  );
+
   const selectedElement = useMemo(
     () => currentSheetElements.find((el) => el.id === selectedElementId) || null,
     [currentSheetElements, selectedElementId]
@@ -1214,7 +1289,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   );
 
   const applyFontSizeToSelectionOrDefault = useCallback(
-    (rawSize: number) => {
+    (rawSize: number, focusWordEditor = true) => {
       const nextSize = clampFontSize(rawSize);
       setTextSize(nextSize);
       setFontSizeInput(String(nextSize));
@@ -1235,9 +1310,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           ...selectedElement,
           fontSize: Math.min(72, nextSize),
         });
+      } else if (tool === 'text') {
+        wordEditorRef.current?.applyInlineStyle(
+          { fontSize: nextSize },
+          { focusEditor: focusWordEditor }
+        );
       }
     },
-    [selectedElement, handleChangeElement]
+    [selectedElement, handleChangeElement, tool]
   );
 
   useEffect(() => {
@@ -1246,10 +1326,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       (selectedElement.type === 'textbox' || selectedElement.type === 'table')
     ) {
       setFontSizeInput(String(selectedElement.fontSize));
+    } else if (tool === 'text') {
+      setFontSizeInput(String(wordSelection.fontSize));
     } else {
       setFontSizeInput(String(textSize));
     }
-  }, [selectedElement, textSize]);
+  }, [selectedElement, textSize, tool, wordSelection.fontSize]);
 
   const handleAddTextBoxAt = useCallback(
     (x: number, y: number) => {
@@ -1261,7 +1343,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         color: penColor,
       });
       appendElementToCurrentSheet(tb);
-      setTool('text');
+      setTool('select');
+      setMobileToolbarSection('word');
     },
     [appendElementToCurrentSheet, textFont, textSize, penColor]
   );
@@ -1269,6 +1352,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const handleQuickAddTextBox = () => {
     const offset = (currentSheetElements.length % 5) * 24;
     handleAddTextBoxAt(105 + offset, 52 + offset);
+  };
+
+  const activateWordPaperMode = () => {
+    setSelectedElementId(null);
+    setTool('text');
+    setMobileToolbarSection('word');
+    window.setTimeout(() => wordEditorRef.current?.focus(), 30);
   };
 
   const handleInsertTable = (rows: number, cols: number) => {
@@ -1534,7 +1624,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (tool === 'text' || tool === 'select') return;
+    if (tool === 'text') {
+      wordEditorRef.current?.focus();
+      return;
+    }
+    if (tool === 'select') return;
     if (e.pointerType === 'touch' && activeTouchesRef.current.size >= 2) return;
     if (palmRejection && e.pointerType === 'touch') return;
 
@@ -2177,25 +2271,64 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const total = sessionQuestions.length;
   const totalPages = pageCounts[currentQ.id] ?? 1;
 
-  const toolButtons: {
+  const freehandButtons: {
+    id: PenToolType;
+    title: string;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+  }[] = [
+    { id: 'pen', title: 'ប៊ិក (Pen)', label: 'ប៊ិក', icon: Pen },
+    { id: 'pencil', title: 'ខ្មៅដៃ (Pencil)', label: 'ខ្មៅដៃ', icon: Pencil },
+    { id: 'highlighter', title: 'ហាយឡាយ (Highlighter)', label: 'ហាយឡាយ', icon: Highlighter },
+  ];
+
+  const shapeButtons: {
     id: PenToolType;
     title: string;
     icon?: React.FC<{ className?: string }>;
     label?: string;
     rotate?: boolean;
   }[] = [
-    { id: 'pen', title: 'ប៊ិក (Pen)', icon: Pen },
-    { id: 'pencil', title: 'ខ្មៅដៃ (Pencil)', icon: Pencil },
-    { id: 'highlighter', title: 'ហាយឡាយ (Highlighter)', icon: Highlighter },
     { id: 'line', title: 'បន្ទាត់ត្រង់', icon: Minus, rotate: true },
     { id: 'dashed', title: 'បន្ទាត់ដាច់ៗ', icon: MoreHorizontal },
     { id: 'arrow', title: 'ព្រួញ', icon: ArrowUpRight },
     { id: 'rect', title: 'ប្រអប់ចតុកោណ', icon: Square },
     { id: 'compass', title: 'ដែកឈានគូសរង្វង់ (Compass)', icon: Compass },
     { id: 'parabola', title: 'គូសប៉ារ៉ាបូល (Parabola)', label: '∪ ប៉ារ៉ាបូល' },
-    { id: 'text', title: 'សរសេរ Keyboard (TextBox)', icon: Type },
-    { id: 'select', title: 'ជ្រើស & រំកិល (TextBox/តារាង/រូបភាព)', icon: MousePointer2 },
   ];
+
+  const mobileCategoryTabs: {
+    id: 'draw' | 'word' | 'geometry' | 'paper';
+    label: string;
+  }[] = [
+    { id: 'draw', label: 'គូស & ពណ៌' },
+    { id: 'word', label: 'Word/ធាតុ' },
+    { id: 'geometry', label: 'បន្ទាត់' },
+    { id: 'paper', label: 'ទំព័រ' },
+  ];
+
+  const isWordMode = tool === 'text' && !selectedElement;
+  const activeFontId =
+    selectedElement &&
+    (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+      ? selectedElement.fontFamily
+      : isWordMode
+        ? wordSelection.fontFamily
+        : textFont;
+  const activeFontSize =
+    selectedElement &&
+    (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+      ? selectedElement.fontSize
+      : isWordMode
+        ? wordSelection.fontSize
+        : textSize;
+  const activeTextColor =
+    selectedElement &&
+    (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+      ? selectedElement.color
+      : isWordMode
+        ? wordSelection.color
+        : penColor;
 
   return (
     <div
@@ -2203,7 +2336,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       className={`space-y-3 ${pageLocked ? 'select-none' : ''}`}
     >
       {/* Question Header */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
           <button
             type="button"
@@ -2213,7 +2346,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
                 លំហាត់ទី {currentIndex + 1} / {total}
@@ -2227,36 +2360,36 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 </span>
               )}
             </div>
-            <h3 className="font-bold text-base sm:text-lg mt-1">{currentQ.question}</h3>
+            <h3 className="font-bold text-base sm:text-lg mt-1 break-words">{currentQ.question}</h3>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+        <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto">
           <button
             type="button"
             onClick={() => setShowSolution((prev) => !prev)}
-            className="px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
+            className="px-2 sm:px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
           >
-            <Eye className="w-4 h-4" />
-            <span>អត្រាកំណែគំរូ</span>
+            <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">អត្រាកំណែគំរូ</span>
           </button>
           <button
             type="button"
             onClick={handleOpenSlideshow}
             aria-label="បញ្ចាំងស្លាយជាមួយ Animation"
-            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+            className="px-2 sm:px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 shadow-sm transition"
           >
-            <Presentation className="w-4 h-4" />
-            <span>បញ្ចាំងស្លាយ</span>
+            <Presentation className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">បញ្ចាំងស្លាយ</span>
           </button>
           <button
             type="button"
             onClick={handleOpenExportModal}
             aria-label="ទាញយកសន្លឹកកិច្ចការ (PDF, Word, PowerPoint, JPG)"
-            className="px-3 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/40 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-xs font-bold flex items-center gap-1.5 transition"
+            className="px-2 sm:px-3 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/40 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
           >
-            <Download className="w-4 h-4" />
-            <span>ទាញយក</span>
+            <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">ទាញយក</span>
           </button>
         </div>
       </div>
@@ -2274,498 +2407,694 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
-      {/* Drawing Toolbar */}
-      <div className="bg-white dark:bg-slate-800 p-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div className="flex flex-wrap items-center gap-1">
-          {toolButtons.map((btn, i) => {
-            const Icon = btn.icon;
-            const active = tool === btn.id;
+      {/* Categorized Studio Toolbar (Mobile Tabbed + Tablet/Desktop 2x2 Sections) */}
+      <div
+        data-testid="studio-toolbar"
+        className="bg-white dark:bg-slate-800 p-2.5 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5 shadow-sm"
+      >
+        {/* Top Persistent Quick-Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('pen');
+              }}
+              aria-pressed={tool === 'pen'}
+              title="ប៊ិកសរសេរ"
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                tool === 'pen'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Pen className="w-3.5 h-3.5" />
+              <span>ប៊ិក</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('eraser');
+              }}
+              aria-pressed={tool === 'eraser'}
+              title="ជ័រលុប"
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                tool === 'eraser'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ជ័រលុប</span>
+            </button>
+            <button
+              type="button"
+              onClick={activateWordPaperMode}
+              aria-pressed={tool === 'text'}
+              title="សរសេរ Keyboard លើក្រដាសដូច Word"
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                tool === 'text'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>Word</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTool('select')}
+              aria-pressed={tool === 'select'}
+              title="ជ្រើស & រំកិល (TextBox/តារាង/រូបភាព)"
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                tool === 'select'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <MousePointer2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">រំកិល</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleTogglePageLock}
+              aria-pressed={pageLocked}
+              aria-label={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រ'}
+              title={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រពេលសរសេរ'}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                pageLocked
+                  ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {pageLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {pageLocked ? 'បានចាក់សោរទំព័រ' : 'ចាក់សោរទំព័រ'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleUndo}
+              title="ត្រឡប់ក្រោយ (Undo)"
+              aria-label="ត្រឡប់ក្រោយ"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => clearCanvasSurface(true)}
+              title="លុបគំនូរប៊ិកទាំងអស់"
+              aria-label="លុបផ្ទាំងគំនូរទាំងអស់"
+              className="p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Category Switcher (< md) */}
+        <div
+          role="tablist"
+          aria-label="ប្រភេទឧបករណ៍សរសេរ"
+          className="md:hidden grid grid-cols-4 gap-1 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl"
+        >
+          {mobileCategoryTabs.map((tab) => {
+            const active = mobileToolbarSection === tab.id;
             return (
-              <React.Fragment key={btn.id}>
-                {(i === 3 || i === 9) && (
-                  <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setTool(btn.id)}
-                  title={btn.title}
-                  aria-label={btn.title}
-                  aria-pressed={active}
-                  className={`${
-                    btn.label ? 'px-2.5 py-2 text-xs font-bold' : 'p-2'
-                  } rounded-xl transition ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  {Icon ? (
-                    <Icon className={`w-4 h-4 ${btn.rotate ? '-rotate-45' : ''}`} />
-                  ) : (
-                    btn.label
-                  )}
-                </button>
-              </React.Fragment>
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setMobileToolbarSection(tab.id)}
+                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold truncate transition ${
+                  active
+                    ? 'bg-white dark:bg-slate-700 text-purple-700 dark:text-purple-200 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {tab.label}
+              </button>
             );
           })}
+        </div>
 
-          {/* Quick Insert: TextBox, Table, Image */}
-          <button
-            type="button"
-            onClick={handleQuickAddTextBox}
-            title="បន្ថែមប្រអប់សរសេរ Keyboard (TextBox)"
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 transition"
+        {/* Categorized Sections: 1 visible at a time on Mobile, clean 2x2 Grid on Tablet & Desktop */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-700/80">
+          {/* Section 1: Drawing, Shapes, Colors & Stylus */}
+          <div
+            data-testid="toolbar-section-draw"
+            className={`${
+              mobileToolbarSection === 'draw' ? 'flex' : 'hidden md:flex'
+            } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
-            <Type className="w-3.5 h-3.5" />
-            <span>+ TextBox</span>
-          </button>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                ១. គូសវាស រូបរាង & ពណ៌
+              </span>
+              <button
+                type="button"
+                onClick={handleTogglePalmRejection}
+                title="ការពារបាតដៃប៉ះ (Huawei Pen Lite / Stylus Only — ប្រើម្រាមដៃពីរពង្រីកក្រដាសបាន)"
+                aria-pressed={palmRejection}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
+                  palmRejection
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <PenTool className="w-3 h-3" />
+                <span>{palmRejection ? 'Huawei Pen Only' : 'Pen + Touch'}</span>
+              </button>
+            </div>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowTableMenu((prev) => !prev)}
-              aria-expanded={showTableMenu}
-              title="បញ្ចូលតារាង"
-              className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 transition"
-            >
-              <Table2 className="w-3.5 h-3.5" />
-              <span>+ តារាង</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-1">
+              {freehandButtons.map((btn) => {
+                const Icon = btn.icon;
+                const active = tool === btn.id;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => setTool(btn.id)}
+                    title={btn.title}
+                    aria-label={btn.title}
+                    aria-pressed={active}
+                    className={`px-2 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span className="text-[11px]">{btn.label}</span>
+                  </button>
+                );
+              })}
 
-            {showTableMenu && (
-              <div className="absolute left-0 top-full mt-2 z-50 w-60 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl space-y-2.5">
-                <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
-                  ជ្រើសទំហំតារាង
-                </p>
-                <div className="grid grid-cols-4 gap-1.5">
-                  {[
-                    [2, 2],
-                    [3, 3],
-                    [4, 3],
-                    [5, 4],
-                  ].map(([r, c]) => (
-                    <button
-                      key={`${r}x${c}`}
-                      type="button"
-                      onClick={() => handleInsertTable(r, c)}
-                      className="py-1.5 rounded-lg bg-slate-100 hover:bg-purple-600 hover:text-white dark:bg-slate-700 text-xs font-bold tabular-nums transition"
-                    >
-                      {r}×{c}
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-700">
-                  <label className="text-[11px] font-semibold">
-                    ជួរដេក
-                    <input
-                      type="number"
-                      min={1}
-                      max={12}
-                      value={tableRowsInput}
-                      onChange={(e) =>
-                        setTableRowsInput(
-                          Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1))
-                        )
-                      }
-                      className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
-                    />
-                  </label>
-                  <label className="text-[11px] font-semibold">
-                    ជួរឈរ
-                    <input
-                      type="number"
-                      min={1}
-                      max={10}
-                      value={tableColsInput}
-                      onChange={(e) =>
-                        setTableColsInput(
-                          Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1))
-                        )
-                      }
-                      className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
-                    />
-                  </label>
-                </div>
+              <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" />
+
+              {shapeButtons.map((btn) => {
+                const Icon = btn.icon;
+                const active = tool === btn.id;
+                return (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => setTool(btn.id)}
+                    title={btn.title}
+                    aria-label={btn.title}
+                    aria-pressed={active}
+                    className={`${
+                      btn.label ? 'px-2 py-1.5 text-[11px] font-bold' : 'p-1.5'
+                    } rounded-lg transition ${
+                      active
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                    }`}
+                  >
+                    {Icon ? (
+                      <Icon className={`w-3.5 h-3.5 ${btn.rotate ? '-rotate-45' : ''}`} />
+                    ) : (
+                      btn.label
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1 rounded-xl">
+                {COLOR_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`ពណ៌ ${c}`}
+                    onClick={() => setPenColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`w-5 h-5 rounded-full border shadow-xs transition ${
+                      penColor === c ? 'ring-2 ring-blue-500 border-white scale-110' : 'border-white'
+                    }`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="ជ្រើសរើសពណ៌បន្ថែម"
+                  value={penColor}
+                  onChange={(e) => setPenColor(e.target.value)}
+                  className="w-6 h-5 rounded cursor-pointer bg-transparent border-0"
+                />
+              </div>
+
+              <select
+                aria-label="កម្រាស់ប៊ិក"
+                value={penWidth}
+                onChange={(e) => setPenWidth(parseInt(e.target.value, 10))}
+                className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none"
+              >
+                <option value={2}>ស្តើង (2px)</option>
+                <option value={4}>មធ្យម (4px)</option>
+                <option value={8}>ក្រាស់ (8px)</option>
+                <option value={16}>ធំ (16px)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Section 2: Word Paper Writing & Insert Elements */}
+          <div
+            data-testid="toolbar-section-word"
+            className={`${
+              mobileToolbarSection === 'word' ? 'flex' : 'hidden md:flex'
+            } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                ២. សរសេរលើក្រដាសដូច Word & បញ្ចូល
+              </span>
+              <span className="text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                Keyboard • តារាង • រូបភាព
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={activateWordPaperMode}
+                aria-pressed={tool === 'text'}
+                title="សរសេរ Keyboard លើផ្ទៃក្រដាសដូច Microsoft Word"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  tool === 'text'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200'
+                }`}
+              >
+                <Type className="w-3.5 h-3.5" />
+                <span>សរសេរ Word លើក្រដាស</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTool('select')}
+                aria-pressed={tool === 'select'}
+                title="ជ្រើស & រំកិល TextBox តារាង ឬរូបភាព"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  tool === 'select'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <MousePointer2 className="w-3.5 h-3.5" />
+                <span>ជ្រើស & រំកិល</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleQuickAddTextBox}
+                title="បន្ថែមប្រអប់អក្សរចល័ត (TextBox)"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700/70 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 transition"
+              >
+                <Type className="w-3.5 h-3.5" />
+                <span>+ TextBox</span>
+              </button>
+
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => handleInsertTable(tableRowsInput, tableColsInput)}
-                  className="w-full py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition"
+                  onClick={() => setShowTableMenu((prev) => !prev)}
+                  aria-expanded={showTableMenu}
+                  title="បញ្ចូលតារាង"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700/70 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 transition"
                 >
-                  បង្កើតតារាង ({tableRowsInput}×{tableColsInput})
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>+ តារាង</span>
                 </button>
+
+                {showTableMenu && (
+                  <div className="absolute left-0 top-full mt-2 z-50 w-60 p-3 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl space-y-2.5">
+                    <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                      ជ្រើសទំហំតារាង
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {[
+                        [2, 2],
+                        [3, 3],
+                        [4, 3],
+                        [5, 4],
+                      ].map(([r, c]) => (
+                        <button
+                          key={`${r}x${c}`}
+                          type="button"
+                          onClick={() => handleInsertTable(r, c)}
+                          className="py-1.5 rounded-lg bg-slate-100 hover:bg-purple-600 hover:text-white dark:bg-slate-700 text-xs font-bold tabular-nums transition"
+                        >
+                          {r}×{c}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-700">
+                      <label className="text-[11px] font-semibold">
+                        ជួរដេក
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          value={tableRowsInput}
+                          onChange={(e) =>
+                            setTableRowsInput(
+                              Math.max(1, Math.min(12, parseInt(e.target.value, 10) || 1))
+                            )
+                          }
+                          className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
+                        />
+                      </label>
+                      <label className="text-[11px] font-semibold">
+                        ជួរឈរ
+                        <input
+                          type="number"
+                          min={1}
+                          max={10}
+                          value={tableColsInput}
+                          onChange={(e) =>
+                            setTableColsInput(
+                              Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1))
+                            )
+                          }
+                          className="mt-1 w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs outline-none"
+                        />
+                      </label>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleInsertTable(tableRowsInput, tableColsInput)}
+                      className="w-full py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition"
+                    >
+                      បង្កើតតារាង ({tableRowsInput}×{tableColsInput})
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
 
-          <button
-            type="button"
-            onClick={() => imageInputRef.current?.click()}
-            title="បញ្ចូលរូបភាពពីឧបករណ៍ (ឬ Paste Ctrl+V)"
-            className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 transition"
-          >
-            <ImagePlus className="w-3.5 h-3.5" />
-            <span>+ រូបភាព</span>
-          </button>
-          <input
-            ref={imageInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) insertImageFile(file);
-              e.target.value = '';
-            }}
-          />
-
-          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
-
-          {/* Geometry Overlay Toggles */}
-          <button
-            type="button"
-            onClick={() => toggleOverlay('ruler')}
-            title="បន្ទាត់ម៉ែត្រ (Ruler)"
-            aria-pressed={overlays.ruler.open}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              overlays.ruler.open
-                ? 'bg-amber-500 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-slate-600'
-            }`}
-          >
-            <Ruler className="w-3.5 h-3.5" />
-            <span>បន្ទាត់ម៉ែត្រ</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleOverlay('setsquare')}
-            title="បន្ទាត់កែង (Set Square)"
-            aria-pressed={overlays.setsquare.open}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              overlays.setsquare.open
-                ? 'bg-amber-500 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-slate-600'
-            }`}
-          >
-            <Triangle className="w-3.5 h-3.5" />
-            <span>បន្ទាត់កែង</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleOverlay('protractor')}
-            title="រ៉ាប័រទ័រ (Protractor)"
-            aria-pressed={overlays.protractor.open}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              overlays.protractor.open
-                ? 'bg-amber-500 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-slate-600'
-            }`}
-          >
-            <Gauge className="w-3.5 h-3.5" />
-            <span>រ៉ាប័រទ័រ</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => toggleOverlay('frenchcurve')}
-            title="បន្ទាត់កោង / ប៉ារ៉ាបូល (French Curve)"
-            aria-pressed={overlays.frenchcurve.open}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              overlays.frenchcurve.open
-                ? 'bg-amber-500 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 hover:bg-amber-100 dark:hover:bg-slate-600'
-            }`}
-          >
-            <Spline className="w-3.5 h-3.5" />
-            <span>បន្ទាត់កោង</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSnapToRuler((prev) => !prev)}
-            title="បិទ/បើក ការគូសរត់ត្រង់តាមគែមបន្ទាត់"
-            aria-pressed={snapToRuler}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              snapToRuler
-                ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                : 'bg-slate-100 dark:bg-slate-700 text-slate-500'
-            }`}
-          >
-            {snapToRuler ? 'គូសតាមបន្ទាត់: បើក' : 'គូសតាមបន្ទាត់: បិទ'}
-          </button>
-
-          <div className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-1" />
-
-          <button
-            type="button"
-            onClick={() => setTool('eraser')}
-            title="ជ័រលុប (Eraser)"
-            aria-label="ជ័រលុប"
-            aria-pressed={tool === 'eraser'}
-            className={`p-2 rounded-xl transition ${
-              tool === 'eraser'
-                ? 'bg-blue-600 text-white'
-                : 'hover:bg-slate-100 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Eraser className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTogglePalmRejection}
-            title="ការពារបាតដៃប៉ះ (Huawei Pen Lite / Stylus Only — ប្រើម្រាមដៃពីរពង្រីកក្រដាសបាន)"
-            aria-pressed={palmRejection}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              palmRejection
-                ? 'bg-emerald-600 text-white'
-                : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-            }`}
-          >
-            <PenTool className="w-3.5 h-3.5" />
-            <span>{palmRejection ? 'Huawei Pen Only' : 'Pen + Touch'}</span>
-          </button>
-        </div>
-
-        {/* Colors & Thickness */}
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl">
-            {COLOR_PRESETS.map((c) => (
               <button
-                key={c}
                 type="button"
-                aria-label={`ពណ៌ ${c}`}
-                onClick={() => setPenColor(c)}
-                style={{ backgroundColor: c }}
-                className={`w-5 h-5 rounded-full border shadow-sm transition ${
-                  penColor === c ? 'ring-2 ring-blue-500 border-white scale-110' : 'border-white'
-                }`}
+                onClick={() => imageInputRef.current?.click()}
+                title="បញ្ចូលរូបភាពពីឧបករណ៍ (ឬ Paste Ctrl+V)"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 transition"
+              >
+                <ImagePlus className="w-3.5 h-3.5" />
+                <span>+ រូបភាព</span>
+              </button>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) insertImageFile(file);
+                  e.target.value = '';
+                }}
               />
-            ))}
-            <input
-              type="color"
-              aria-label="ជ្រើសរើសពណ៌បន្ថែម"
-              value={penColor}
-              onChange={(e) => setPenColor(e.target.value)}
-              className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
-            />
+            </div>
           </div>
 
-          <select
-            aria-label="កម្រាស់ប៊ិក"
-            value={penWidth}
-            onChange={(e) => setPenWidth(parseInt(e.target.value, 10))}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none"
-          >
-            <option value={2}>ស្តើង (2px)</option>
-            <option value={4}>មធ្យម (4px)</option>
-            <option value={8}>ក្រាស់ (8px)</option>
-            <option value={16}>ធំ (16px)</option>
-          </select>
-        </div>
-
-        {/* Paper Style, Paper Zoom, Multi-page, Undo/Clear */}
-        <div className="flex flex-wrap items-center gap-1.5 w-full xl:w-auto justify-between xl:justify-end pt-1 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-700">
-          <button
-            type="button"
-            onClick={handleTogglePageLock}
-            aria-pressed={pageLocked}
-            aria-label={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រ'}
-            title={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រពេលសរសេរ'}
-            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
-              pageLocked
-                ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm'
-                : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-            }`}
-          >
-            {pageLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-            <span>{pageLocked ? 'បានចាក់សោរទំព័រ' : 'ចាក់សោរទំព័រ'}</span>
-          </button>
-
-          {/* Paper Zoom Controls */}
+          {/* Section 3: Geometry Rulers & Edge Snapping */}
           <div
-            className={`flex items-center gap-0.5 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl ${
-              pageLocked ? 'opacity-50' : ''
-            }`}
+            data-testid="toolbar-section-geometry"
+            className={`${
+              mobileToolbarSection === 'geometry' ? 'flex' : 'hidden md:flex'
+            } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
-            <button
-              type="button"
-              onClick={() => handleAdjustPaperZoom(-0.25)}
-              disabled={pageLocked || paperZoom <= MIN_PAPER_ZOOM}
-              aria-label="បង្រួមក្រដាស"
-              title="បង្រួមក្រដាស (-25%)"
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
-            >
-              <ZoomOut className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleResetPaperZoom}
-              disabled={pageLocked}
-              aria-label="កំណត់ទំហំក្រដាស 100%"
-              title="កំណត់ទំហំក្រដាសដើម (100%)"
-              className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-white dark:hover:bg-slate-600 rounded-lg disabled:pointer-events-none"
-            >
-              {Math.round(paperZoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAdjustPaperZoom(0.25)}
-              disabled={pageLocked || paperZoom >= MAX_PAPER_ZOOM}
-              aria-label="ពង្រីកក្រដាស"
-              title="ពង្រីកក្រដាស (+25%)"
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
-            >
-              <ZoomIn className="w-3.5 h-3.5" />
-            </button>
-            {paperSize !== 'screen' && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                ៣. ឧបករណ៍បន្ទាត់ធរណីមាត្រ
+              </span>
               <button
                 type="button"
-                onClick={handleFitPaperPage}
-                disabled={pageLocked}
-                aria-label="សមល្មមទំព័រ A4"
-                title="បង្ហាញពេញទំព័រ A4"
-                className="px-2 py-1 text-[11px] font-bold hover:bg-white dark:hover:bg-slate-600 rounded-lg text-indigo-600 dark:text-indigo-300 disabled:opacity-40"
+                onClick={() => setSnapToRuler((prev) => !prev)}
+                title="បិទ/បើក ការគូសរត់ត្រង់តាមគែមបន្ទាត់"
+                aria-pressed={snapToRuler}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
+                  snapToRuler
+                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500'
+                }`}
               >
-                សមល្មម
+                {snapToRuler ? 'គូសតាមបន្ទាត់: បើក' : 'គូសតាមបន្ទាត់: បិទ'}
               </button>
-            )}
-            {(paperZoom !== 1 || paperPan.x !== 0 || paperPan.y !== 0) && (
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleResetPaperZoom}
-                disabled={pageLocked}
-                aria-label="កំណត់ទីតាំងក្រដាសឡើងវិញ"
-                title="កំណត់ទីតាំងក្រដាសឡើងវិញ"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400 disabled:opacity-40"
+                onClick={() => toggleOverlay('ruler')}
+                title="បន្ទាត់ម៉ែត្រ (Ruler)"
+                aria-pressed={overlays.ruler.open}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  overlays.ruler.open
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-slate-700'
+                }`}
               >
-                <RotateCcw className="w-3.5 h-3.5" />
+                <Ruler className="w-3.5 h-3.5" />
+                <span>បន្ទាត់ម៉ែត្រ</span>
               </button>
-            )}
+
+              <button
+                type="button"
+                onClick={() => toggleOverlay('setsquare')}
+                title="បន្ទាត់កែង (Set Square)"
+                aria-pressed={overlays.setsquare.open}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  overlays.setsquare.open
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Triangle className="w-3.5 h-3.5" />
+                <span>បន្ទាត់កែង</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleOverlay('protractor')}
+                title="រ៉ាប័រទ័រ (Protractor)"
+                aria-pressed={overlays.protractor.open}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  overlays.protractor.open
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Gauge className="w-3.5 h-3.5" />
+                <span>រ៉ាប័រទ័រ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => toggleOverlay('frenchcurve')}
+                title="បន្ទាត់កោង / ប៉ារ៉ាបូល (French Curve)"
+                aria-pressed={overlays.frenchcurve.open}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+                  overlays.frenchcurve.open
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-amber-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Spline className="w-3.5 h-3.5" />
+                <span>បន្ទាត់កោង</span>
+              </button>
+            </div>
           </div>
 
-          {/* Multi-Page Controls */}
+          {/* Section 4: Page Navigation, Zoom, Paper Size & Paper Pattern */}
           <div
-            className={`flex items-center gap-1 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl ${
-              pageLocked ? 'opacity-50' : ''
-            }`}
+            data-testid="toolbar-section-paper"
+            className={`${
+              mobileToolbarSection === 'paper' ? 'flex' : 'hidden md:flex'
+            } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
-            <button
-              type="button"
-              onClick={() => switchPage(Math.max(0, activePageIndex - 1))}
-              disabled={pageLocked || activePageIndex === 0}
-              aria-label="ទំព័រមុន"
-              title="ទំព័រមុន"
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span className="px-2 text-xs font-bold tabular-nums">
-              ទំព័រ {activePageIndex + 1}/{totalPages}
-            </span>
-            <button
-              type="button"
-              onClick={() => switchPage(Math.min(totalPages - 1, activePageIndex + 1))}
-              disabled={pageLocked || activePageIndex >= totalPages - 1}
-              aria-label="ទំព័របន្ទាប់"
-              title="ទំព័របន្ទាប់"
-              className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={handleAddPage}
-              disabled={pageLocked}
-              aria-label="បន្ថែមទំព័រក្រដាសថ្មី"
-              title="បន្ថែមទំព័រក្រដាសថ្មី"
-              className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              <span>+ បន្ថែមទំព័រ</span>
-            </button>
-            {totalPages > 1 && (
-              <button
-                type="button"
-                onClick={handleDeleteCurrentPage}
-                disabled={pageLocked}
-                aria-label="លុបទំព័របច្ចុប្បន្ន"
-                title="លុបទំព័របច្ចុប្បន្ន"
-                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40 disabled:opacity-40"
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                ៤. ទំព័រ ពង្រីក & ប្រភេទក្រដាស
+              </span>
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                ទំព័រ {activePageIndex + 1}/{totalPages}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Paper Zoom Controls */}
+              <div
+                className={`flex items-center gap-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 rounded-xl ${
+                  pageLocked ? 'opacity-50' : ''
+                }`}
               >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            )}
+                <button
+                  type="button"
+                  onClick={() => handleAdjustPaperZoom(-0.25)}
+                  disabled={pageLocked || paperZoom <= MIN_PAPER_ZOOM}
+                  aria-label="បង្រួមក្រដាស"
+                  title="បង្រួមក្រដាស (-25%)"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetPaperZoom}
+                  disabled={pageLocked}
+                  aria-label="កំណត់ទំហំក្រដាស 100%"
+                  title="កំណត់ទំហំក្រដាសដើម (100%)"
+                  className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg disabled:pointer-events-none"
+                >
+                  {Math.round(paperZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAdjustPaperZoom(0.25)}
+                  disabled={pageLocked || paperZoom >= MAX_PAPER_ZOOM}
+                  aria-label="ពង្រីកក្រដាស"
+                  title="ពង្រីកក្រដាស (+25%)"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                {paperSize !== 'screen' && (
+                  <button
+                    type="button"
+                    onClick={handleFitPaperPage}
+                    disabled={pageLocked}
+                    aria-label="សមល្មមទំព័រ A4"
+                    title="បង្ហាញពេញទំព័រ A4"
+                    className="px-2 py-1 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-indigo-600 dark:text-indigo-300 disabled:opacity-40"
+                  >
+                    សមល្មម
+                  </button>
+                )}
+                {(paperZoom !== 1 || paperPan.x !== 0 || paperPan.y !== 0) && (
+                  <button
+                    type="button"
+                    onClick={handleResetPaperZoom}
+                    disabled={pageLocked}
+                    aria-label="កំណត់ទីតាំងក្រដាសឡើងវិញ"
+                    title="កំណត់ទីតាំងក្រដាសឡើងវិញ"
+                    className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 disabled:opacity-40"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Multi-Page Controls */}
+              <div
+                className={`flex items-center gap-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 rounded-xl ${
+                  pageLocked ? 'opacity-50' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => switchPage(Math.max(0, activePageIndex - 1))}
+                  disabled={pageLocked || activePageIndex === 0}
+                  aria-label="ទំព័រមុន"
+                  title="ទំព័រមុន"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1.5 text-xs font-bold tabular-nums">
+                  {activePageIndex + 1}/{totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => switchPage(Math.min(totalPages - 1, activePageIndex + 1))}
+                  disabled={pageLocked || activePageIndex >= totalPages - 1}
+                  aria-label="ទំព័របន្ទាប់"
+                  title="ទំព័របន្ទាប់"
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAddPage}
+                  disabled={pageLocked}
+                  aria-label="បន្ថែមទំព័រក្រដាសថ្មី"
+                  title="បន្ថែមទំព័រក្រដាសថ្មី"
+                  className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  <span>+ ទំព័រ</span>
+                </button>
+                {totalPages > 1 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteCurrentPage}
+                    disabled={pageLocked}
+                    aria-label="លុបទំព័របច្ចុប្បន្ន"
+                    title="លុបទំព័របច្ចុប្បន្ន"
+                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40 disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <select
+                aria-label="ទំហំក្រដាស (A4 ផ្តេក/បញ្ឈរ)"
+                disabled={pageLocked}
+                value={paperSize}
+                onChange={(e) => handleChangePaperSize(e.target.value as PaperSizeMode)}
+                className="w-full p-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
+              >
+                <option value="screen">ទំហំ: ពេញអេក្រង់</option>
+                <option value="a4-portrait">A4 បញ្ឈរ (Portrait)</option>
+                <option value="a4-landscape">A4 ផ្តេក (Landscape)</option>
+              </select>
+
+              <select
+                aria-label="ប្រភេទក្រដាស"
+                disabled={pageLocked}
+                value={paperStyle}
+                onChange={(e) => setPaperStyle(e.target.value as PaperStyle)}
+                className="w-full p-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
+              >
+                <option value="paper-exam">ក្រដាសប្រឡងស្តង់ដា</option>
+                <option value="paper-khmer-notebook">ក្រឡាសៀវភៅ (៤ ជាន់)</option>
+                <option value="paper-grid">ក្រឡាការ៉ូ</option>
+                <option value="paper-lined">បន្ទាត់ផ្តេក</option>
+                <option value="paper-dotted">ក្រឡាចំណុច</option>
+                <option value="paper-blank">ក្រដាសទទេ</option>
+              </select>
+            </div>
           </div>
-
-          {/* Paper Size & Orientation (Screen / A4 Portrait / A4 Landscape) */}
-          <select
-            aria-label="ទំហំក្រដាស (A4 ផ្តេក/បញ្ឈរ)"
-            disabled={pageLocked}
-            value={paperSize}
-            onChange={(e) => handleChangePaperSize(e.target.value as PaperSizeMode)}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
-          >
-            <option value="screen">ទំហំ: ពេញអេក្រង់</option>
-            <option value="a4-portrait">A4 បញ្ឈរ (Portrait)</option>
-            <option value="a4-landscape">A4 ផ្តេក (Landscape)</option>
-          </select>
-
-          <select
-            aria-label="ប្រភេទក្រដាស"
-            disabled={pageLocked}
-            value={paperStyle}
-            onChange={(e) => setPaperStyle(e.target.value as PaperStyle)}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
-          >
-            <option value="paper-exam">ក្រដាសប្រឡងស្តង់ដា</option>
-            <option value="paper-khmer-notebook">ក្រឡាសៀវភៅ (បន្ទាត់មេ ៤ ជាន់)</option>
-            <option value="paper-grid">ក្រឡាការ៉ូ</option>
-            <option value="paper-lined">បន្ទាត់ផ្តេក</option>
-            <option value="paper-dotted">ក្រឡាចំណុច</option>
-            <option value="paper-blank">ក្រដាសទទេ</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={handleUndo}
-            title="ត្រឡប់ក្រោយ (Undo)"
-            aria-label="ត្រឡប់ក្រោយ"
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
-          >
-            <Undo2 className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => clearCanvasSurface(true)}
-            title="លុបទាំងអស់"
-            aria-label="លុបផ្ទាំងគំនូរទាំងអស់"
-            className="p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
         </div>
       </div>
 
-      {/* Keyboard / Font / Element Formatting Bar */}
+      {/* Word Document / Element Formatting Ribbon */}
       {(tool === 'text' || tool === 'select' || selectedElement !== null) && (
-        <div className="bg-indigo-50/90 dark:bg-slate-800/95 px-3 py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-2 shadow-xs">
-          <span className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
-            {tool === 'text'
-              ? 'ចុចលើក្រដាសដើម្បីសរសេរ Keyboard៖'
+        <div
+          data-testid="word-formatting-ribbon"
+          className="bg-indigo-50/90 dark:bg-slate-800/95 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-1.5 sm:gap-2 shadow-xs"
+        >
+          <span className="hidden sm:inline text-xs font-bold text-indigo-700 dark:text-indigo-300">
+            {isWordMode
+              ? 'សរសេរលើក្រដាសដូច Word៖'
               : 'កំណែទម្រង់អក្សរ & ធាតុ៖'}
           </span>
 
           <select
             aria-label="ពុម្ពអក្សរ"
-            value={
-              selectedElement &&
-              (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                ? selectedElement.fontFamily
-                : textFont
-            }
+            value={activeFontId}
             onChange={(e) => {
               const nextFont = e.target.value as KhmerFontId;
               setTextFont(nextFont);
@@ -2774,17 +3103,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 (selectedElement.type === 'textbox' || selectedElement.type === 'table')
               ) {
                 handleChangeElement({ ...selectedElement, fontFamily: nextFont });
+              } else if (isWordMode) {
+                wordEditorRef.current?.applyInlineStyle(
+                  { fontFamily: nextFont },
+                  { focusEditor: false }
+                );
               }
             }}
-            style={{
-              fontFamily: getKhmerFontCss(
-                selectedElement &&
-                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                  ? selectedElement.fontFamily
-                  : textFont
-              ),
-            }}
-            className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none"
+            style={{ fontFamily: getKhmerFontCss(activeFontId) }}
+            className="px-2 sm:px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none"
           >
             {KHMER_FONT_OPTIONS.map((f) => (
               <option key={f.id} value={f.id} style={{ fontFamily: f.cssFamily }}>
@@ -2797,15 +3124,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl p-0.5">
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               aria-label="បង្រួមទំហំអក្សរ"
               title="បង្រួមទំហំអក្សរ (-2px)"
               onClick={() => {
-                const cur =
-                  selectedElement &&
-                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                    ? selectedElement.fontSize
-                    : textSize;
-                applyFontSizeToSelectionOrDefault(cur - (cur > 36 ? 4 : 2));
+                applyFontSizeToSelectionOrDefault(
+                  activeFontSize - (activeFontSize > 36 ? 4 : 2),
+                  true
+                );
               }}
               className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
             >
@@ -2824,14 +3150,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 setFontSizeInput(raw);
                 const parsed = parseInt(raw, 10);
                 if (Number.isFinite(parsed) && parsed >= MIN_FONT_SIZE && parsed <= MAX_FONT_SIZE) {
-                  applyFontSizeToSelectionOrDefault(parsed);
+                  applyFontSizeToSelectionOrDefault(parsed, false);
                 }
               }}
               onBlur={() => {
                 const parsed = parseInt(fontSizeInput, 10);
-                applyFontSizeToSelectionOrDefault(Number.isFinite(parsed) ? parsed : textSize);
+                applyFontSizeToSelectionOrDefault(
+                  Number.isFinite(parsed) ? parsed : activeFontSize,
+                  false
+                );
               }}
-              className="w-14 text-center bg-transparent text-xs font-bold tabular-nums outline-none"
+              className="w-12 text-center bg-transparent text-xs font-bold tabular-nums outline-none"
             />
             <span className="text-[11px] font-semibold text-slate-400 pr-1">px</span>
             <datalist id="pen-font-size-presets">
@@ -2841,15 +3170,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </datalist>
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               aria-label="ពង្រីកទំហំអក្សរ"
               title="ពង្រីកទំហំអក្សរ (+2px)"
               onClick={() => {
-                const cur =
-                  selectedElement &&
-                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                    ? selectedElement.fontSize
-                    : textSize;
-                applyFontSizeToSelectionOrDefault(cur + (cur >= 36 ? 4 : 2));
+                applyFontSizeToSelectionOrDefault(
+                  activeFontSize + (activeFontSize >= 36 ? 4 : 2),
+                  true
+                );
               }}
               className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
             >
@@ -2857,129 +3185,328 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           </div>
 
-          {selectedElement?.type === 'textbox' && (
-            <>
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
-                <button
-                  type="button"
-                  aria-label="អក្សរដិត (Bold)"
-                  aria-pressed={selectedElement.bold}
-                  onClick={() =>
+          {/* Inline Bold / Italic / Underline (Word Mode + TextBox) */}
+          {(isWordMode || selectedElement?.type === 'textbox') && (
+            <div className="flex items-center gap-1 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="អក្សរដិត (Bold)"
+                aria-pressed={
+                  selectedElement?.type === 'textbox'
+                    ? selectedElement.bold
+                    : wordSelection.bold
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
                     handleChangeElement({
                       ...selectedElement,
                       bold: !selectedElement.bold,
-                    })
+                    });
+                  } else {
+                    wordEditorRef.current?.applyInlineStyle({ bold: !wordSelection.bold });
                   }
-                  className={`p-1.5 rounded-lg ${
-                    selectedElement.bold ? 'bg-indigo-600 text-white' : ''
-                  }`}
-                >
-                  <Bold className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="អក្សរទ្រេត (Italic)"
-                  aria-pressed={selectedElement.italic}
-                  onClick={() =>
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (
+                    selectedElement?.type === 'textbox'
+                      ? selectedElement.bold
+                      : wordSelection.bold
+                  )
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <Bold className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="អក្សរទ្រេត (Italic)"
+                aria-pressed={
+                  selectedElement?.type === 'textbox'
+                    ? selectedElement.italic
+                    : wordSelection.italic
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
                     handleChangeElement({
                       ...selectedElement,
                       italic: !selectedElement.italic,
-                    })
+                    });
+                  } else {
+                    wordEditorRef.current?.applyInlineStyle({
+                      italic: !wordSelection.italic,
+                    });
                   }
-                  className={`p-1.5 rounded-lg ${
-                    selectedElement.italic ? 'bg-indigo-600 text-white' : ''
-                  }`}
-                >
-                  <Italic className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="គូសបន្ទាត់ពីក្រោម (Underline)"
-                  aria-pressed={selectedElement.underline}
-                  onClick={() =>
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (
+                    selectedElement?.type === 'textbox'
+                      ? selectedElement.italic
+                      : wordSelection.italic
+                  )
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <Italic className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="គូសបន្ទាត់ពីក្រោម (Underline)"
+                aria-pressed={
+                  selectedElement?.type === 'textbox'
+                    ? selectedElement.underline
+                    : wordSelection.underline
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
                     handleChangeElement({
                       ...selectedElement,
                       underline: !selectedElement.underline,
-                    })
+                    });
+                  } else {
+                    wordEditorRef.current?.applyInlineStyle({
+                      underline: !wordSelection.underline,
+                    });
+                  }
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (
+                    selectedElement?.type === 'textbox'
+                      ? selectedElement.underline
+                      : wordSelection.underline
+                  )
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Alignment (Left / Center / Right / Justify) */}
+          {(isWordMode || selectedElement?.type === 'textbox') && (
+            <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="តម្រឹមឆ្វេង"
+                aria-pressed={
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'left'
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
+                    handleChangeElement({ ...selectedElement, align: 'left' });
+                  } else {
+                    wordEditorRef.current?.applyBlockFormat({ align: 'left' });
+                  }
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'left'
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <AlignLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="តម្រឹមកណ្តាល"
+                aria-pressed={
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'center'
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
+                    handleChangeElement({ ...selectedElement, align: 'center' });
+                  } else {
+                    wordEditorRef.current?.applyBlockFormat({ align: 'center' });
+                  }
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'center'
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <AlignCenter className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                aria-label="តម្រឹមស្តាំ"
+                aria-pressed={
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'right'
+                }
+                onClick={() => {
+                  if (selectedElement?.type === 'textbox') {
+                    handleChangeElement({ ...selectedElement, align: 'right' });
+                  } else {
+                    wordEditorRef.current?.applyBlockFormat({ align: 'right' });
+                  }
+                }}
+                className={`p-1.5 rounded-lg ${
+                  (selectedElement?.type === 'textbox'
+                    ? selectedElement.align
+                    : wordSelection.align) === 'right'
+                    ? 'bg-indigo-600 text-white'
+                    : ''
+                }`}
+              >
+                <AlignRight className="w-3.5 h-3.5" />
+              </button>
+              {isWordMode && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label="តម្រឹមសងខាង (Justify)"
+                  aria-pressed={wordSelection.align === 'justify'}
+                  onClick={() =>
+                    wordEditorRef.current?.applyBlockFormat({ align: 'justify' })
                   }
                   className={`p-1.5 rounded-lg ${
-                    selectedElement.underline ? 'bg-indigo-600 text-white' : ''
+                    wordSelection.align === 'justify' ? 'bg-indigo-600 text-white' : ''
                   }`}
                 >
-                  <Underline className="w-3.5 h-3.5" />
+                  <AlignJustify className="w-3.5 h-3.5" />
                 </button>
-              </div>
+              )}
+            </div>
+          )}
 
+          {/* Word-Only Lists, Indent & Line Spacing */}
+          {isWordMode && (
+            <>
               <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
                 <button
                   type="button"
-                  aria-label="តម្រឹមឆ្វេង"
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label="បញ្ជីចំណុច (Bullet List)"
+                  aria-pressed={wordSelection.listType === 'bullet'}
                   onClick={() =>
-                    handleChangeElement({ ...selectedElement, align: 'left' })
+                    wordEditorRef.current?.applyBlockFormat({ listType: 'bullet' })
                   }
                   className={`p-1.5 rounded-lg ${
-                    selectedElement.align === 'left' ? 'bg-indigo-600 text-white' : ''
+                    wordSelection.listType === 'bullet' ? 'bg-indigo-600 text-white' : ''
                   }`}
                 >
-                  <AlignLeft className="w-3.5 h-3.5" />
+                  <List className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  aria-label="តម្រឹមកណ្តាល"
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label="បញ្ជីលេខរៀង (Numbered List)"
+                  aria-pressed={wordSelection.listType === 'number'}
                   onClick={() =>
-                    handleChangeElement({ ...selectedElement, align: 'center' })
+                    wordEditorRef.current?.applyBlockFormat({ listType: 'number' })
                   }
                   className={`p-1.5 rounded-lg ${
-                    selectedElement.align === 'center' ? 'bg-indigo-600 text-white' : ''
+                    wordSelection.listType === 'number' ? 'bg-indigo-600 text-white' : ''
                   }`}
                 >
-                  <AlignCenter className="w-3.5 h-3.5" />
+                  <ListOrdered className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
-                  aria-label="តម្រឹមស្តាំ"
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label="បន្ថយចូលបន្ទាត់ (Outdent)"
                   onClick={() =>
-                    handleChangeElement({ ...selectedElement, align: 'right' })
+                    wordEditorRef.current?.applyBlockFormat({ indentDelta: -1 })
                   }
-                  className={`p-1.5 rounded-lg ${
-                    selectedElement.align === 'right' ? 'bg-indigo-600 text-white' : ''
-                  }`}
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600"
                 >
-                  <AlignRight className="w-3.5 h-3.5" />
+                  <IndentDecrease className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  aria-label="ចូលបន្ទាត់បន្ថែម (Indent)"
+                  onClick={() =>
+                    wordEditorRef.current?.applyBlockFormat({ indentDelta: 1 })
+                  }
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600"
+                >
+                  <IndentIncrease className="w-3.5 h-3.5" />
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={() =>
-                  handleChangeElement({
-                    ...selectedElement,
-                    boxed: !selectedElement.boxed,
-                  })
-                }
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
-                  selectedElement.boxed
-                    ? 'bg-white dark:bg-slate-700 border-indigo-400 text-indigo-700 dark:text-indigo-200'
-                    : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-600 dark:text-slate-300'
-                }`}
+              <select
+                aria-label="គម្លាតបន្ទាត់ (Line Spacing)"
+                value={String(wordSelection.lineHeight)}
+                onChange={(e) => {
+                  const lh = parseFloat(e.target.value);
+                  if (Number.isFinite(lh)) {
+                    wordEditorRef.current?.applyBlockFormat({ lineHeight: lh });
+                  }
+                }}
+                className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none tabular-nums"
               >
-                {selectedElement.boxed ? 'ផ្ទៃប្រអប់៖ បើក' : 'ផ្ទៃប្រអប់៖ ថ្លា'}
-              </button>
+                <option value="1.15">គម្លាត 1.15</option>
+                <option value="1.35">គម្លាត 1.35</option>
+                <option value="1.5">គម្លាត 1.5</option>
+                <option value="2">គម្លាត 2.0</option>
+              </select>
             </>
           )}
 
-          {selectedElement &&
-            (selectedElement.type === 'textbox' || selectedElement.type === 'table') && (
-              <input
-                type="color"
-                aria-label="ពណ៌អក្សរ"
-                value={selectedElement.color}
-                onChange={(e) =>
-                  handleChangeElement({ ...selectedElement, color: e.target.value })
+          {selectedElement?.type === 'textbox' && (
+            <button
+              type="button"
+              onClick={() =>
+                handleChangeElement({
+                  ...selectedElement,
+                  boxed: !selectedElement.boxed,
+                })
+              }
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+                selectedElement.boxed
+                  ? 'bg-white dark:bg-slate-700 border-indigo-400 text-indigo-700 dark:text-indigo-200'
+                  : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {selectedElement.boxed ? 'ផ្ទៃប្រអប់៖ បើក' : 'ផ្ទៃប្រអប់៖ ថ្លា'}
+            </button>
+          )}
+
+          {(isWordMode ||
+            (selectedElement &&
+              (selectedElement.type === 'textbox' || selectedElement.type === 'table'))) && (
+            <input
+              type="color"
+              aria-label="ពណ៌អក្សរ"
+              value={activeTextColor}
+              onChange={(e) => {
+                const nextColor = e.target.value;
+                setPenColor(nextColor);
+                if (
+                  selectedElement &&
+                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
+                ) {
+                  handleChangeElement({ ...selectedElement, color: nextColor });
+                } else if (isWordMode) {
+                  wordEditorRef.current?.applyInlineStyle(
+                    { color: nextColor },
+                    { focusEditor: false }
+                  );
                 }
-                className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0"
-              />
-            )}
+              }}
+              className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0"
+            />
+          )}
 
           {selectedElement?.type === 'table' && (
             <button
@@ -3011,6 +3538,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           )}
 
+          {isWordMode && wordBlocksHaveContent(currentSheetWordBlocks) && (
+            <button
+              type="button"
+              onClick={() =>
+                handleChangeCurrentWordBlocks([
+                  createEmptyWordBlock({
+                    fontFamily: textFont,
+                    fontSize: textSize,
+                    color: penColor,
+                  }),
+                ])
+              }
+              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>សម្អាត Word</span>
+            </button>
+          )}
+
           {(tool === 'text' || tool === 'select') && (
             <button
               type="button"
@@ -3027,7 +3573,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
-      {/* Zoomable GPU-Safe Paper Viewport with Interactive Geometry Tools Overlay */}
+      {/* Zoomable GPU-Safe Paper Viewport with Word Layer + Interactive Elements + Geometry Rulers */}
       <div
         ref={wrapperRef}
         id="canvas-wrapper"
@@ -3082,10 +3628,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             className="drawing-surface relative z-20 w-full h-full block"
           />
 
+          <PaperWordEditor
+            ref={wordEditorRef}
+            sheetKey={activeSheetKey}
+            blocks={currentSheetWordBlocks}
+            paperStyle={paperStyle}
+            paperWidth={paperLogicalSize.width}
+            active={tool === 'text'}
+            defaults={{ fontFamily: textFont, fontSize: textSize, color: penColor }}
+            onChangeBlocks={handleChangeCurrentWordBlocks}
+            onSelectionStateChange={setWordSelection}
+          />
+
           <PaperElementsOverlay
             elements={currentSheetElements}
-            interactive={tool === 'text' || tool === 'select'}
-            addTextOnClick={tool === 'text'}
+            interactive={tool === 'select'}
+            addTextOnClick={false}
             selectedId={selectedElementId}
             paperZoom={paperBaseScale * paperZoom}
             onSelect={setSelectedElementId}
@@ -3184,6 +3742,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         allSheets={allSessionSheets}
         currentQuestionId={currentQ.id}
         currentPageIndex={activePageIndex}
+        hasWordContent={anySheetHasWordContent}
         onClose={() => setShowExportModal(false)}
         onExport={handleExportSheets}
       />

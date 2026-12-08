@@ -13,6 +13,8 @@ import {
 import {
   filterSheetsByScope,
   makeSheetKey,
+  type DocxExportMode,
+  type ImageBundleMode,
   type PenExportFormat,
   type PenExportScope,
   type PenSheetMeta,
@@ -24,6 +26,8 @@ export interface PenExportRequest {
   selectedKeys: string[];
   includePaperBackground: boolean;
   includeHeader: boolean;
+  docxMode: DocxExportMode;
+  imageBundleMode: ImageBundleMode;
 }
 
 interface PenExportModalProps {
@@ -31,6 +35,7 @@ interface PenExportModalProps {
   allSheets: PenSheetMeta[];
   currentQuestionId: string;
   currentPageIndex: number;
+  hasWordContent?: boolean;
   onClose: () => void;
   onExport: (req: PenExportRequest) => Promise<void>;
 }
@@ -39,43 +44,55 @@ const FORMAT_OPTIONS: {
   id: PenExportFormat;
   label: string;
   ext: string;
+  pcHint: string;
   icon: React.FC<{ className?: string }>;
   accent: string;
+  buttonBg: string;
 }[] = [
   {
     id: 'pdf',
     label: 'PDF',
     ext: '.pdf',
+    pcHint: 'បើកលើ Acrobat / Browser',
     icon: FileText,
     accent: 'text-rose-600 dark:text-rose-400',
+    buttonBg: 'bg-rose-600 hover:bg-rose-700',
   },
   {
     id: 'docx',
     label: 'Word',
     ext: '.docx',
+    pcHint: 'បើកលើ Microsoft Word',
     icon: FileText,
     accent: 'text-blue-600 dark:text-blue-400',
+    buttonBg: 'bg-blue-600 hover:bg-blue-700',
   },
   {
     id: 'pptx',
     label: 'PowerPoint',
     ext: '.pptx',
+    pcHint: 'បើកលើ PowerPoint',
     icon: Presentation,
     accent: 'text-orange-600 dark:text-orange-400',
+    buttonBg: 'bg-orange-600 hover:bg-orange-700',
   },
   {
     id: 'jpg',
     label: 'JPG',
     ext: '.jpg',
+    pcHint: 'រូបភាពគុណភាពខ្ពស់',
     icon: ImageIcon,
     accent: 'text-emerald-600 dark:text-emerald-400',
+    buttonBg: 'bg-emerald-600 hover:bg-emerald-700',
   },
   {
     id: 'png',
     label: 'PNG',
     ext: '.png',
+    pcHint: 'រូបភាពច្បាស់លម្អិត',
     icon: ImageIcon,
     accent: 'text-purple-600 dark:text-purple-400',
+    buttonBg: 'bg-purple-600 hover:bg-purple-700',
   },
 ];
 
@@ -84,6 +101,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
   allSheets,
   currentQuestionId,
   currentPageIndex,
+  hasWordContent = false,
   onClose,
   onExport,
 }) => {
@@ -93,28 +111,33 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([currentKey]);
   const [includePaperBackground, setIncludePaperBackground] = useState<boolean>(true);
   const [includeHeader, setIncludeHeader] = useState<boolean>(true);
-  const [exporting, setExporting] = useState<boolean>(false);
+  const [docxMode, setDocxMode] = useState<DocxExportMode>(
+    hasWordContent ? 'editable' : 'visual'
+  );
+  const [imageBundleMode, setImageBundleMode] = useState<ImageBundleMode>('individual');
+  const [exportingFormat, setExportingFormat] = useState<PenExportFormat | null>(null);
 
   useEffect(() => {
     if (open) {
+      setDocxMode(hasWordContent ? 'editable' : 'visual');
       setSelectedKeys((prev) => {
         const validSet = new Set(allSheets.map((s) => s.key));
         const kept = prev.filter((k) => validSet.has(k));
         return kept.length > 0 ? kept : [currentKey];
       });
     }
-  }, [open, allSheets, currentKey]);
+  }, [open, allSheets, currentKey, hasWordContent]);
 
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !exporting) {
+      if (e.key === 'Escape' && !exportingFormat) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, exporting, onClose]);
+  }, [open, exportingFormat, onClose]);
 
   const targetSheets = useMemo(
     () =>
@@ -136,25 +159,29 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
     );
   };
 
-  const handleConfirmExport = async () => {
-    if (targetSheets.length === 0 || exporting) return;
-    setExporting(true);
+  const handleConfirmExport = async (chosenFormat: PenExportFormat = format) => {
+    if (targetSheets.length === 0 || exportingFormat) return;
+    setFormat(chosenFormat);
+    setExportingFormat(chosenFormat);
     try {
       await onExport({
-        format,
+        format: chosenFormat,
         scope,
         selectedKeys,
         includePaperBackground,
         includeHeader,
+        docxMode,
+        imageBundleMode,
       });
       onClose();
     } finally {
-      setExporting(false);
+      setExportingFormat(null);
     }
   };
 
-  const isMultiImageZip =
-    (format === 'jpg' || format === 'png') && targetSheets.length > 1;
+  const activeFormatInfo =
+    FORMAT_OPTIONS.find((f) => f.id === format) || FORMAT_OPTIONS[0];
+  const exporting = exportingFormat !== null;
 
   return (
     <div
@@ -167,7 +194,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby="pen-export-title"
-        className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden"
+        className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
@@ -177,10 +204,10 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
             </div>
             <div>
               <h3 id="pen-export-title" className="font-bold text-base sm:text-lg">
-                ទាញយកសន្លឹកកិច្ចការសរសេរ
+                ទាញយកសន្លឹកកិច្ចការតាមប្រភេទឯកសារ
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                ជ្រើសរើសទម្រង់ឯកសារ និងទំព័រដែលត្រូវទាញយក
+                ជ្រើសទំព័រ ហើយចុចទាញយកប្រភេទឯកសារនីមួយៗសម្រាប់បើកលើកុំព្យូទ័រ និងទូរស័ព្ទ
               </p>
             </div>
           </div>
@@ -197,42 +224,10 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
 
         {/* Body */}
         <div className="p-5 space-y-5 overflow-y-auto">
-          {/* Format Selection */}
+          {/* Scope Selection FIRST so user knows what pages are going into the file */}
           <div>
-            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-2">
-              ១. ជ្រើសរើសទម្រង់ឯកសារ
-            </p>
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {FORMAT_OPTIONS.map((opt) => {
-                const Icon = opt.icon;
-                const active = format === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setFormat(opt.id)}
-                    className={`p-2.5 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 transition ${
-                      active
-                        ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/40 shadow-xs'
-                        : 'border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600'
-                    }`}
-                  >
-                    <Icon className={`w-5 h-5 ${opt.accent}`} />
-                    <span className="text-xs font-bold">{opt.label}</span>
-                    <span className="text-[11px] text-slate-400 font-mono">
-                      {opt.ext}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Scope Selection */}
-          <div>
-            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide mb-2">
-              ២. ជ្រើសរើសទំព័រ
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2">
+              ១. ជ្រើសរើសទំព័រដែលត្រូវទាញយក
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
@@ -287,7 +282,6 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
               </button>
             </div>
 
-            {/* Multi-select Sheet Picker */}
             {scope === 'selected' && (
               <div className="mt-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -313,7 +307,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
                   </div>
                 </div>
 
-                <div className="max-h-44 overflow-y-auto space-y-1.5 pr-1">
+                <div className="max-h-40 overflow-y-auto space-y-1.5 pr-1">
                   {allSheets.map((sheet) => {
                     const checked = selectedKeys.includes(sheet.key);
                     const isCurrent = sheet.key === currentKey;
@@ -359,39 +353,167 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
             )}
           </div>
 
-          {/* Sheet Options */}
-          <div className="space-y-2 pt-1">
-            <label className="flex items-center gap-2.5 text-xs sm:text-sm font-medium cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includePaperBackground}
-                onChange={(e) => setIncludePaperBackground(e.target.checked)}
-                className="w-4 h-4 rounded accent-purple-600"
-              />
-              <span>រួមបញ្ចូលផ្ទៃក្រដាស (បន្ទាត់ / ក្រឡាសៀវភៅ)</span>
-            </label>
-            <label className="flex items-center gap-2.5 text-xs sm:text-sm font-medium cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeHeader}
-                onChange={(e) => setIncludeHeader(e.target.checked)}
-                className="w-4 h-4 rounded accent-purple-600"
-              />
-              <span>បង្ហាញប្រធានលំហាត់ និងលេខទំព័រនៅផ្នែកខាងលើ</span>
-            </label>
+          {/* Sheet Options + Word / Multi-Image Options */}
+          <div className="space-y-3 pt-1">
+            <div className="space-y-2">
+              <label className="flex items-center gap-2.5 text-xs sm:text-sm font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includePaperBackground}
+                  onChange={(e) => setIncludePaperBackground(e.target.checked)}
+                  className="w-4 h-4 rounded accent-purple-600"
+                />
+                <span>រួមបញ្ចូលផ្ទៃក្រដាស (បន្ទាត់ / ក្រឡាសៀវភៅ)</span>
+              </label>
+              <label className="flex items-center gap-2.5 text-xs sm:text-sm font-medium cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeHeader}
+                  onChange={(e) => setIncludeHeader(e.target.checked)}
+                  className="w-4 h-4 rounded accent-purple-600"
+                />
+                <span>បង្ហាញប្រធានលំហាត់ និងលេខទំព័រនៅផ្នែកខាងលើ</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  សម្រាប់ឯកសារ Word (.docx)
+                </p>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={docxMode === 'editable'}
+                    onClick={() => setDocxMode('editable')}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${
+                      docxMode === 'editable'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    អក្សរកែបាន
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={docxMode === 'visual'}
+                    onClick={() => setDocxMode('visual')}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${
+                      docxMode === 'visual'
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    ទម្រង់រូបភាពក្រដាស
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                  សម្រាប់រូបភាព JPG / PNG ច្រើនទំព័រ
+                </p>
+                <div className="flex gap-1.5">
+                  <button
+                    type="button"
+                    aria-pressed={imageBundleMode === 'individual'}
+                    onClick={() => setImageBundleMode('individual')}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${
+                      imageBundleMode === 'individual'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    ម្តងមួយសន្លឹកៗ
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={imageBundleMode === 'zip'}
+                    onClick={() => setImageBundleMode('zip')}
+                    className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition ${
+                      imageBundleMode === 'zip'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700'
+                    }`}
+                  >
+                    ខ្ចប់ជា .ZIP
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
 
-          {isMultiImageZip && (
-            <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 px-3 py-2 rounded-xl">
-              ពេលជ្រើសរើសរូបភាពចាប់ពី ២ ទំព័រឡើងទៅ ប្រព័ន្ធនឹងវេចខ្ចប់ជាឯកសារ .zip តែមួយដើម្បីងាយស្រួលទាញយក។
+          {/* Per-Format Clear Selection & One-Click Export Rows */}
+          <div>
+            <p className="text-xs font-bold text-slate-500 dark:text-slate-400 mb-2">
+              ២. ចុចទាញយកតាមប្រភេទឯកសារនីមួយៗ (ត្រូវតាមស្តង់ដារបើកលើកុំព្យូទ័រ)
             </p>
-          )}
+            <div className="space-y-2">
+              {FORMAT_OPTIONS.map((opt) => {
+                const Icon = opt.icon;
+                const active = format === opt.id;
+                const isThisLoading = exportingFormat === opt.id;
+                return (
+                  <div
+                    key={opt.id}
+                    className={`p-2.5 sm:p-3 rounded-2xl border-2 flex items-center justify-between gap-3 transition ${
+                      active
+                        ? 'border-purple-500 bg-purple-50/70 dark:bg-purple-950/30'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setFormat(opt.id)}
+                      className="flex items-center gap-3 min-w-0 flex-1 text-left"
+                    >
+                      <div className="p-2 rounded-xl bg-slate-100 dark:bg-slate-700 shrink-0">
+                        <Icon className={`w-5 h-5 ${opt.accent}`} />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm">{opt.label}</span>
+                          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                            {opt.ext}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          {opt.pcHint}
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={targetSheets.length === 0 || exporting}
+                      onClick={() => handleConfirmExport(opt.id)}
+                      aria-label={`ទាញយកជា ${opt.label} (${opt.ext})`}
+                      className={`px-3.5 py-2 rounded-xl text-white text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-xs transition disabled:opacity-50 ${opt.buttonBg}`}
+                    >
+                      {isThisLoading ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>កំពុងបង្កើត...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Download className="w-3.5 h-3.5" />
+                          <span>ទាញយក {opt.label}</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/40 flex flex-wrap items-center justify-between gap-3">
           <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-            នឹងទាញយក {targetSheets.length} ទំព័រ ({format.toUpperCase()})
+            ត្រៀមទាញយក {targetSheets.length} ទំព័រ ({activeFormatInfo.label} {activeFormatInfo.ext})
           </span>
           <div className="flex items-center gap-2 ml-auto">
             <button
@@ -400,25 +522,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
               disabled={exporting}
               className="px-4 py-2 rounded-xl bg-slate-200/80 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-xs font-bold transition disabled:opacity-50"
             >
-              បោះបង់
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmExport}
-              disabled={targetSheets.length === 0 || exporting}
-              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition disabled:opacity-50"
-            >
-              {exporting ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>កំពុងបង្កើតឯកសារ...</span>
-                </>
-              ) : (
-                <>
-                  <Download className="w-4 h-4" />
-                  <span>ទាញយកឥឡូវនេះ</span>
-                </>
-              )}
+              បិទ
             </button>
           </div>
         </div>

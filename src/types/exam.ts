@@ -119,6 +119,28 @@ export type PaperElement =
   | PaperTableElement
   | PaperImageElement;
 
+export type WordAlign = 'left' | 'center' | 'right' | 'justify';
+export type WordListType = 'none' | 'bullet' | 'number';
+
+export interface WordRun {
+  text: string;
+  fontFamily?: KhmerFontId;
+  fontSize?: number;
+  color?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+
+export interface WordParagraphBlock {
+  id: string;
+  align: WordAlign;
+  lineHeight: number;
+  listType: WordListType;
+  indent: number;
+  runs: WordRun[];
+}
+
 export type GeoOverlayType = 'ruler' | 'setsquare' | 'protractor' | 'frenchcurve';
 
 export interface OverlayState {
@@ -245,6 +267,7 @@ export interface SavedPenSession {
   paperSize?: PaperSizeMode;
   pageDrawings?: Record<string, Record<number, string>>;
   pageElements?: Record<string, PaperElement[]>;
+  pageWordDocs?: Record<string, WordParagraphBlock[]>;
   remainingSeconds: number;
   savedAtMs: number;
 }

@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Question } from '../types/exam';
 import {
+  EXPORT_MIME_TYPES,
   base64ToUint8Array,
   buildExportFilename,
+  buildIndividualImageFilename,
   buildSessionSheetMetas,
   computeContainedImageRect,
   filterSheetsByScope,
@@ -81,13 +83,27 @@ test('computeContainedImageRect fits aspect ratios symmetrically inside target b
   assert.equal(rect.y, 125);
 });
 
-test('buildExportFilename outputs expected extension for single and multi-page exports', () => {
+test('buildExportFilename & EXPORT_MIME_TYPES output exact PC-compatible filenames and MIME types', () => {
   assert.equal(buildExportFilename('pdf', 'all', 4, 100), 'ExamPrep_AllPages_100.pdf');
   assert.equal(buildExportFilename('docx', 'selected', 2, 100), 'ExamPrep_SelectedPages_100.docx');
   assert.equal(buildExportFilename('pptx', 'current', 1, 100), 'ExamPrep_CurrentPage_100.pptx');
   assert.equal(buildExportFilename('jpg', 'current', 1, 100), 'ExamPrep_CurrentPage_100.jpg');
-  assert.equal(buildExportFilename('jpg', 'all', 3, 100), 'ExamPrep_AllPages_100_JPG.zip');
-  assert.equal(buildExportFilename('png', 'selected', 2, 100), 'ExamPrep_SelectedPages_100_PNG.zip');
+  assert.equal(buildExportFilename('jpg', 'all', 3, 100, 'zip'), 'ExamPrep_AllPages_100_JPG.zip');
+  assert.equal(buildExportFilename('png', 'all', 3, 100, 'individual'), 'ExamPrep_AllPages_100.png');
+  assert.equal(
+    EXPORT_MIME_TYPES.pptx,
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  );
+  assert.equal(
+    EXPORT_MIME_TYPES.docx,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  );
+  assert.equal(EXPORT_MIME_TYPES.pdf, 'application/pdf');
+  const metas = buildSessionSheetMetas(sampleQuestions, { q1: 2 });
+  assert.equal(
+    buildIndividualImageFilename('jpg', metas[1], 1, 555),
+    'ExamPrep_02_Q1_Page2_555.jpg'
+  );
 });
 
 test('base64ToUint8Array decodes data URL payloads accurately', () => {

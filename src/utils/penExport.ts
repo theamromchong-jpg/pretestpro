@@ -1,12 +1,46 @@
 import { jsPDF } from 'jspdf';
-import { Document, ImageRun, Packer, PageBreak, PageOrientation, Paragraph } from 'docx';
+import {
+  BorderStyle,
+  Document,
+  ImageRun,
+  Packer,
+  PageBreak,
+  PageOrientation,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType,
+} from 'docx';
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
-import type { PaperElement, PaperStyle, Question } from '../types/exam';
+import type {
+  PaperElement,
+  PaperStyle,
+  Question,
+  WordParagraphBlock,
+} from '../types/exam';
 import { getKhmerFontCss, wrapCanvasTextLines } from './paperElements';
+import {
+  buildDocxParagraphsFromWordBlocks,
+  drawWordBlocksOnCtx,
+  wordBlocksHaveContent,
+} from './wordDocument';
 
 export type PenExportFormat = 'pdf' | 'docx' | 'pptx' | 'jpg' | 'png';
 export type PenExportScope = 'current' | 'selected' | 'all';
+export type DocxExportMode = 'visual' | 'editable';
+export type ImageBundleMode = 'individual' | 'zip';
+
+export const EXPORT_MIME_TYPES: Record<PenExportFormat | 'zip', string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  zip: 'application/zip',
+};
 
 export interface PenSheetMeta {
   key: string;
@@ -25,6 +59,8 @@ export interface RenderedPenSheet {
   jpegDataUrl: string;
   width: number;
   height: number;
+  wordBlocks?: WordParagraphBlock[];
+  elements?: PaperElement[];
 }
 
 export function makeSheetKey(questionId: string, pageIndex: number): string {
@@ -101,7 +137,8 @@ export function buildExportFilename(
   format: PenExportFormat,
   scope: PenExportScope,
   sheetCount: number,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  imageBundleMode: ImageBundleMode = 'zip'
 ): string {
   const scopeTag =
     scope === 'current' ? 'CurrentPage' : scope === 'selected' ? 'SelectedPages' : 'AllPages';
@@ -110,9 +147,20 @@ export function buildExportFilename(
   if (format === 'docx') return `${base}.docx`;
   if (format === 'pptx') return `${base}.pptx`;
   if (format === 'jpg') {
-    return sheetCount > 1 ? `${base}_JPG.zip` : `${base}.jpg`;
+    return sheetCount > 1 && imageBundleMode === 'zip' ? `${base}_JPG.zip` : `${base}.jpg`;
   }
-  return sheetCount > 1 ? `${base}_PNG.zip` : `${base}.png`;
+  return sheetCount > 1 && imageBundleMode === 'zip' ? `${base}_PNG.zip` : `${base}.png`;
+}
+
+export function buildIndividualImageFilename(
+  format: 'jpg' | 'png',
+  meta: PenSheetMeta,
+  idx: number,
+  nowMs: number = Date.now()
+): string {
+  const num = String(idx + 1).padStart(2, '0');
+  const ext = format === 'jpg' ? 'jpg' : 'png';
+  return `ExamPrep_${num}_Q${meta.questionIndex + 1}_Page${meta.pageIndex + 1}_${nowMs}.${ext}`;
 }
 
 export function base64ToUint8Array(dataUrl: string): Uint8Array {
@@ -127,6 +175,13 @@ export function base64ToUint8Array(dataUrl: string): Uint8Array {
     return bytes;
   }
   return Uint8Array.from(Buffer.from(b64, 'base64'));
+}
+
+export function dataUrlToTypedBlob(dataUrl: string, mimeType: string): Blob {
+  const bytes = base64ToUint8Array(dataUrl);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy], { type: mimeType });
 }
 
 function drawPaperPattern(
@@ -392,6 +447,7 @@ export async function renderPenSheetComposite(params: {
   sourceCanvas?: HTMLCanvasElement | null;
   sourceDataUrl?: string;
   elements?: PaperElement[];
+  wordBlocks?: WordParagraphBlock[];
   paperStyle: PaperStyle;
   includePaperBackground: boolean;
   includeHeader: boolean;
@@ -404,6 +460,7 @@ export async function renderPenSheetComposite(params: {
     sourceCanvas,
     sourceDataUrl,
     elements,
+    wordBlocks,
     paperStyle,
     includePaperBackground,
     includeHeader,
@@ -476,6 +533,14 @@ export async function renderPenSheetComposite(params: {
     ctx.fillRect(0, 0, w, h);
   }
 
+  if (wordBlocks && wordBlocks.length > 0) {
+    drawWordBlocksOnCtx(ctx, wordBlocks, {
+      paperStyle,
+      width: w,
+      height: h,
+    });
+  }
+
   if (elements && elements.length > 0) {
     await drawPaperElementsOnCtx(ctx, elements);
   }
@@ -496,6 +561,8 @@ export async function renderPenSheetComposite(params: {
     jpegDataUrl: outCanvas.toDataURL('image/jpeg', 0.94),
     width: w,
     height: totalH,
+    wordBlocks,
+    elements,
   };
 }
 
@@ -504,32 +571,159 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
+  link.style.display = 'none';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-function triggerDataUrlDownload(dataUrl: string, filename: string): void {
-  const link = document.createElement('a');
-  link.href = dataUrl;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+function buildEditableDocxChildren(sheets: RenderedPenSheet[]): (Paragraph | Table)[] {
+  const children: (Paragraph | Table)[] = [];
+
+  sheets.forEach((sheet, idx) => {
+    if (idx > 0) {
+      children.push(new Paragraph({ children: [new PageBreak()] }));
+    }
+
+    children.push(
+      new Paragraph({
+        spacing: { after: 80 },
+        children: [
+          new TextRun({
+            text: `លំហាត់ទី ${sheet.meta.questionIndex + 1} • ${sheet.meta.subject}${
+              sheet.meta.gradeLevel ? ` (${sheet.meta.gradeLevel})` : ''
+            } — ទំព័រ ${sheet.meta.pageIndex + 1}/${sheet.meta.totalPagesInQuestion}`,
+            bold: true,
+            size: 20,
+            color: '4F46E5',
+            font: 'Khmer OS Battambang',
+          }),
+        ],
+      })
+    );
+
+    children.push(
+      new Paragraph({
+        spacing: { after: 160 },
+        children: [
+          new TextRun({
+            text: sheet.meta.questionText,
+            bold: true,
+            size: 24,
+            color: '0F172A',
+            font: 'Khmer OS Battambang',
+          }),
+        ],
+      })
+    );
+
+    if (wordBlocksHaveContent(sheet.wordBlocks)) {
+      children.push(...buildDocxParagraphsFromWordBlocks(sheet.wordBlocks!));
+    }
+
+    if (sheet.elements && sheet.elements.length > 0) {
+      for (const el of sheet.elements) {
+        if (el.type === 'textbox' && el.text.trim()) {
+          for (const line of el.text.split('\n')) {
+            children.push(
+              new Paragraph({
+                spacing: { after: 100 },
+                children: [
+                  new TextRun({
+                    text: line,
+                    bold: el.bold,
+                    italics: el.italic,
+                    size: Math.round(el.fontSize * 1.5),
+                    font: 'Khmer OS Battambang',
+                    color: (el.color || '#0F172A').replace('#', ''),
+                  }),
+                ],
+              })
+            );
+          }
+        } else if (el.type === 'table') {
+          const rows = el.cells.map(
+            (row, rIdx) =>
+              new TableRow({
+                children: row.map(
+                  (cellText) =>
+                    new TableCell({
+                      borders: {
+                        top: { style: BorderStyle.SINGLE, size: 6, color: '64748B' },
+                        bottom: { style: BorderStyle.SINGLE, size: 6, color: '64748B' },
+                        left: { style: BorderStyle.SINGLE, size: 6, color: '64748B' },
+                        right: { style: BorderStyle.SINGLE, size: 6, color: '64748B' },
+                      },
+                      children: [
+                        new Paragraph({
+                          children: [
+                            new TextRun({
+                              text: cellText || '',
+                              bold: el.headerRow && rIdx === 0,
+                              size: Math.round(el.fontSize * 1.5),
+                              font: 'Khmer OS Battambang',
+                            }),
+                          ],
+                        }),
+                      ],
+                    })
+                ),
+              })
+          );
+          children.push(
+            new Table({
+              width: { size: 100, type: WidthType.PERCENTAGE },
+              rows,
+            })
+          );
+          children.push(new Paragraph({ children: [] }));
+        } else if (el.type === 'image') {
+          const imgBytes = base64ToUint8Array(el.src);
+          const box = computeContainedImageRect(el.width, el.height, 480, 420);
+          children.push(
+            new Paragraph({
+              spacing: { before: 120, after: 120 },
+              children: [
+                new ImageRun({
+                  type: 'png',
+                  data: imgBytes,
+                  transformation: {
+                    width: Math.round(box.width),
+                    height: Math.round(box.height),
+                  },
+                }),
+              ],
+            })
+          );
+        }
+      }
+    }
+  });
+
+  return children;
 }
 
 export async function exportRenderedSheets(params: {
   sheets: RenderedPenSheet[];
   format: PenExportFormat;
   scope: PenExportScope;
+  docxMode?: DocxExportMode;
+  imageBundleMode?: ImageBundleMode;
 }): Promise<string> {
-  const { sheets, format, scope } = params;
+  const {
+    sheets,
+    format,
+    scope,
+    docxMode = 'visual',
+    imageBundleMode = 'individual',
+  } = params;
   if (sheets.length === 0) {
     throw new Error('គ្មានទំព័រសម្រាប់ទាញយកទេ');
   }
 
-  const filename = buildExportFilename(format, scope, sheets.length);
+  const nowMs = Date.now();
+  const filename = buildExportFilename(format, scope, sheets.length, nowMs, imageBundleMode);
 
   if (format === 'pdf') {
     const first = sheets[0];
@@ -560,7 +754,8 @@ export async function exportRenderedSheets(params: {
       );
     });
 
-    const blob = doc.output('blob');
+    const rawPdf = doc.output('arraybuffer');
+    const blob = new Blob([rawPdf], { type: EXPORT_MIME_TYPES.pdf });
     triggerBlobDownload(blob, filename);
     return filename;
   }
@@ -568,32 +763,36 @@ export async function exportRenderedSheets(params: {
   if (format === 'docx') {
     const first = sheets[0];
     const isLandscape = first.width > first.height;
-    const maxBoxW = isLandscape ? 780 : 540;
-    const maxBoxH = isLandscape ? 510 : 760;
+    const maxBoxW = isLandscape ? 740 : 535;
+    const maxBoxH = isLandscape ? 495 : 755;
 
-    const children: Paragraph[] = [];
-    sheets.forEach((sheet, idx) => {
-      const box = computeContainedImageRect(sheet.width, sheet.height, maxBoxW, maxBoxH);
-      const imageBytes = base64ToUint8Array(sheet.pngDataUrl);
+    let children: (Paragraph | Table)[] = [];
+    if (docxMode === 'editable') {
+      children = buildEditableDocxChildren(sheets);
+    } else {
+      sheets.forEach((sheet, idx) => {
+        const box = computeContainedImageRect(sheet.width, sheet.height, maxBoxW, maxBoxH);
+        const imageBytes = base64ToUint8Array(sheet.pngDataUrl);
 
-      if (idx > 0) {
-        children.push(new Paragraph({ children: [new PageBreak()] }));
-      }
-      children.push(
-        new Paragraph({
-          children: [
-            new ImageRun({
-              type: 'png',
-              data: imageBytes,
-              transformation: {
-                width: Math.round(box.width),
-                height: Math.round(box.height),
-              },
-            }),
-          ],
-        })
-      );
-    });
+        if (idx > 0) {
+          children.push(new Paragraph({ children: [new PageBreak()] }));
+        }
+        children.push(
+          new Paragraph({
+            children: [
+              new ImageRun({
+                type: 'png',
+                data: imageBytes,
+                transformation: {
+                  width: Math.round(box.width),
+                  height: Math.round(box.height),
+                },
+              }),
+            ],
+          })
+        );
+      });
+    }
 
     const wordDoc = new Document({
       sections: [
@@ -610,7 +809,8 @@ export async function exportRenderedSheets(params: {
         },
       ],
     });
-    const blob = await Packer.toBlob(wordDoc);
+    const rawDocx = await Packer.toArrayBuffer(wordDoc);
+    const blob = new Blob([rawDocx], { type: EXPORT_MIME_TYPES.docx });
     triggerBlobDownload(blob, filename);
     return filename;
   }
@@ -639,18 +839,34 @@ export async function exportRenderedSheets(params: {
       });
     });
 
-    const out = (await pptx.write({ outputType: 'blob' })) as Blob;
-    triggerBlobDownload(out, filename);
+    const rawPptx = (await pptx.write({ outputType: 'arraybuffer' })) as ArrayBuffer;
+    const blob = new Blob([rawPptx], { type: EXPORT_MIME_TYPES.pptx });
+    triggerBlobDownload(blob, filename);
     return filename;
   }
 
   // JPG or PNG
+  const mimeType = format === 'jpg' ? EXPORT_MIME_TYPES.jpg : EXPORT_MIME_TYPES.png;
+
   if (sheets.length === 1) {
     const single = sheets[0];
-    triggerDataUrlDownload(
-      format === 'jpg' ? single.jpegDataUrl : single.pngDataUrl,
-      filename
-    );
+    const dataUrl = format === 'jpg' ? single.jpegDataUrl : single.pngDataUrl;
+    const blob = dataUrlToTypedBlob(dataUrl, mimeType);
+    triggerBlobDownload(blob, filename);
+    return filename;
+  }
+
+  if (imageBundleMode === 'individual') {
+    for (let idx = 0; idx < sheets.length; idx++) {
+      const sheet = sheets[idx];
+      const dataUrl = format === 'jpg' ? sheet.jpegDataUrl : sheet.pngDataUrl;
+      const blob = dataUrlToTypedBlob(dataUrl, mimeType);
+      const itemName = buildIndividualImageFilename(format, sheet.meta, idx, nowMs);
+      triggerBlobDownload(blob, itemName);
+      if (idx < sheets.length - 1) {
+        await new Promise((r) => window.setTimeout(r, 180));
+      }
+    }
     return filename;
   }
 
@@ -665,7 +881,8 @@ export async function exportRenderedSheets(params: {
       bytes
     );
   });
-  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  const rawZip = await zip.generateAsync({ type: 'arraybuffer' });
+  const zipBlob = new Blob([rawZip], { type: EXPORT_MIME_TYPES.zip });
   triggerBlobDownload(zipBlob, filename);
   return filename;
 }

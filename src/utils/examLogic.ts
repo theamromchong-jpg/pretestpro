@@ -295,6 +295,10 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
           penRaw.pageElements && typeof penRaw.pageElements === 'object'
             ? penRaw.pageElements
             : undefined,
+        pageWordDocs:
+          penRaw.pageWordDocs && typeof penRaw.pageWordDocs === 'object'
+            ? penRaw.pageWordDocs
+            : undefined,
         remainingSeconds: Math.max(1, Math.floor(Number(penRaw.remainingSeconds) || 1800)),
         savedAtMs: Number(penRaw.savedAtMs) || Date.now(),
       };
