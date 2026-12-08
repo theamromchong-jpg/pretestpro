@@ -16,6 +16,7 @@ import {
   FilePlus2,
   Gauge,
   Highlighter,
+  Lock,
   Minus,
   MoreHorizontal,
   Pen,
@@ -31,6 +32,7 @@ import {
   Trash2,
   Triangle,
   Undo2,
+  Unlock,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -54,6 +56,16 @@ import {
   getUniqueSubjects,
   resolveSavedQuestions,
 } from '../utils/examLogic';
+import {
+  MAX_PAPER_ZOOM,
+  MIN_PAPER_ZOOM,
+  canModifyPageStructure,
+  canSwitchPage,
+  clampPaperZoom,
+  computeQuadraticMidpoint,
+  computeStrokeWidth,
+  shouldFlushStrokeBatch,
+} from '../utils/inkEngine';
 import {
   PIXELS_PER_CM,
   RULER_DEFAULT_CM,
@@ -89,16 +101,43 @@ interface PenPracticeViewProps {
 }
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
-const MIN_PAPER_ZOOM = 0.75;
-const MAX_PAPER_ZOOM = 3.0;
-
-function clampPaperZoom(zoom: number): number {
-  return Math.round(Math.min(MAX_PAPER_ZOOM, Math.max(MIN_PAPER_ZOOM, zoom)) * 100) / 100;
-}
+const MAX_UNDO_STEPS = 16;
 
 function getBackingScale(): number {
   if (typeof window === 'undefined') return 2.5;
   return Math.max(window.devicePixelRatio || 1, 2.5);
+}
+
+function getFast2DContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
+  return (
+    canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d')
+  );
+}
+
+function cloneCanvasSnapshot(source: HTMLCanvasElement): HTMLCanvasElement | null {
+  if (source.width <= 0 || source.height <= 0) return null;
+  const snap = document.createElement('canvas');
+  snap.width = source.width;
+  snap.height = source.height;
+  const sCtx = snap.getContext('2d');
+  if (!sCtx) return null;
+  sCtx.drawImage(source, 0, 0);
+  return snap;
+}
+
+function restoreCanvasFromSnapshot(
+  target: HTMLCanvasElement,
+  snapshot: HTMLCanvasElement,
+  backingScale: number
+): void {
+  const ctx = getFast2DContext(target);
+  if (!ctx) return;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, target.width, target.height);
+  ctx.drawImage(snapshot, 0, 0, target.width, target.height);
+  ctx.restore();
+  ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
 }
 
 function drawArrowOnCtx(
@@ -184,9 +223,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [pageCounts, setPageCounts] = useState<Record<string, number>>({});
   const [activePageIndex, setActivePageIndex] = useState<number>(0);
 
-  // Paper Zoom & Pan state (crisp HiDPI ink preserved at all zoom levels)
+  // Paper Zoom, Pan & Page Lock state (crisp HiDPI ink preserved at all zoom levels)
   const [paperZoom, setPaperZoom] = useState<number>(1);
   const [paperPan, setPaperPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [pageLocked, setPageLocked] = useState<boolean>(false);
   const paperZoomRef = useRef<number>(1);
   const paperPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   paperZoomRef.current = paperZoom;
@@ -226,17 +266,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const ctxRef = useRef<CanvasRenderingContext2D | null>(null);
+  const canvasRectRef = useRef<DOMRect | null>(null);
   const snapDotRef = useRef<HTMLDivElement | null>(null);
   const logicalSizeRef = useRef<{ width: number; height: number }>({ width: 800, height: 560 });
   const backingScaleRef = useRef<number>(getBackingScale());
 
   const isDrawingRef = useRef<boolean>(false);
+  const hasMovedRef = useRef<boolean>(false);
   const lockedSnapRef = useRef<{ overlayType: GeoOverlayType; edgeId: string } | null>(null);
   const startPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const lastPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const snapshotRef = useRef<ImageData | null>(null);
-  const undoStackRef = useRef<ImageData[]>([]);
-  const pageSnapshotsRef = useRef<Record<string, Record<number, ImageData>>>({});
+  const batchAnchorRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const activeStrokeWidthRef = useRef<number>(4);
+  const snapshotRef = useRef<HTMLCanvasElement | null>(null);
+  const undoStackRef = useRef<HTMLCanvasElement[]>([]);
+  const pageSnapshotsRef = useRef<Record<string, Record<number, HTMLCanvasElement>>>({});
   const resumedDrawingsRef = useRef<Record<string, Record<number, string>>>({});
   const loadedSheetKeyRef = useRef<string | null>(null);
 
@@ -296,70 +341,75 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     logicalSizeRef.current = { width: logicalW, height: logicalH };
     backingScaleRef.current = scale;
 
-    if (canvas.width === targetW && canvas.height === targetH) return;
-
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-
-    let tempImage: ImageData | null = null;
-    if (canvas.width > 0 && canvas.height > 0) {
-      try {
-        tempImage = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      } catch {
-        tempImage = null;
+    if (canvas.width === targetW && canvas.height === targetH) {
+      if (!ctxRef.current) {
+        const ctx = getFast2DContext(canvas);
+        if (ctx) {
+          ctx.setTransform(scale, 0, 0, scale, 0, 0);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctxRef.current = ctx;
+        }
       }
+      return;
     }
+
+    const tempSnap = cloneCanvasSnapshot(canvas);
 
     canvas.width = targetW;
     canvas.height = targetH;
     canvas.style.width = `${logicalW}px`;
     canvas.style.height = `${logicalH}px`;
+
+    const ctx = getFast2DContext(canvas);
+    if (!ctx) return;
+    ctxRef.current = ctx;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    if (tempImage) {
-      ctx.putImageData(tempImage, 0, 0);
+    if (tempSnap) {
+      restoreCanvasFromSnapshot(canvas, tempSnap, scale);
     }
   }, []);
 
   const clearCanvasSurface = useCallback((saveUndo = true) => {
     const canvas = canvasRef.current;
     if (!canvas || canvas.width === 0 || canvas.height === 0) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = ctxRef.current || getFast2DContext(canvas);
     if (!ctx) return;
     if (saveUndo) {
-      if (undoStackRef.current.length > 20) undoStackRef.current.shift();
-      undoStackRef.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+      const snap = cloneCanvasSnapshot(canvas);
+      if (snap) {
+        if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
+        undoStackRef.current.push(snap);
+      }
     }
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.restore();
+    ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
   }, []);
 
   const saveCurrentPageSnapshot = useCallback((questionId: string, pageIdx: number) => {
     const canvas = canvasRef.current;
     if (!canvas || canvas.width === 0 || canvas.height === 0) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
+    const snap = cloneCanvasSnapshot(canvas);
+    if (!snap) return;
     if (!pageSnapshotsRef.current[questionId]) {
       pageSnapshotsRef.current[questionId] = {};
     }
-    pageSnapshotsRef.current[questionId][pageIdx] = ctx.getImageData(
-      0,
-      0,
-      canvas.width,
-      canvas.height
-    );
+    pageSnapshotsRef.current[questionId][pageIdx] = snap;
   }, []);
 
   const restorePageSnapshot = useCallback(
     (questionId: string, pageIdx: number) => {
       const canvas = canvasRef.current;
       if (!canvas || canvas.width === 0 || canvas.height === 0) return;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const ctx = ctxRef.current || getFast2DContext(canvas);
       if (!ctx) return;
+      ctxRef.current = ctx;
 
       const saved = pageSnapshotsRef.current[questionId]?.[pageIdx];
       const savedDataUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
@@ -367,22 +417,33 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (saved) {
-        ctx.putImageData(saved, 0, 0);
+        ctx.drawImage(saved, 0, 0, canvas.width, canvas.height);
       } else if (savedDataUrl) {
         const img = new Image();
         img.onload = () => {
           const targetCanvas = canvasRef.current;
-          const targetCtx = targetCanvas?.getContext('2d', { willReadFrequently: true });
+          const targetCtx = targetCanvas
+            ? ctxRef.current || getFast2DContext(targetCanvas)
+            : null;
           if (!targetCanvas || !targetCtx) return;
           targetCtx.save();
           targetCtx.setTransform(1, 0, 0, 1, 0, 0);
           targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
           targetCtx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
           targetCtx.restore();
+          targetCtx.setTransform(
+            backingScaleRef.current,
+            0,
+            0,
+            backingScaleRef.current,
+            0,
+            0
+          );
         };
         img.src = savedDataUrl;
       }
       ctx.restore();
+      ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
     },
     []
   );
@@ -500,9 +561,36 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onStopAndHideTimer();
     onClearOverride();
     setSessionQuestions(null);
+    setPageLocked(false);
     loadedSheetKeyRef.current = null;
     resumedDrawingsRef.current = {};
   }, [onStopAndHideTimer, onClearOverride]);
+
+  // Lock outer document scrolling when pageLocked is active while writing
+  useEffect(() => {
+    if (!sessionQuestions || !pageLocked) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverflow = html.style.overflow;
+    const prevBodyOverflow = body.style.overflow;
+    const prevOverscroll = body.style.overscrollBehavior;
+
+    html.style.overflow = 'hidden';
+    body.style.overflow = 'hidden';
+    body.style.overscrollBehavior = 'none';
+
+    const preventWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+    };
+    window.addEventListener('wheel', preventWheel, { passive: false });
+
+    return () => {
+      html.style.overflow = prevHtmlOverflow;
+      body.style.overflow = prevBodyOverflow;
+      body.style.overscrollBehavior = prevOverscroll;
+      window.removeEventListener('wheel', preventWheel);
+    };
+  }, [sessionQuestions, pageLocked]);
 
   useEffect(() => {
     if (!sessionQuestions) {
@@ -520,8 +608,6 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }
 
         const pageDrawings: Record<string, Record<number, string>> = {};
-        const offCanvas = document.createElement('canvas');
-        const offCtx = offCanvas.getContext('2d');
 
         // Start from any previously resumed drawings not yet rasterized onto the canvas
         for (const [qId, pages] of Object.entries(resumedDrawingsRef.current)) {
@@ -530,13 +616,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
         for (const [qId, pages] of Object.entries(pageSnapshotsRef.current)) {
           if (!pageDrawings[qId]) pageDrawings[qId] = {};
-          for (const [pIdxStr, imgData] of Object.entries(pages)) {
-            if (!offCtx || !imgData) continue;
-            offCanvas.width = imgData.width;
-            offCanvas.height = imgData.height;
-            offCtx.putImageData(imgData, 0, 0);
+          for (const [pIdxStr, snapCanvas] of Object.entries(pages)) {
+            if (!snapCanvas) continue;
             try {
-              pageDrawings[qId][Number(pIdxStr)] = offCanvas.toDataURL('image/png');
+              pageDrawings[qId][Number(pIdxStr)] = snapCanvas.toDataURL('image/png');
             } catch {
               // Ignore canvas export errors
             }
@@ -588,6 +671,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setShowSolution(Boolean(savedDraft.showSolution));
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ', secs);
   };
 
@@ -595,8 +679,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onRequestExitSession();
   };
 
+  const handleTogglePageLock = () => {
+    setPageLocked((prev) => {
+      const next = !prev;
+      onNotify(
+        next
+          ? 'បានចាក់សោរទំព័រ (បិទការរំកិល និងពង្រីកបង្រួមពេលសរសេរ)'
+          : 'បានដោះសោរទំព័រ',
+        next ? 'success' : 'info'
+      );
+      return next;
+    });
+  };
+
   const switchQuestion = (nextIdx: number) => {
-    if (!sessionQuestions) return;
+    if (!sessionQuestions || !canModifyPageStructure(pageLocked)) return;
     const currentQ = sessionQuestions[currentIndex];
     if (currentQ) {
       saveCurrentPageSnapshot(currentQ.id, activePageIndex);
@@ -610,12 +707,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (!sessionQuestions) return;
     const currentQ = sessionQuestions[currentIndex];
     if (!currentQ) return;
+    const total = pageCounts[currentQ.id] ?? 1;
+    if (!canSwitchPage({ pageLocked, totalPages: total, activePageIndex }, nextPageIdx)) {
+      return;
+    }
     saveCurrentPageSnapshot(currentQ.id, activePageIndex);
     setActivePageIndex(nextPageIdx);
   };
 
   const handleAddPage = () => {
-    if (!sessionQuestions) return;
+    if (!sessionQuestions || !canModifyPageStructure(pageLocked)) return;
     const currentQ = sessionQuestions[currentIndex];
     if (!currentQ) return;
     saveCurrentPageSnapshot(currentQ.id, activePageIndex);
@@ -627,14 +728,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleDeleteCurrentPage = () => {
-    if (!sessionQuestions) return;
+    if (!sessionQuestions || !canModifyPageStructure(pageLocked)) return;
     const currentQ = sessionQuestions[currentIndex];
     if (!currentQ) return;
     const currentTotal = pageCounts[currentQ.id] ?? 1;
     if (currentTotal <= 1) return;
 
     const qPages = pageSnapshotsRef.current[currentQ.id] || {};
-    const shifted: Record<number, ImageData> = {};
+    const shifted: Record<number, HTMLCanvasElement> = {};
     for (let i = 0; i < currentTotal; i++) {
       if (i < activePageIndex && qPages[i]) {
         shifted[i] = qPages[i];
@@ -652,6 +753,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleAdjustPaperZoom = (delta: number) => {
+    if (!canModifyPageStructure(pageLocked)) return;
     setPaperZoom((prevZoom) => {
       const nextZoom = clampPaperZoom(prevZoom + delta);
       const wrapper = wrapperRef.current;
@@ -673,26 +775,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleResetPaperZoom = () => {
+    if (!canModifyPageStructure(pageLocked)) return;
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
-  };
-
-  const saveUndoState = () => {
-    const canvas = canvasRef.current;
-    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    if (undoStackRef.current.length > 20) undoStackRef.current.shift();
-    undoStackRef.current.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
   };
 
   const handleUndo = () => {
     const canvas = canvasRef.current;
     if (!canvas || undoStackRef.current.length === 0) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    const imgData = undoStackRef.current.pop();
-    if (imgData) ctx.putImageData(imgData, 0, 0);
+    const snap = undoStackRef.current.pop();
+    if (snap) {
+      restoreCanvasFromSnapshot(canvas, snap, backingScaleRef.current);
+    }
   };
 
   const handleDownloadPNG = () => {
@@ -718,14 +812,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   };
 
-  const getPointerPos = (e: React.PointerEvent<HTMLCanvasElement> | PointerEvent) => {
-    const canvas = canvasRef.current!;
-    const rect = canvas.getBoundingClientRect();
+  const getPointerPosFromRect = (
+    clientX: number,
+    clientY: number,
+    pointerType: string,
+    pressure: number,
+    rect: DOMRect
+  ) => {
     const zoom = paperZoomRef.current || 1;
     return {
-      x: (e.clientX - rect.left) / zoom,
-      y: (e.clientY - rect.top) / zoom,
-      pressure: e.pointerType === 'pen' && e.pressure > 0 ? e.pressure : 0.5,
+      x: (clientX - rect.left) / zoom,
+      y: (clientY - rect.top) / zoom,
+      pressure: pointerType === 'pen' && pressure > 0 ? pressure : 0.5,
     };
   };
 
@@ -749,7 +847,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       tool === 'line' ||
       tool === 'dashed');
 
-  // Wrapper touch tracking so two-finger pinch-to-zoom & pan work even when palmRejection is active
+  // Wrapper touch tracking so two-finger pinch-to-zoom & pan work (disabled when pageLocked is active)
   const handleWrapperPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'touch') return;
     activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -762,11 +860,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         setActiveSnapOverlay(null);
         updateSnapDot(null);
         const canvas = canvasRef.current;
-        const ctx = canvas?.getContext('2d', { willReadFrequently: true });
-        if (ctx && snapshotRef.current) {
-          ctx.putImageData(snapshotRef.current, 0, 0);
+        const snap = undoStackRef.current.pop();
+        if (canvas && snap) {
+          restoreCanvasFromSnapshot(canvas, snap, backingScaleRef.current);
         }
-        undoStackRef.current.pop();
+      }
+
+      if (pageLocked) {
+        pinchStateRef.current = null;
+        return;
       }
 
       const wrapper = wrapperRef.current;
@@ -791,6 +893,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const handleWrapperPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType !== 'touch' || !activeTouchesRef.current.has(e.pointerId)) return;
     activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pageLocked) return;
 
     if (activeTouchesRef.current.size >= 2 && pinchStateRef.current) {
       const wrapper = wrapperRef.current;
@@ -825,17 +929,34 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = ctxRef.current || getFast2DContext(canvas);
     if (!ctx) return;
+    ctxRef.current = ctx;
 
     const scale = backingScaleRef.current;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     isDrawingRef.current = true;
+    hasMovedRef.current = false;
     canvas.setPointerCapture(e.pointerId);
-    saveUndoState();
 
-    const rawPos = getPointerPos(e);
+    const rect = canvas.getBoundingClientRect();
+    canvasRectRef.current = rect;
+
+    const preStrokeSnap = cloneCanvasSnapshot(canvas);
+    if (preStrokeSnap) {
+      if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
+      undoStackRef.current.push(preStrokeSnap);
+    }
+    snapshotRef.current = preStrokeSnap;
+
+    const rawPos = getPointerPosFromRect(
+      e.clientX,
+      e.clientY,
+      e.pointerType,
+      e.pressure,
+      rect
+    );
     let pos = { x: rawPos.x, y: rawPos.y };
 
     lockedSnapRef.current = null;
@@ -857,10 +978,39 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     startPtRef.current = pos;
     lastPtRef.current = pos;
-    snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    batchAnchorRef.current = pos;
 
-    ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+
+    if (tool === 'pen' || tool === 'pencil' || tool === 'highlighter' || tool === 'eraser') {
+      const initW = computeStrokeWidth(tool, penWidth, e.pointerType, rawPos.pressure);
+      activeStrokeWidthRef.current = initW;
+      ctx.lineWidth = initW;
+
+      if (tool === 'eraser') {
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.globalAlpha = 1.0;
+        ctx.fillStyle = '#000000';
+      } else {
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha =
+          tool === 'highlighter' ? 0.35 : tool === 'pencil' ? 0.75 : 1.0;
+        ctx.strokeStyle = penColor;
+        ctx.fillStyle = penColor;
+      }
+
+      // Draw instant starting tip dot for zero-latency pen/pencil/eraser taps (skip on highlighter to avoid double-alpha overlap)
+      if (tool !== 'highlighter') {
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, initW * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1.0;
+    }
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -870,18 +1020,116 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const ctx = ctxRef.current || getFast2DContext(canvas);
     if (!ctx) return;
 
-    const scale = backingScaleRef.current;
-    ctx.setTransform(scale, 0, 0, scale, 0, 0);
-
+    const rect = canvas.getBoundingClientRect();
+    canvasRectRef.current = rect;
     const nativeEv = e.nativeEvent;
-    const events: PointerEvent[] =
-      typeof nativeEv.getCoalescedEvents === 'function'
-        ? nativeEv.getCoalescedEvents()
-        : [nativeEv];
-    const rawPos = getPointerPos(e);
+
+    if (tool === 'eraser' || tool === 'pen' || tool === 'pencil' || tool === 'highlighter') {
+      const events: PointerEvent[] =
+        typeof nativeEv.getCoalescedEvents === 'function'
+          ? nativeEv.getCoalescedEvents()
+          : [nativeEv];
+      const evList = events.length > 0 ? events : [nativeEv];
+      const snapActive = Boolean(
+        tool !== 'eraser' && canSnapCurrentTool() && lockedSnapRef.current
+      );
+
+      if (snapActive) {
+        let lastSnapPt: { x: number; y: number } | null = null;
+        for (const ev of evList) {
+          const rawPt = getPointerPosFromRect(
+            ev.clientX,
+            ev.clientY,
+            ev.pointerType,
+            ev.pressure,
+            rect
+          );
+          const snapPt = snapPointerToRulers(
+            { x: rawPt.x, y: rawPt.y },
+            overlays,
+            26,
+            lockedSnapRef.current
+          );
+          const ptX =
+            snapPt.snapped && snapPt.overlayType && snapPt.edgeId
+              ? snapPt.point.x
+              : rawPt.x;
+          const ptY =
+            snapPt.snapped && snapPt.overlayType && snapPt.edgeId
+              ? snapPt.point.y
+              : rawPt.y;
+          if (snapPt.snapped && snapPt.overlayType && snapPt.edgeId) {
+            lockedSnapRef.current = {
+              overlayType: snapPt.overlayType,
+              edgeId: snapPt.edgeId,
+            };
+          }
+          ctx.lineWidth = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+          ctx.beginPath();
+          ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
+          ctx.lineTo(ptX, ptY);
+          ctx.stroke();
+          lastPtRef.current = { x: ptX, y: ptY };
+          batchAnchorRef.current = { x: ptX, y: ptY };
+          lastSnapPt = { x: ptX, y: ptY };
+          hasMovedRef.current = true;
+        }
+        if (lastSnapPt) updateSnapDot(lastSnapPt);
+        return;
+      }
+
+      // High-speed batched quadratic curve rendering (zero layout reads per event, minimal GPU stroke calls)
+      let batchOpen = false;
+      for (const ev of evList) {
+        const rawPt = getPointerPosFromRect(
+          ev.clientX,
+          ev.clientY,
+          ev.pointerType,
+          ev.pressure,
+          rect
+        );
+        const dx = rawPt.x - lastPtRef.current.x;
+        const dy = rawPt.y - lastPtRef.current.y;
+        if (dx * dx + dy * dy < 0.25) continue;
+
+        hasMovedRef.current = true;
+        const nextW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+        const mid = computeQuadraticMidpoint(lastPtRef.current, rawPt);
+
+        if (!batchOpen) {
+          ctx.lineWidth = activeStrokeWidthRef.current;
+          ctx.beginPath();
+          ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
+          batchOpen = true;
+        } else if (shouldFlushStrokeBatch(activeStrokeWidthRef.current, nextW)) {
+          ctx.stroke();
+          activeStrokeWidthRef.current = nextW;
+          ctx.lineWidth = nextW;
+          ctx.beginPath();
+          ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
+        }
+
+        ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, mid.x, mid.y);
+        lastPtRef.current = { x: rawPt.x, y: rawPt.y };
+        batchAnchorRef.current = mid;
+      }
+      if (batchOpen) {
+        ctx.stroke();
+      }
+      return;
+    }
+
+    // Shape tools: fast GPU blit from pre-stroke snapshot (<0.5ms vs putImageData readback)
+    const rawPos = getPointerPosFromRect(
+      e.clientX,
+      e.clientY,
+      e.pointerType,
+      e.pressure,
+      rect
+    );
     let pos = { x: rawPos.x, y: rawPos.y };
 
     if (canSnapCurrentTool() && lockedSnapRef.current) {
@@ -893,80 +1141,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
     }
 
+    if (snapshotRef.current) {
+      restoreCanvasFromSnapshot(canvas, snapshotRef.current, backingScaleRef.current);
+    } else {
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.restore();
+      ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+    }
+
     ctx.globalAlpha = 1.0;
     ctx.setLineDash([]);
     ctx.globalCompositeOperation = 'source-over';
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (tool === 'eraser') {
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.lineWidth = penWidth * 4;
-      ctx.lineTo(pos.x, pos.y);
-      ctx.stroke();
-      return;
-    }
-
-    if (tool === 'pen' || tool === 'pencil' || tool === 'highlighter') {
-      ctx.strokeStyle = penColor;
-      const evList = events.length > 0 ? events : [nativeEv];
-      for (const ev of evList) {
-        const rawPt = getPointerPos(ev);
-        let ptX = rawPt.x;
-        let ptY = rawPt.y;
-
-        if (canSnapCurrentTool() && lockedSnapRef.current) {
-          const snapPt = snapPointerToRulers(
-            { x: rawPt.x, y: rawPt.y },
-            overlays,
-            26,
-            lockedSnapRef.current
-          );
-          if (snapPt.snapped && snapPt.overlayType && snapPt.edgeId) {
-            lockedSnapRef.current = {
-              overlayType: snapPt.overlayType,
-              edgeId: snapPt.edgeId,
-            };
-            ptX = snapPt.point.x;
-            ptY = snapPt.point.y;
-          }
-        }
-
-        if (tool === 'highlighter') {
-          ctx.globalAlpha = 0.35;
-          ctx.lineWidth = penWidth * 4;
-        } else if (tool === 'pencil') {
-          ctx.globalAlpha = 0.75;
-          ctx.lineWidth = Math.max(1, penWidth * 0.6);
-        } else {
-          const pressureFactor =
-            ev.pointerType === 'pen' ? 0.45 + rawPt.pressure * 1.1 : 1;
-          ctx.lineWidth = penWidth * pressureFactor;
-        }
-
-        if (lockedSnapRef.current) {
-          ctx.beginPath();
-          ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
-          ctx.lineTo(ptX, ptY);
-          ctx.stroke();
-          lastPtRef.current = { x: ptX, y: ptY };
-          updateSnapDot({ x: ptX, y: ptY });
-        } else {
-          const midX = (lastPtRef.current.x + ptX) / 2;
-          const midY = (lastPtRef.current.y + ptY) / 2;
-          ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, midX, midY);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(midX, midY);
-          lastPtRef.current = { x: ptX, y: ptY };
-        }
-      }
-      return;
-    }
-
-    if (snapshotRef.current) {
-      ctx.putImageData(snapshotRef.current, 0, 0);
-    }
     ctx.strokeStyle = penColor;
     ctx.lineWidth = penWidth;
 
@@ -1005,16 +1192,43 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const handleCanvasPointerUp = () => {
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
-    lockedSnapRef.current = null;
-    setActiveSnapOverlay(null);
-    updateSnapDot(null);
+
     const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d', { willReadFrequently: true });
+    const ctx = canvas ? ctxRef.current || getFast2DContext(canvas) : null;
     if (ctx) {
+      if (
+        tool === 'pen' ||
+        tool === 'pencil' ||
+        tool === 'highlighter' ||
+        tool === 'eraser'
+      ) {
+        if (hasMovedRef.current) {
+          // Close the final trailing tip so fast flicks never stop short
+          ctx.lineWidth = activeStrokeWidthRef.current;
+          ctx.beginPath();
+          ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
+          ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
+          ctx.stroke();
+        } else if (tool === 'highlighter') {
+          ctx.beginPath();
+          ctx.arc(
+            startPtRef.current.x,
+            startPtRef.current.y,
+            activeStrokeWidthRef.current * 0.5,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+        }
+      }
       ctx.globalAlpha = 1.0;
       ctx.setLineDash([]);
       ctx.globalCompositeOperation = 'source-over';
     }
+
+    lockedSnapRef.current = null;
+    setActiveSnapOverlay(null);
+    updateSnapDot(null);
   };
 
   const bringOverlayToFront = (type: GeoOverlayType) => {
@@ -1371,7 +1585,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   ];
 
   return (
-    <div className="space-y-3">
+    <div
+      style={pageLocked ? { touchAction: 'none', overscrollBehavior: 'none' } : undefined}
+      className={`space-y-3 ${pageLocked ? 'select-none' : ''}`}
+    >
       {/* Question Header */}
       <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3">
@@ -1618,12 +1835,32 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
         {/* Paper Style, Paper Zoom, Multi-page, Undo/Clear */}
         <div className="flex flex-wrap items-center gap-1.5 w-full xl:w-auto justify-between xl:justify-end pt-1 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-700">
+          <button
+            type="button"
+            onClick={handleTogglePageLock}
+            aria-pressed={pageLocked}
+            aria-label={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រ'}
+            title={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រពេលសរសេរ'}
+            className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+              pageLocked
+                ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm'
+                : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            {pageLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            <span>{pageLocked ? 'បានចាក់សោរទំព័រ' : 'ចាក់សោរទំព័រ'}</span>
+          </button>
+
           {/* Paper Zoom Controls */}
-          <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl">
+          <div
+            className={`flex items-center gap-0.5 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl ${
+              pageLocked ? 'opacity-50' : ''
+            }`}
+          >
             <button
               type="button"
               onClick={() => handleAdjustPaperZoom(-0.25)}
-              disabled={paperZoom <= MIN_PAPER_ZOOM}
+              disabled={pageLocked || paperZoom <= MIN_PAPER_ZOOM}
               aria-label="បង្រួមក្រដាស"
               title="បង្រួមក្រដាស (-25%)"
               className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
@@ -1633,16 +1870,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <button
               type="button"
               onClick={handleResetPaperZoom}
+              disabled={pageLocked}
               aria-label="កំណត់ទំហំក្រដាស 100%"
               title="កំណត់ទំហំក្រដាសដើម (100%)"
-              className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-white dark:hover:bg-slate-600 rounded-lg"
+              className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-white dark:hover:bg-slate-600 rounded-lg disabled:pointer-events-none"
             >
               {Math.round(paperZoom * 100)}%
             </button>
             <button
               type="button"
               onClick={() => handleAdjustPaperZoom(0.25)}
-              disabled={paperZoom >= MAX_PAPER_ZOOM}
+              disabled={pageLocked || paperZoom >= MAX_PAPER_ZOOM}
               aria-label="ពង្រីកក្រដាស"
               title="ពង្រីកក្រដាស (+25%)"
               className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
@@ -1653,9 +1891,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <button
                 type="button"
                 onClick={handleResetPaperZoom}
+                disabled={pageLocked}
                 aria-label="កំណត់ទីតាំងក្រដាសឡើងវិញ"
                 title="កំណត់ទីតាំងក្រដាសឡើងវិញ"
-                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 text-blue-600 dark:text-blue-400 disabled:opacity-40"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
               </button>
@@ -1663,11 +1902,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </div>
 
           {/* Multi-Page Controls */}
-          <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl">
+          <div
+            className={`flex items-center gap-1 bg-slate-100 dark:bg-slate-700 p-1 rounded-xl ${
+              pageLocked ? 'opacity-50' : ''
+            }`}
+          >
             <button
               type="button"
               onClick={() => switchPage(Math.max(0, activePageIndex - 1))}
-              disabled={activePageIndex === 0}
+              disabled={pageLocked || activePageIndex === 0}
               aria-label="ទំព័រមុន"
               title="ទំព័រមុន"
               className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
@@ -1680,7 +1923,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <button
               type="button"
               onClick={() => switchPage(Math.min(totalPages - 1, activePageIndex + 1))}
-              disabled={activePageIndex >= totalPages - 1}
+              disabled={pageLocked || activePageIndex >= totalPages - 1}
               aria-label="ទំព័របន្ទាប់"
               title="ទំព័របន្ទាប់"
               className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-600 disabled:opacity-40"
@@ -1690,9 +1933,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <button
               type="button"
               onClick={handleAddPage}
+              disabled={pageLocked}
               aria-label="បន្ថែមទំព័រក្រដាសថ្មី"
               title="បន្ថែមទំព័រក្រដាសថ្មី"
-              className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1"
+              className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center gap-1 disabled:opacity-40"
             >
               <FilePlus2 className="w-3.5 h-3.5" />
               <span>+ បន្ថែមទំព័រ</span>
@@ -1701,9 +1945,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <button
                 type="button"
                 onClick={handleDeleteCurrentPage}
+                disabled={pageLocked}
                 aria-label="លុបទំព័របច្ចុប្បន្ន"
                 title="លុបទំព័របច្ចុប្បន្ន"
-                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40"
+                className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40 disabled:opacity-40"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
@@ -1712,9 +1957,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
           <select
             aria-label="ប្រភេទក្រដាស"
+            disabled={pageLocked}
             value={paperStyle}
             onChange={(e) => setPaperStyle(e.target.value as PaperStyle)}
-            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none"
+            className="p-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-xs font-semibold outline-none disabled:opacity-50"
           >
             <option value="paper-exam">ក្រដាសប្រឡងស្តង់ដា</option>
             <option value="paper-grid">ក្រឡាការ៉ូ</option>
@@ -1754,8 +2000,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerUp={handleWrapperPointerUpOrCancel}
         onPointerCancel={handleWrapperPointerUpOrCancel}
         style={{ touchAction: 'none' }}
-        className="relative w-full h-[480px] sm:h-[580px] rounded-2xl border-2 border-slate-200 dark:border-slate-700 overflow-hidden shadow-inner bg-slate-200/70 dark:bg-slate-900/80"
+        className={`relative w-full h-[480px] sm:h-[580px] rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/70 dark:bg-slate-900/80 transition-colors ${
+          pageLocked
+            ? 'border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
+            : 'border-slate-200 dark:border-slate-700'
+        }`}
       >
+        {pageLocked && (
+          <button
+            type="button"
+            onClick={handleTogglePageLock}
+            aria-label="ចុចដើម្បីដោះសោរទំព័រ"
+            title="ចុចដើម្បីដោះសោរទំព័រ"
+            className="absolute top-2.5 right-2.5 z-40 px-2.5 py-1 rounded-full bg-amber-500/95 hover:bg-amber-600 text-white text-[11px] font-bold flex items-center gap-1 shadow-md transition"
+          >
+            <Lock className="w-3 h-3" />
+            <span>បានចាក់សោរទំព័រ</span>
+          </button>
+        )}
+
         <div
           ref={surfaceRef}
           id="paper-surface"
@@ -1841,7 +2104,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={currentIndex === 0}
+            disabled={pageLocked || currentIndex === 0}
             onClick={() => switchQuestion(Math.max(0, currentIndex - 1))}
             className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 disabled:opacity-50 text-xs font-bold"
           >
@@ -1849,6 +2112,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
           <button
             type="button"
+            disabled={pageLocked}
             onClick={() => {
               if (currentIndex < total - 1) {
                 switchQuestion(currentIndex + 1);
@@ -1856,7 +2120,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 onNotify('អ្នកបានបញ្ចប់លំហាត់ទាំងអស់ហើយ!', 'success');
               }
             }}
-            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold"
+            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-xs font-bold"
           >
             បន្ទាប់
           </button>
