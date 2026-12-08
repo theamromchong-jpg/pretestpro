@@ -77,6 +77,13 @@ import {
 import type { SoundEffect } from '../utils/sound';
 import { GeometryRulersOverlay } from './GeometryRulersOverlay';
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
+import { PenExportModal, type PenExportRequest } from './PenExportModal';
+import {
+  buildSessionSheetMetas,
+  exportRenderedSheets,
+  filterSheetsByScope,
+  renderPenSheetComposite,
+} from '../utils/penExport';
 
 export interface ActivePenSessionHandle {
   mode: SessionMode;
@@ -227,6 +234,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [paperZoom, setPaperZoom] = useState<number>(1);
   const [paperPan, setPaperPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [pageLocked, setPageLocked] = useState<boolean>(false);
+  const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const paperZoomRef = useRef<number>(1);
   const paperPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   paperZoomRef.current = paperZoom;
@@ -562,6 +570,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onClearOverride();
     setSessionQuestions(null);
     setPageLocked(false);
+    setShowExportModal(false);
     loadedSheetKeyRef.current = null;
     resumedDrawingsRef.current = {};
   }, [onStopAndHideTimer, onClearOverride]);
@@ -789,14 +798,93 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   };
 
-  const handleDownloadPNG = () => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const link = document.createElement('a');
-    link.download = `ExamPrep_Page${activePageIndex + 1}_${Date.now()}.png`;
-    link.href = canvas.toDataURL('image/png');
-    link.click();
-    onNotify('បានទាញយកសន្លឹកកិច្ចការជារូបភាព PNG!', 'success');
+  const allSessionSheets = useMemo(() => {
+    if (!sessionQuestions) return [];
+    return buildSessionSheetMetas(sessionQuestions, pageCounts);
+  }, [sessionQuestions, pageCounts]);
+
+  const handleOpenExportModal = () => {
+    if (!sessionQuestions) return;
+    const currentQ = sessionQuestions[currentIndex];
+    if (currentQ) {
+      saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+    }
+    setShowExportModal(true);
+  };
+
+  const handleExportSheets = async (req: PenExportRequest) => {
+    if (!sessionQuestions) return;
+    const currentQ = sessionQuestions[currentIndex];
+    if (!currentQ) return;
+
+    saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+
+    const targets = filterSheetsByScope(
+      allSessionSheets,
+      req.scope,
+      currentQ.id,
+      activePageIndex,
+      req.selectedKeys
+    );
+    if (targets.length === 0) {
+      onNotify('សូមជ្រើសរើសទំព័រយ៉ាងតិច ១ មុននឹងទាញយក', 'warning');
+      return;
+    }
+
+    const { width: logicalWidth, height: logicalHeight } = logicalSizeRef.current;
+    const forceOpaque =
+      req.format === 'jpg' || req.format === 'pdf' || req.format === 'docx' || req.format === 'pptx';
+
+    try {
+      const rendered = await Promise.all(
+        targets.map((meta) => {
+          const isLiveActive =
+            meta.questionId === currentQ.id && meta.pageIndex === activePageIndex;
+          const snapCanvas = isLiveActive
+            ? canvasRef.current
+            : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
+          const resumedUrl =
+            resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
+
+          return renderPenSheetComposite({
+            meta,
+            logicalWidth,
+            logicalHeight,
+            sourceCanvas: snapCanvas,
+            sourceDataUrl: resumedUrl,
+            paperStyle,
+            includePaperBackground: req.includePaperBackground,
+            includeHeader: req.includeHeader,
+            forceOpaqueBackground: forceOpaque,
+          });
+        })
+      );
+
+      await exportRenderedSheets({
+        sheets: rendered,
+        format: req.format,
+        scope: req.scope,
+      });
+
+      const formatLabel =
+        req.format === 'pdf'
+          ? 'PDF'
+          : req.format === 'docx'
+            ? 'Word (.docx)'
+            : req.format === 'pptx'
+              ? 'PowerPoint (.pptx)'
+              : req.format === 'jpg'
+                ? 'JPG'
+                : 'PNG';
+      onNotify(
+        `បានទាញយក ${rendered.length} ទំព័រ ជា ${formatLabel} ដោយជោគជ័យ!`,
+        'success'
+      );
+    } catch (err) {
+      console.error('Pen export failed:', err);
+      onNotify('មានបញ្ហាក្នុងការបង្កើតឯកសារ សូមព្យាយាមម្តងទៀត', 'error');
+      throw err;
+    }
   };
 
   const handleTogglePalmRejection = () => {
@@ -1629,11 +1717,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={handleDownloadPNG}
-            className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition"
+            onClick={handleOpenExportModal}
+            aria-label="ទាញយកសន្លឹកកិច្ចការ (PDF, Word, PowerPoint, JPG)"
+            className="px-3.5 py-2 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/40 dark:hover:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-xs font-bold flex items-center gap-1.5 transition"
           >
             <Download className="w-4 h-4" />
-            <span>PNG</span>
+            <span>ទាញយក</span>
           </button>
         </div>
       </div>
@@ -2126,6 +2215,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
         </div>
       </div>
+
+      <PenExportModal
+        open={showExportModal}
+        allSheets={allSessionSheets}
+        currentQuestionId={currentQ.id}
+        currentPageIndex={activePageIndex}
+        onClose={() => setShowExportModal(false)}
+        onExport={handleExportSheets}
+      />
     </div>
   );
 };
