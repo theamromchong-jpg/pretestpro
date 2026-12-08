@@ -50,6 +50,7 @@ import {
   clampMinutes,
   filterQuestions,
   formatClock,
+  getUniqueGradeLevels,
   getUniqueSubjects,
   resolveSavedQuestions,
 } from '../utils/examLogic';
@@ -168,6 +169,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 }) => {
   // Setup state
   const [subject, setSubject] = useState<string>('all');
+  const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [categoryId, setCategoryId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
   const [countInput, setCountInput] = useState<string>('5');
@@ -264,17 +266,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   }>({ type: null, startX: 0, startY: 0, origCm: RULER_DEFAULT_CM });
 
   const subjects = getUniqueSubjects(questions);
+  const gradeLevels = getUniqueGradeLevels(questions);
 
   const candidateQuestions = useMemo(
     () =>
       filterQuestions(questions, {
         type: 'essay',
         subject,
+        gradeLevel,
         categoryId,
         status: statusFilter,
         count: questions.length,
       }),
-    [questions, subject, categoryId, statusFilter]
+    [questions, subject, gradeLevel, categoryId, statusFilter]
   );
 
   const resizeCanvas = useCallback(() => {
@@ -449,6 +453,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       chosen = filterQuestions(questions, {
         type: 'essay',
         subject,
+        gradeLevel,
         categoryId,
         status: statusFilter,
         count,
@@ -1232,6 +1237,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </div>
 
           <div>
+            <label htmlFor="pen-grade" className="block text-sm font-semibold mb-1.5">
+              កម្រិតថ្នាក់
+            </label>
+            <select
+              id="pen-grade"
+              value={gradeLevel}
+              onChange={(e) => setGradeLevel(e.target.value)}
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            >
+              <option value="all">គ្រប់កម្រិតថ្នាក់ទាំងអស់</option>
+              {gradeLevels.map((grade) => (
+                <option key={grade} value={grade}>
+                  {grade}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label htmlFor="pen-category" className="block text-sm font-semibold mb-1.5">
               ប្រភេទវិញ្ញាសា
             </label>
@@ -1269,7 +1293,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="sm:col-span-2 grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="pen-count" className="block text-sm font-semibold mb-1.5">
                 ចំនួនលំហាត់
@@ -1360,13 +1384,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <ArrowLeft className="w-5 h-5" />
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
                 លំហាត់ទី {currentIndex + 1} / {total}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {currentQ.subject}
               </span>
+              {currentQ.gradeLevel && (
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                  {currentQ.gradeLevel}
+                </span>
+              )}
             </div>
             <h3 className="font-bold text-base sm:text-lg mt-1">{currentQ.question}</h3>
           </div>

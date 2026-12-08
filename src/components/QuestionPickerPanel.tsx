@@ -31,7 +31,9 @@ export const QuestionPickerPanel: React.FC<QuestionPickerPanelProps> = ({
     return candidateQuestions.filter(
       (q) =>
         q.question.toLowerCase().includes(needle) ||
-        q.subject.toLowerCase().includes(needle)
+        q.subject.toLowerCase().includes(needle) ||
+        (q.gradeLevel || '').toLowerCase().includes(needle) ||
+        (q.lesson || '').toLowerCase().includes(needle)
     );
   }, [candidateQuestions, search]);
 
@@ -176,6 +178,11 @@ export const QuestionPickerPanel: React.FC<QuestionPickerPanelProps> = ({
                         <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                           {q.subject}
                         </span>
+                        {q.gradeLevel && (
+                          <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                            {q.gradeLevel}
+                          </span>
+                        )}
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300">
                           {catName}
                         </span>

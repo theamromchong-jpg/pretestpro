@@ -87,6 +87,7 @@ export interface Question {
   type: QuestionType;
   subject: string;
   lesson?: string;
+  gradeLevel?: string;
   categoryId: string;
   question: string;
   options: string[];
@@ -199,7 +200,7 @@ export interface SavedSessionsMap {
   exam?: SavedExamSession;
 }
 
-export type DashboardProgressTab = 'overall' | 'subject' | 'category' | 'lesson';
+export type DashboardProgressTab = 'overall' | 'subject' | 'category' | 'lesson' | 'grade';
 
 export interface ProgressBucket {
   key: string;

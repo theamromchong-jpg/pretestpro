@@ -48,6 +48,7 @@ import {
   formatQuestionDateLabel,
   getAvailableLessonOptions,
   getQuestionCreatedAtMs,
+  getUniqueGradeLevels,
   getUniqueSubjects,
   isDuplicateQuestion,
   parseAIQuestionsJson,
@@ -56,6 +57,7 @@ import {
   validateQuestionInput,
 } from '../utils/examLogic';
 import { EditQuestionModal } from './EditQuestionModal';
+import { GradeLevelField } from './GradeLevelField';
 import { QuestionExcelGrid } from './QuestionExcelGrid';
 
 interface QuestionBankViewProps {
@@ -138,6 +140,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   // Sub-tab 1: Question List filters, sort, view mode & Edit Modal
   const [searchQuery, setSearchQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
+  const [gradeFilter, setGradeFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | QuestionType>('all');
   const [sortBy, setSortBy] = useState<QuestionSortMode>('newest');
   const [listViewMode, setListViewMode] = useState<'cards' | 'excel'>('cards');
@@ -152,6 +155,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
 
   // Sub-tab 2: AI Prompt & Import
   const [aiSubject, setAiSubject] = useState('គណិតវិទ្យា');
+  const [aiGradeLevel, setAiGradeLevel] = useState('');
   const [aiCategoryId, setAiCategoryId] = useState(categories[0]?.id || 'cat_1');
   const [aiTopic, setAiTopic] = useState('លីមីត និងដេរីវេ');
   const [aiQtype, setAiQtype] = useState<QuestionType>('mcq');
@@ -161,6 +165,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   // Sub-tab 3: Manual Add Question
   const [manType, setManType] = useState<QuestionType>('mcq');
   const [manSubject, setManSubject] = useState('');
+  const [manGradeLevel, setManGradeLevel] = useState('');
   const [manLesson, setManLesson] = useState('');
   const [manCategoryId, setManCategoryId] = useState(categories[0]?.id || 'cat_1');
   const [manQuestion, setManQuestion] = useState('');
@@ -337,6 +342,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
 
   // ==================== AUTHORIZED QUESTION BANK & ADMIN UI ====================
   const subjects = getUniqueSubjects(questions);
+  const gradeLevels = getUniqueGradeLevels(questions);
   const pendingUsersCount = adminUsers.filter((u) => u.accessStatus === 'pending').length;
 
   const activeSelectedIds = selectedTransferIds.filter((id) =>
@@ -369,12 +375,14 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const filteredQuestions = useMemo(() => {
     const filtered = questions.filter((q) => {
       if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
+      if (gradeFilter !== 'all' && (q.gradeLevel || '').trim() !== gradeFilter) return false;
       if (typeFilter !== 'all' && q.type !== typeFilter) return false;
       if (searchQuery.trim()) {
         const needle = searchQuery.trim().toLowerCase();
         if (
           !q.question.toLowerCase().includes(needle) &&
           !q.subject.toLowerCase().includes(needle) &&
+          !(q.gradeLevel || '').toLowerCase().includes(needle) &&
           !(q.lesson || '').toLowerCase().includes(needle)
         ) {
           return false;
@@ -383,7 +391,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       return true;
     });
     return sortQuestions(filtered, sortBy);
-  }, [questions, subjectFilter, typeFilter, searchQuery, sortBy]);
+  }, [questions, subjectFilter, gradeFilter, typeFilter, searchQuery, sortBy]);
 
   const filteredUsers = adminUsers.filter((u) => {
     if (approvalFilter !== 'all' && u.accessStatus !== approvalFilter) return false;
@@ -402,6 +410,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const aiPromptText = buildAIPrompt({
     subject: aiSubject,
     topic: aiTopic,
+    gradeLevel: aiGradeLevel,
     count: parseInt(aiCount, 10) || 5,
     qtype: aiQtype,
   });
@@ -442,7 +451,9 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
         raw,
         aiSubject,
         targetCatId,
-        questions
+        questions,
+        Date.now(),
+        aiGradeLevel
       );
       if (added.length > 0) {
         onImportQuestions(
@@ -499,10 +510,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
       return;
     }
 
+    const cleanGrade = manGradeLevel.trim().slice(0, 80);
     onAddQuestion({
       id: `q_man_${Date.now()}`,
       type: manType,
       subject: subjectVal,
+      gradeLevel: cleanGrade || undefined,
       lesson: manLesson.trim() || undefined,
       categoryId: targetCatId,
       question: manQuestion.trim(),
@@ -754,6 +767,20 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
 
             <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
               <select
+                aria-label="ចម្រោះតាមកម្រិតថ្នាក់"
+                value={gradeFilter}
+                onChange={(e) => setGradeFilter(e.target.value)}
+                className="col-span-2 sm:w-auto min-w-0 p-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs sm:text-sm outline-none"
+              >
+                <option value="all">គ្រប់កម្រិតថ្នាក់</option>
+                {gradeLevels.map((grade) => (
+                  <option key={grade} value={grade}>
+                    {grade}
+                  </option>
+                ))}
+              </select>
+
+              <select
                 aria-label="ចម្រោះតាមប្រភេទសំណួរ"
                 value={typeFilter}
                 onChange={(e) =>
@@ -965,6 +992,11 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                           <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
                             {q.subject}
                           </span>
+                          {q.gradeLevel && (
+                            <span className="text-xs font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                              កម្រិត៖ {q.gradeLevel}
+                            </span>
+                          )}
                           {q.lesson && (
                             <span className="text-xs font-semibold px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
                               មេរៀន៖ {q.lesson}
@@ -1070,6 +1102,25 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                   className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
                 />
               </div>
+              <GradeLevelField
+                id="ai-grade"
+                label="កម្រិតថ្នាក់"
+                value={aiGradeLevel}
+                onChange={setAiGradeLevel}
+                existingGrades={gradeLevels}
+              />
+              <div>
+                <label htmlFor="ai-topic" className="block text-xs font-semibold mb-1">
+                  ប្រធានបទ / មេរៀន
+                </label>
+                <input
+                  id="ai-topic"
+                  type="text"
+                  value={aiTopic}
+                  onChange={(e) => setAiTopic(e.target.value)}
+                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                />
+              </div>
               <div>
                 <label htmlFor="ai-category" className="block text-xs font-semibold mb-1">
                   ប្រភេទវិញ្ញាសា
@@ -1087,19 +1138,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                   ))}
                 </select>
               </div>
-              <div>
-                <label htmlFor="ai-topic" className="block text-xs font-semibold mb-1">
-                  ប្រធានបទ / មេរៀន
-                </label>
-                <input
-                  id="ai-topic"
-                  type="text"
-                  value={aiTopic}
-                  onChange={(e) => setAiTopic(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="sm:col-span-2 grid grid-cols-2 gap-2">
                 <div>
                   <label htmlFor="ai-qtype" className="block text-xs font-semibold mb-1">
                     ប្រភេទសំណួរ
@@ -1219,6 +1258,13 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
               />
             </div>
+            <GradeLevelField
+              id="man-grade"
+              label="កម្រិតថ្នាក់"
+              value={manGradeLevel}
+              onChange={setManGradeLevel}
+              existingGrades={gradeLevels}
+            />
             <div>
               <label htmlFor="man-lesson" className="block text-xs font-semibold mb-1">
                 មេរៀន / ប្រធានបទ
@@ -1232,7 +1278,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                 className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
               />
             </div>
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="man-category" className="block text-xs font-semibold mb-1">
                 ប្រភេទវិញ្ញាសា
               </label>
@@ -1685,6 +1731,11 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                                       <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">
                                         {oq.subject}
                                       </span>
+                                      {oq.gradeLevel && (
+                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                                          {oq.gradeLevel}
+                                        </span>
+                                      )}
                                       {oq.lesson && (
                                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300">
                                           {oq.lesson}
@@ -1748,6 +1799,11 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                                 <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400">
                                   {q.subject}
                                 </span>
+                                {q.gradeLevel && (
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                                    {q.gradeLevel}
+                                  </span>
+                                )}
                                 <span className="text-[11px] px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 text-slate-600 dark:text-slate-300">
                                   {q.type === 'mcq' ? 'MCQ' : 'សរសេរ'}
                                 </span>

@@ -99,15 +99,20 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
             >
               <div>
                 <div className="flex items-center justify-between gap-2 mb-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 tabular-nums">
                       #{idx + 1}
                     </span>
                     <span className="text-xs font-bold px-2.5 py-0.5 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400">
                       {q.subject}
                     </span>
+                    {q.gradeLevel && (
+                      <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                        {q.gradeLevel}
+                      </span>
+                    )}
                   </div>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-slate-400 shrink-0">
                     {q.type === 'mcq' ? 'ពហុជ្រើសរើស' : 'សរសេរតាមប៊ិក'}
                   </span>
                 </div>

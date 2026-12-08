@@ -7,6 +7,7 @@ import {
   CheckSquare,
   FileSpreadsheet,
   FolderKanban,
+  GraduationCap,
   Layers,
   PenTool,
   Play,
@@ -28,6 +29,7 @@ import {
   calculateAccuracy,
   calculateOverallProgress,
   calculateProgressByCategory,
+  calculateProgressByGradeLevel,
   calculateProgressByLesson,
   calculateProgressBySubject,
 } from '../utils/examLogic';
@@ -44,7 +46,8 @@ const PROGRESS_TABS: { id: DashboardProgressTab; label: string }[] = [
   { id: 'overall', label: 'សរុបរួម' },
   { id: 'subject', label: 'តាមមុខវិជ្ជា' },
   { id: 'category', label: 'តាមវិញ្ញាសា' },
-  { id: 'lesson', label: 'តាមមេរៀន' },
+  { id: 'lesson', label: 'តាមមេរៀន / ប្រធានបទ' },
+  { id: 'grade', label: 'តាមកម្រិតថ្នាក់' },
 ];
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -63,6 +66,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [questions, categories]
   );
   const byLesson = useMemo(() => calculateProgressByLesson(questions), [questions]);
+  const byGrade = useMemo(() => calculateProgressByGradeLevel(questions), [questions]);
 
   const accuracy = calculateAccuracy(stats.totalCorrect, stats.totalAnswered);
 
@@ -71,14 +75,18 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ? bySubject
       : progressTab === 'category'
         ? byCategory
-        : byLesson;
+        : progressTab === 'grade'
+          ? byGrade
+          : byLesson;
 
   const barColorClass =
     progressTab === 'category'
       ? 'bg-indigo-600'
       : progressTab === 'lesson'
         ? 'bg-emerald-600'
-        : 'bg-blue-600';
+        : progressTab === 'grade'
+          ? 'bg-amber-500'
+          : 'bg-blue-600';
 
   return (
     <div className="space-y-6">
@@ -217,7 +225,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => setProgressTab(tab.id)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition text-center whitespace-nowrap ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition text-center whitespace-nowrap ${
+                      tab.id === 'overall' ? 'col-span-2 sm:col-span-1' : ''
+                    } ${
                       isActive
                         ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
                         : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
@@ -298,8 +308,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </div>
 
-              {/* Quick Summary Links into Subject / Category / Lesson */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {/* Quick Summary Links into Subject / Category / Lesson / Grade */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   onClick={() => setProgressTab('subject')}
@@ -341,10 +351,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 >
                   <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold text-xs mb-1">
                     <BookOpen className="w-4 h-4 shrink-0" />
-                    <span>តាមមេរៀន</span>
+                    <span>តាមមេរៀន / ប្រធានបទ</span>
                   </div>
                   <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums">
-                    {byLesson.length} មេរៀន
+                    {byLesson.length} មេរៀន / ប្រធានបទ
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    ចុចដើម្បីមើលលម្អិត
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setProgressTab('grade')}
+                  className="p-3.5 rounded-2xl bg-amber-50/70 hover:bg-amber-100/80 dark:bg-amber-950/30 dark:hover:bg-amber-900/40 border border-amber-200/80 dark:border-amber-800/60 text-left transition"
+                >
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold text-xs mb-1">
+                    <GraduationCap className="w-4 h-4 shrink-0" />
+                    <span>តាមកម្រិតថ្នាក់</span>
+                  </div>
+                  <p className="text-sm font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                    {byGrade.length} កម្រិតថ្នាក់
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     ចុចដើម្បីមើលលម្អិត

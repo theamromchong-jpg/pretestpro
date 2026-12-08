@@ -319,6 +319,10 @@ export function subscribePublicQuestions(
             typeof raw.lesson === 'string' && raw.lesson.trim()
               ? raw.lesson.trim()
               : undefined,
+          gradeLevel:
+            typeof raw.gradeLevel === 'string' && raw.gradeLevel.trim()
+              ? raw.gradeLevel.trim()
+              : undefined,
           categoryId: String(raw.categoryId || 'cat_1'),
           question: String(raw.question || ''),
           options: Array.isArray(raw.options) ? raw.options.map((o) => String(o)) : [],
@@ -453,6 +457,7 @@ export async function seedDefaultsToFirestore(
         type: q.type,
         subject: q.subject.slice(0, 100),
         lesson: (q.lesson || '').trim().slice(0, 150),
+        gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
         categoryId: q.categoryId,
         question: q.question.slice(0, 3000),
         options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.slice(0, 500)) : [],
@@ -535,6 +540,7 @@ export async function createQuestionInFirestore(
     type: q.type,
     subject: q.subject.trim().slice(0, 100),
     lesson: (q.lesson || '').trim().slice(0, 150),
+    gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
     categoryId: q.categoryId,
     question: q.question.trim().slice(0, 3000),
     options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -574,6 +580,7 @@ export async function batchImportToFirestore(
       type: q.type,
       subject: q.subject.trim().slice(0, 100),
       lesson: (q.lesson || '').trim().slice(0, 150),
+      gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
       categoryId: q.categoryId,
       question: q.question.trim().slice(0, 3000),
       options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -599,6 +606,7 @@ export async function updateQuestionInFirestore(q: Question): Promise<void> {
       type: q.type,
       subject: q.subject.trim().slice(0, 100),
       lesson: (q.lesson || '').trim().slice(0, 150),
+      gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
       categoryId: q.categoryId,
       question: q.question.trim().slice(0, 3000),
       options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],

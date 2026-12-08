@@ -27,6 +27,7 @@ import {
   clampMinutes,
   filterQuestions,
   formatClock,
+  getUniqueGradeLevels,
   getUniqueSubjects,
   resolveSavedQuestions,
 } from '../utils/examLogic';
@@ -83,6 +84,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
 }) => {
   // Setup filters
   const [subject, setSubject] = useState<string>('all');
+  const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [categoryId, setCategoryId] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
   const [countInput, setCountInput] = useState<string>('10');
@@ -162,10 +164,12 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   }, [onActiveSessionChange]);
 
   const subjects = getUniqueSubjects(questions);
+  const gradeLevels = getUniqueGradeLevels(questions);
 
   const candidateMcqQuestions = questions.filter((q) => {
     if (q.type !== 'mcq') return false;
     if (subject !== 'all' && q.subject !== subject) return false;
+    if (gradeLevel !== 'all' && (q.gradeLevel || '').trim() !== gradeLevel) return false;
     if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
     if (statusFilter !== 'all' && q.status !== statusFilter) return false;
     return true;
@@ -206,6 +210,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
       chosen = filterQuestions(questions, {
         type: 'mcq',
         subject,
+        gradeLevel,
         categoryId,
         status: statusFilter,
         count,
@@ -386,6 +391,25 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           </div>
 
           <div>
+            <label htmlFor="mcq-grade" className="block text-sm font-semibold mb-1.5">
+              កម្រិតថ្នាក់
+            </label>
+            <select
+              id="mcq-grade"
+              value={gradeLevel}
+              onChange={(e) => setGradeLevel(e.target.value)}
+              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+            >
+              <option value="all">គ្រប់កម្រិតថ្នាក់ទាំងអស់</option>
+              {gradeLevels.map((grade) => (
+                <option key={grade} value={grade}>
+                  {grade}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label htmlFor="mcq-category" className="block text-sm font-semibold mb-1.5">
               ប្រភេទវិញ្ញាសា
             </label>
@@ -427,7 +451,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
             </select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="sm:col-span-2 grid grid-cols-2 gap-3">
             <div>
               <label htmlFor="mcq-count" className="block text-sm font-semibold mb-1.5">
                 ចំនួនសំណួរ
@@ -567,6 +591,11 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           <span className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 text-xs font-semibold">
             {currentQ.subject}
           </span>
+          {currentQ.gradeLevel && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 text-xs font-semibold">
+              {currentQ.gradeLevel}
+            </span>
+          )}
           <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium">
             {catName}
           </span>

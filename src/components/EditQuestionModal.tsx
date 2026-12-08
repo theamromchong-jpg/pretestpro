@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
 import type { Category, Question, QuestionType, ToastKind } from '../types/exam';
-import { isDuplicateQuestion, validateQuestionInput } from '../utils/examLogic';
+import {
+  getUniqueGradeLevels,
+  isDuplicateQuestion,
+  validateQuestionInput,
+} from '../utils/examLogic';
+import { GradeLevelField } from './GradeLevelField';
 
 interface EditQuestionModalProps {
   question: Question | null;
@@ -22,6 +27,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
 }) => {
   const [type, setType] = useState<QuestionType>('mcq');
   const [subject, setSubject] = useState('');
+  const [gradeLevel, setGradeLevel] = useState('');
   const [lesson, setLesson] = useState('');
   const [categoryId, setCategoryId] = useState('cat_1');
   const [prompt, setPrompt] = useState('');
@@ -33,6 +39,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     if (!question) return;
     setType(question.type);
     setSubject(question.subject);
+    setGradeLevel(question.gradeLevel || '');
     setLesson(question.lesson || '');
     setCategoryId(
       categories.some((c) => c.id === question.categoryId)
@@ -51,6 +58,8 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
   }, [question, categories]);
 
   if (!question) return null;
+
+  const existingGrades = getUniqueGradeLevels(allQuestions);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,10 +88,12 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     }
 
     const cleanLesson = lesson.trim();
+    const cleanGrade = gradeLevel.trim().slice(0, 80);
     onSave({
       ...question,
       type,
       subject: subjectVal,
+      gradeLevel: cleanGrade || undefined,
       lesson: cleanLesson || undefined,
       categoryId: targetCatId,
       question: prompt.trim(),
@@ -144,6 +155,13 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
               className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             />
           </div>
+          <GradeLevelField
+            id="edit-q-grade"
+            label="កម្រិតថ្នាក់"
+            value={gradeLevel}
+            onChange={setGradeLevel}
+            existingGrades={existingGrades}
+          />
           <div>
             <label htmlFor="edit-q-lesson" className="block text-xs font-semibold mb-1">
               មេរៀន / ប្រធានបទ
@@ -157,7 +175,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
               className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             />
           </div>
-          <div>
+          <div className="sm:col-span-2">
             <label htmlFor="edit-q-category" className="block text-xs font-semibold mb-1">
               ប្រភេទវិញ្ញាសា
             </label>

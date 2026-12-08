@@ -1,7 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { Lock, RotateCcw, Save, Trash2 } from 'lucide-react';
 import type { Category, Question, QuestionType, ToastKind } from '../types/exam';
-import { isDuplicateQuestion, validateQuestionInput } from '../utils/examLogic';
+import {
+  GRADE_LEVEL_PRESETS,
+  isDuplicateQuestion,
+  validateQuestionInput,
+} from '../utils/examLogic';
 
 interface QuestionExcelGridProps {
   questions: Question[];
@@ -120,9 +124,11 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
         : -1;
 
     const cleanLesson = draft.lesson?.trim() || undefined;
+    const cleanGrade = draft.gradeLevel?.trim().slice(0, 80) || undefined;
     return {
       ...draft,
       subject: subjectVal,
+      gradeLevel: cleanGrade,
       lesson: cleanLesson,
       categoryId: targetCatId,
       question: draft.question.trim(),
@@ -244,7 +250,7 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
 
       {/* Horizontal Scrollable Excel-like Table */}
       <div className="overflow-x-auto max-h-[65vh]">
-        <table className="w-full min-w-[1440px] border-collapse text-xs">
+        <table className="w-full min-w-[1580px] border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold">
             <tr>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-12 text-center">
@@ -258,6 +264,9 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
               </th>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-36 text-left">
                 មេរៀន
+              </th>
+              <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-32 text-left">
+                កម្រិតថ្នាក់
               </th>
               <th className="border border-slate-200 dark:border-slate-700 px-2.5 py-2 w-40 text-left">
                 ប្រភេទវិញ្ញាសា
@@ -368,6 +377,22 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                       value={row.lesson || ''}
                       placeholder="មេរៀន..."
                       onChange={(e) => updateRowDraft(origQ, { lesson: e.target.value })}
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                    />
+                  </td>
+
+                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                    <input
+                      type="text"
+                      list="excel-grade-presets"
+                      aria-label={`កម្រិតថ្នាក់ជួរទី ${idx + 1}`}
+                      disabled={!canModify}
+                      maxLength={80}
+                      value={row.gradeLevel || ''}
+                      placeholder="កម្រិតថ្នាក់..."
+                      onChange={(e) =>
+                        updateRowDraft(origQ, { gradeLevel: e.target.value })
+                      }
                       className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
                     />
                   </td>
@@ -511,6 +536,11 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
           </tbody>
         </table>
       </div>
+      <datalist id="excel-grade-presets">
+        {GRADE_LEVEL_PRESETS.map((grade) => (
+          <option key={grade} value={grade} />
+        ))}
+      </datalist>
     </div>
   );
 };

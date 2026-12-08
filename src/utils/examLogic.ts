@@ -32,6 +32,31 @@ export function calculateAccuracy(totalCorrect: number, totalAnswered: number): 
   return Math.round((Math.max(0, totalCorrect) / totalAnswered) * 100);
 }
 
+export const GRADE_LEVEL_PRESETS = [
+  'ថ្នាក់ទី ៧',
+  'ថ្នាក់ទី ៨',
+  'ថ្នាក់ទី ៩',
+  'ថ្នាក់ទី ១០',
+  'ថ្នាក់ទី ១១',
+  'ថ្នាក់ទី ១២',
+  'ត្រៀមប្រឡងគ្រូ',
+  'សាកលវិទ្យាល័យ',
+  'ទូទៅ',
+] as const;
+
+export const UNASSIGNED_GRADE_LABEL = 'មិនទាន់កំណត់កម្រិតថ្នាក់';
+
+function compareGradeLabels(a: string, b: string): number {
+  if (a === UNASSIGNED_GRADE_LABEL) return 1;
+  if (b === UNASSIGNED_GRADE_LABEL) return -1;
+  const idxA = GRADE_LEVEL_PRESETS.indexOf(a as (typeof GRADE_LEVEL_PRESETS)[number]);
+  const idxB = GRADE_LEVEL_PRESETS.indexOf(b as (typeof GRADE_LEVEL_PRESETS)[number]);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+  return a.localeCompare(b, ['km', 'en'], { sensitivity: 'base' });
+}
+
 export function getUniqueSubjects(questions: Question[]): string[] {
   const set = new Set<string>();
   for (const q of questions) {
@@ -40,6 +65,16 @@ export function getUniqueSubjects(questions: Question[]): string[] {
     }
   }
   return Array.from(set);
+}
+
+export function getUniqueGradeLevels(questions: Question[]): string[] {
+  const set = new Set<string>();
+  for (const q of questions) {
+    if (q.gradeLevel && q.gradeLevel.trim()) {
+      set.add(q.gradeLevel.trim());
+    }
+  }
+  return Array.from(set).sort(compareGradeLabels);
 }
 
 export function calculateOverallProgress(questions: Question[]): OverallProgressSummary {
@@ -144,6 +179,30 @@ export function calculateProgressByLesson(questions: Question[]): ProgressBucket
     const sublabel = Array.from(data.subjects).join(' • ') || undefined;
     return buildProgressBucket(lesson, lesson, data.items, sublabel);
   });
+}
+
+export function calculateProgressByGradeLevel(questions: Question[]): ProgressBucket[] {
+  const groups = new Map<string, { items: Question[]; subjects: Set<string> }>();
+  for (const q of questions) {
+    const grade = (q.gradeLevel || '').trim() || UNASSIGNED_GRADE_LABEL;
+    const subj = (q.subject || '').trim();
+    const existing = groups.get(grade);
+    if (existing) {
+      existing.items.push(q);
+      if (subj) existing.subjects.add(subj);
+    } else {
+      const subjects = new Set<string>();
+      if (subj) subjects.add(subj);
+      groups.set(grade, { items: [q], subjects });
+    }
+  }
+
+  return Array.from(groups.entries())
+    .sort(([a], [b]) => compareGradeLabels(a, b))
+    .map(([grade, data]) => {
+      const sublabel = Array.from(data.subjects).join(' • ') || undefined;
+      return buildProgressBucket(grade, grade, data.items, sublabel);
+    });
 }
 
 export const SAVED_SESSIONS_STORAGE_KEY = 'exam_prep_saved_sessions_v1';
@@ -558,6 +617,7 @@ export function buildReviewLaunchBatch(
 export interface FilterQuestionsOptions {
   type?: QuestionType | 'all';
   subject?: string;
+  gradeLevel?: string;
   categoryId?: string;
   status?: QuestionStatus | 'all';
   count?: number;
@@ -571,6 +631,7 @@ export function filterQuestions(
   const {
     type = 'all',
     subject = 'all',
+    gradeLevel = 'all',
     categoryId = 'all',
     status = 'all',
     count = 10,
@@ -580,6 +641,7 @@ export function filterQuestions(
   const filtered = questions.filter((q) => {
     if (type !== 'all' && q.type !== type) return false;
     if (subject !== 'all' && q.subject !== subject) return false;
+    if (gradeLevel !== 'all' && (q.gradeLevel || '').trim() !== gradeLevel) return false;
     if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
     if (status !== 'all' && q.status !== status) return false;
     return true;
@@ -725,6 +787,7 @@ export interface QuestionFormDraft {
   type: QuestionType;
   subject: string;
   lesson?: string;
+  gradeLevel?: string;
   categoryId: string;
   question: string;
   options: [string, string, string, string];
@@ -751,6 +814,7 @@ export function validateQuestionInput(draft: QuestionFormDraft): string | null {
 export interface AIPromptConfig {
   subject: string;
   topic: string;
+  gradeLevel?: string;
   count: number;
   qtype: QuestionType;
 }
@@ -758,14 +822,18 @@ export interface AIPromptConfig {
 export function buildAIPrompt(config: AIPromptConfig): string {
   const subject = config.subject.trim() || 'ទូទៅ';
   const topic = config.topic.trim() || 'ទូទៅ';
+  const gradeLevel = (config.gradeLevel || '').trim();
+  const exampleGrade = gradeLevel || 'ថ្នាក់ទី ១២';
   const count = Math.max(1, Math.min(30, config.count || 5));
 
   const formatExample =
     config.qtype === 'mcq'
-      ? `[{"type":"mcq","subject":"${subject}","lesson":"${topic}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
-      : `[{"type":"essay","subject":"${subject}","lesson":"${topic}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
+      ? `[{"type":"mcq","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
+      : `[{"type":"essay","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
 
-  return `សូមបង្កើតសំណួរត្រៀមប្រឡងជាភាសាខ្មែរ ចំនួន ${count} សំណួរ សម្រាប់មុខវិជ្ជា "${subject}" លើប្រធានបទ "${topic}"។
+  const gradeClause = gradeLevel ? ` សម្រាប់កម្រិត "${gradeLevel}"` : '';
+
+  return `សូមបង្កើតសំណួរត្រៀមប្រឡងជាភាសាខ្មែរ ចំនួន ${count} សំណួរ សម្រាប់មុខវិជ្ជា "${subject}" លើប្រធានបទ "${topic}"${gradeClause}។
 សូមឆ្លើយតបជាទម្រង់ JSON Array សុទ្ធសាធ (កុំដាក់អក្សរពន្យល់ក្រៅពី JSON) តាមគំរូខាងក្រោម៖
 ${formatExample}`;
 }
@@ -775,7 +843,8 @@ export function parseAIQuestionsJson(
   defaultSubject: string,
   categoryId: string,
   existingQuestions: Question[],
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  defaultGradeLevel: string = ''
 ): { added: Question[]; duplicateCount: number } {
   const trimmed = rawInput.trim();
   const cleaned = trimmed
@@ -848,11 +917,18 @@ export function parseAIQuestionsJson(
         : typeof rec.topic === 'string'
           ? rec.topic.trim()
           : '';
+    const rawGradeLevel =
+      typeof rec.gradeLevel === 'string'
+        ? rec.gradeLevel.trim()
+        : typeof rec.grade === 'string'
+          ? rec.grade.trim()
+          : defaultGradeLevel.trim();
     added.push({
       id: `q_ai_${nowMs}_${idx}`,
       type,
       subject,
       ...(rawLesson ? { lesson: rawLesson } : {}),
+      ...(rawGradeLevel ? { gradeLevel: rawGradeLevel } : {}),
       categoryId,
       question: questionText,
       options,
@@ -876,6 +952,7 @@ export interface ExcelQuestionRow {
   Type: string;
   Subject: string;
   Lesson: string;
+  GradeLevel: string;
   Category: string;
   Question: string;
   OptionA: string;
@@ -900,6 +977,7 @@ export function buildExcelExportRows(
       Type: q.type,
       Subject: q.subject,
       Lesson: q.lesson || '',
+      GradeLevel: q.gradeLevel || '',
       Category: cat ? cat.name : 'ទូទៅ',
       Question: q.question,
       OptionA: q.options[0] || '',
@@ -979,11 +1057,17 @@ export function parseExcelQuestionRows(
 
     seenNormalized.add(normalized);
     const rawLesson = row.Lesson ? String(row.Lesson).trim() : '';
+    const rawGradeLevel = row.GradeLevel
+      ? String(row.GradeLevel).trim()
+      : row['កម្រិតថ្នាក់']
+        ? String(row['កម្រិតថ្នាក់']).trim()
+        : '';
     addedQuestions.push({
       id: `q_xl_${nowMs}_${idx}`,
       type,
       subject: row.Subject ? String(row.Subject).trim() : 'ទូទៅ',
       ...(rawLesson ? { lesson: rawLesson } : {}),
+      ...(rawGradeLevel ? { gradeLevel: rawGradeLevel } : {}),
       categoryId: catId,
       question: rawQuestion,
       options,

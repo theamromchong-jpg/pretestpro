@@ -12,6 +12,7 @@ import {
   calculateAccuracy,
   calculateOverallProgress,
   calculateProgressByCategory,
+  calculateProgressByGradeLevel,
   calculateProgressByLesson,
   calculateProgressBySubject,
   clampMinutes,
@@ -23,6 +24,7 @@ import {
   formatClock,
   formatQuestionDateLabel,
   getAvailableLessonOptions,
+  getUniqueGradeLevels,
   getUniqueSubjects,
   isDuplicateQuestion,
   mergeShuffledMistakeOrder,
@@ -547,6 +549,51 @@ test('category candidate filtering by subject/lesson and batch assignment work r
   assert.equal(assigned.updatedQuestions[0].updatedAtMs, 99999);
   assert.equal(assigned.skippedCount, 1);
 });
+
+test('gradeLevel progress, filtering, unique sorting, and AI/Excel roundtrip work cleanly', () => {
+  const pool: Question[] = [
+    { ...SAMPLE_QUESTIONS[0], id: 'g1', subject: 'គណិតវិទ្យា', gradeLevel: 'ថ្នាក់ទី ១២', status: 'learned' },
+    { ...SAMPLE_QUESTIONS[1], id: 'g2', subject: 'រូបវិទ្យា', gradeLevel: 'ថ្នាក់ទី ៩', status: 'unlearned' },
+    { ...SAMPLE_QUESTIONS[2], id: 'g3', subject: 'គណិតវិទ្យា', gradeLevel: 'ថ្នាក់ទី ១២', status: 'review' },
+    { ...SAMPLE_QUESTIONS[0], id: 'g4', subject: 'ប្រវត្តិវិទ្យា', gradeLevel: '', status: 'learned' },
+  ];
+
+  assert.deepEqual(getUniqueGradeLevels(pool), ['ថ្នាក់ទី ៩', 'ថ្នាក់ទី ១២']);
+
+  const byGrade = calculateProgressByGradeLevel(pool);
+  assert.equal(byGrade.length, 3);
+  assert.equal(byGrade[0].label, 'ថ្នាក់ទី ៩');
+  assert.equal(byGrade[0].percentage, 0);
+  assert.equal(byGrade[1].label, 'ថ្នាក់ទី ១២');
+  assert.equal(byGrade[1].total, 2);
+  assert.equal(byGrade[1].learned, 1);
+  assert.equal(byGrade[1].percentage, 50);
+  assert.equal(byGrade[2].label, 'មិនទាន់កំណត់កម្រិតថ្នាក់');
+
+  const grade12Only = filterQuestions(pool, { gradeLevel: 'ថ្នាក់ទី ១២', count: 10 });
+  assert.deepEqual(grade12Only.map((q) => q.id).sort(), ['g1', 'g3']);
+
+  const aiParsed = parseAIQuestionsJson(
+    '[{"type":"mcq","subject":"គណិតវិទ្យា","lesson":"លីមីត","gradeLevel":"ថ្នាក់ទី ១១","question":"lim x = ?","options":["1","2","3","4"],"correctIndex":0}]',
+    'គណិតវិទ្យា',
+    'cat_1',
+    SAMPLE_QUESTIONS,
+    7000
+  );
+  assert.equal(aiParsed.added[0].gradeLevel, 'ថ្នាក់ទី ១១');
+
+  const xlRows = buildExcelExportRows(aiParsed.added, SAMPLE_CATEGORIES);
+  assert.equal(xlRows[0].GradeLevel, 'ថ្នាក់ទី ១១');
+
+  const xlImported = parseExcelQuestionRows(
+    xlRows as unknown as Record<string, unknown>[],
+    [],
+    SAMPLE_CATEGORIES,
+    8000
+  );
+  assert.equal(xlImported.addedQuestions[0].gradeLevel, 'ថ្នាក់ទី ១១');
+});
+
 
 
 

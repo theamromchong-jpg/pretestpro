@@ -30,6 +30,7 @@ import {
   clampMinutes,
   filterQuestions,
   formatClock,
+  getUniqueGradeLevels,
   getUniqueSubjects,
   resolveSavedQuestions,
   scoreMixedExam,
@@ -87,6 +88,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   // Setup state
   const [categoryId, setCategoryId] = useState<string>('all');
   const [subject, setSubject] = useState<string>('all');
+  const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [qtype, setQtype] = useState<'mixed' | QuestionType>('mixed');
   const [statusFilter, setStatusFilter] = useState<QuestionStatus | 'all'>('all');
   const [countInput, setCountInput] = useState<string>('10');
@@ -163,10 +165,12 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   }, [onActiveSessionChange]);
 
   const subjects = getUniqueSubjects(questions);
+  const gradeLevels = getUniqueGradeLevels(questions);
 
   const candidateExamQuestions = questions.filter((q) => {
     if (qtype !== 'mixed' && q.type !== qtype) return false;
     if (subject !== 'all' && q.subject !== subject) return false;
+    if (gradeLevel !== 'all' && (q.gradeLevel || '').trim() !== gradeLevel) return false;
     if (categoryId !== 'all' && q.categoryId !== categoryId) return false;
     if (statusFilter !== 'all' && q.status !== statusFilter) return false;
     return true;
@@ -225,6 +229,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       chosen = filterQuestions(questions, {
         type: typeFilter,
         subject,
+        gradeLevel,
         categoryId,
         status: statusFilter,
         count,
@@ -477,10 +482,17 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                   key={q.id}
                   className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
                 >
-                  <div className="flex items-center justify-between gap-2 mb-2">
-                    <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                      សំណួរទី {index + 1} • {q.subject}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                        សំណួរទី {index + 1} • {q.subject}
+                      </span>
+                      {q.gradeLevel && (
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                          {q.gradeLevel}
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {sessionShuffled && (
                         <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 inline-flex items-center gap-1">
@@ -523,10 +535,17 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                 key={q.id}
                 className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
               >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-purple-600 dark:text-purple-400">
-                    សំណួរទី {index + 1} • {q.subject}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-purple-600 dark:text-purple-400">
+                      សំណួរទី {index + 1} • {q.subject}
+                    </span>
+                    {q.gradeLevel && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
+                        {q.gradeLevel}
+                      </span>
+                    )}
+                  </div>
                   <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
                     សំណួរសរសេរ
                   </span>
@@ -658,6 +677,25 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
         </div>
 
         <div>
+          <label htmlFor="exam-grade" className="block text-sm font-semibold mb-1.5">
+            កម្រិតថ្នាក់
+          </label>
+          <select
+            id="exam-grade"
+            value={gradeLevel}
+            onChange={(e) => setGradeLevel(e.target.value)}
+            className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+          >
+            <option value="all">គ្រប់កម្រិតថ្នាក់ទាំងអស់</option>
+            {gradeLevels.map((grade) => (
+              <option key={grade} value={grade}>
+                {grade}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
           <label htmlFor="exam-qtype" className="block text-sm font-semibold mb-1.5">
             ប្រភេទសំណួរ
           </label>
@@ -673,7 +711,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           </select>
         </div>
 
-        <div>
+        <div className="sm:col-span-2">
           <label htmlFor="exam-status" className="block text-sm font-semibold mb-1.5">
             ស្ថានភាពសំណួរ
           </label>
