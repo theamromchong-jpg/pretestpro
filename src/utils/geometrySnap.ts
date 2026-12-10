@@ -579,3 +579,223 @@ export function snapPointerToRulers(
 
   return best;
 }
+
+export interface RulerClipPolygons {
+  overlayType: GeoOverlayType;
+  outer: Point2D[];
+  cutouts: Point2D[][];
+}
+
+function getPolygonCentroid(poly: Point2D[]): Point2D {
+  if (poly.length === 0) return { x: 0, y: 0 };
+  let sx = 0;
+  let sy = 0;
+  for (const p of poly) {
+    sx += p.x;
+    sy += p.y;
+  }
+  return { x: sx / poly.length, y: sy / poly.length };
+}
+
+function shrinkOrExpandPolygon(poly: Point2D[], deltaPx: number): Point2D[] {
+  if (poly.length < 3 || Math.abs(deltaPx) < 1e-4) return poly;
+  const centroid = getPolygonCentroid(poly);
+  return poly.map((p) => {
+    const dx = centroid.x - p.x;
+    const dy = centroid.y - p.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-4) return p;
+    const step = Math.min(len * 0.45, deltaPx);
+    return {
+      x: p.x + (dx / len) * step,
+      y: p.y + (dy / len) * step,
+    };
+  });
+}
+
+function buildProtractorOuterLocal(insetPx: number): Point2D[] {
+  const cx = 170;
+  const cy = 160;
+  const r = Math.max(10, 150 - insetPx);
+  const pts: Point2D[] = [];
+  const steps = 48;
+  for (let i = 0; i <= steps; i += 1) {
+    const rad = Math.PI - (i / steps) * Math.PI;
+    pts.push({
+      x: cx + r * Math.cos(rad),
+      y: cy - r * Math.sin(rad),
+    });
+  }
+  const baseY = 182 - insetPx;
+  const rightX = 324 - insetPx;
+  const leftX = 16 + insetPx;
+  pts.push({ x: rightX, y: baseY });
+  pts.push({ x: leftX, y: baseY });
+  return pts;
+}
+
+function buildProtractorCutoutLocal(outsetPx: number): Point2D[] {
+  const cx = 170;
+  const cy = 160;
+  const r = 35 + outsetPx;
+  const pts: Point2D[] = [];
+  const steps = 28;
+  for (let i = 0; i <= steps; i += 1) {
+    const rad = Math.PI - (i / steps) * Math.PI;
+    pts.push({
+      x: cx + r * Math.cos(rad),
+      y: cy - r * Math.sin(rad),
+    });
+  }
+  pts.push({ x: cx + r, y: cy + outsetPx });
+  pts.push({ x: cx - r, y: cy + outsetPx });
+  return pts;
+}
+
+/**
+ * Returns closed canvas-coordinate polygons for a ruler's solid body (`outer`)
+ * and any hollow cutouts (`cutouts`) where writing is permitted.
+ * `insetPx` gives a narrow rim tolerance so tracing right along the edge is never clipped.
+ */
+export function getRulerClipPolygons(
+  type: GeoOverlayType,
+  overlay: OverlayState,
+  insetPx = 2
+): RulerClipPolygons {
+  const dims = getOverlayDimensions(type, overlay);
+  const toCanvas = (pt: Point2D) => localToCanvas(pt, overlay, dims);
+
+  if (type === 'ruler') {
+    const w = dims.width;
+    const h = dims.height;
+    const m = Math.max(0, Math.min(10, insetPx));
+    const localOuter: Point2D[] = [
+      { x: m, y: m },
+      { x: w - m, y: m },
+      { x: w - m, y: h - m },
+      { x: m, y: h - m },
+    ];
+    return {
+      overlayType: 'ruler',
+      outer: localOuter.map(toCanvas),
+      cutouts: [],
+    };
+  }
+
+  if (type === 'setsquare') {
+    const s = dims.width;
+    const m = 20;
+    const b = s - m;
+    const outerTri: Point2D[] = [
+      { x: m, y: b },
+      { x: b, y: b },
+      { x: m, y: m },
+    ];
+    const insetOuter = shrinkOrExpandPolygon(outerTri, insetPx * 1.6);
+
+    const inOff = 38;
+    const cutLeft = m + inOff;
+    const cutBottom = b - inOff;
+    const cutTopY = m + Math.round(inOff * 2.414);
+    const cutRightX = b - Math.round(inOff * 2.414);
+    const cutouts: Point2D[][] = [];
+    if (cutRightX > cutLeft + 24 && cutBottom > cutTopY + 24) {
+      const innerTri: Point2D[] = [
+        { x: cutLeft, y: cutBottom },
+        { x: cutLeft, y: cutTopY },
+        { x: cutRightX, y: cutBottom },
+      ];
+      // Expand cutout slightly toward outer edges so cutout-edge tracing stays unclipped
+      cutouts.push(shrinkOrExpandPolygon(innerTri, -insetPx * 1.4).map(toCanvas));
+    }
+
+    return {
+      overlayType: 'setsquare',
+      outer: insetOuter.map(toCanvas),
+      cutouts,
+    };
+  }
+
+  if (type === 'protractor') {
+    return {
+      overlayType: 'protractor',
+      outer: buildProtractorOuterLocal(insetPx).map(toCanvas),
+      cutouts: [buildProtractorCutoutLocal(insetPx).map(toCanvas)],
+    };
+  }
+
+  // French Curve: outer spline inset slightly, dual hollow cutouts expanded slightly
+  const outer = shrinkOrExpandPolygon(FRENCH_CURVE_POLYLINE, insetPx * 1.2).map(toCanvas);
+  const cut1 = shrinkOrExpandPolygon(FRENCH_CURVE_CUTOUT_1_POLYLINE, -insetPx * 1.2).map(
+    toCanvas
+  );
+  const cut2 = shrinkOrExpandPolygon(FRENCH_CURVE_CUTOUT_2_POLYLINE, -insetPx * 1.2).map(
+    toCanvas
+  );
+  return {
+    overlayType: 'frenchcurve',
+    outer,
+    cutouts: [cut1, cut2],
+  };
+}
+
+export function isPointInPolygon(pt: Point2D, poly: Point2D[]): boolean {
+  if (poly.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+
+    const intersects =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Returns true if `canvasPt` lies inside the solid acrylic body of any open ruler
+ * (outside its hollow cutouts and beyond `insetPx` from any drawable edge).
+ */
+export function isPointInsideSolidRulerBody(
+  canvasPt: Point2D,
+  overlays: Record<GeoOverlayType, OverlayState>,
+  insetPx = 2.5
+): boolean {
+  const types: GeoOverlayType[] = ['ruler', 'setsquare', 'protractor', 'frenchcurve'];
+  for (const type of types) {
+    const overlay = overlays[type];
+    if (!overlay || !overlay.open) continue;
+    const polys = getRulerClipPolygons(type, overlay, insetPx);
+    if (!isPointInPolygon(canvasPt, polys.outer)) continue;
+    const insideCutout = polys.cutouts.some((hole) => isPointInPolygon(canvasPt, hole));
+    if (!insideCutout) return true;
+  }
+  return false;
+}
+
+/**
+ * Checks whether a linear jump from `a` to `b` passes through the solid body of any open ruler.
+ */
+export function doesSegmentCrossSolidRulerBody(
+  a: Point2D,
+  b: Point2D,
+  overlays: Record<GeoOverlayType, OverlayState>,
+  insetPx = 3
+): boolean {
+  const dist = Math.hypot(b.x - a.x, b.y - a.y);
+  if (dist < 4) return false;
+  const steps = Math.min(16, Math.max(2, Math.ceil(dist / 12)));
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps;
+    const sample = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    if (isPointInsideSolidRulerBody(sample, overlays, insetPx)) {
+      return true;
+    }
+  }
+  return false;
+}
+

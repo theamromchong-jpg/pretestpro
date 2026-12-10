@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckSquare,
   Download,
+  FileCode2,
   FileText,
   Image as ImageIcon,
   Layers,
@@ -20,8 +21,10 @@ import {
   type PenSheetMeta,
 } from '../utils/penExport';
 
+export type PenExportModalFormat = PenExportFormat | 'paper';
+
 export interface PenExportRequest {
-  format: PenExportFormat;
+  format: PenExportModalFormat;
   scope: PenExportScope;
   selectedKeys: string[];
   includePaperBackground: boolean;
@@ -41,7 +44,7 @@ interface PenExportModalProps {
 }
 
 const FORMAT_OPTIONS: {
-  id: PenExportFormat;
+  id: PenExportModalFormat;
   label: string;
   ext: string;
   pcHint: string;
@@ -49,6 +52,15 @@ const FORMAT_OPTIONS: {
   accent: string;
   buttonBg: string;
 }[] = [
+  {
+    id: 'paper',
+    label: 'File ក្រដាសកែប្រែបាន',
+    ext: '.smartpaper.json',
+    pcHint: 'នាំចូលមកវិញកែបានទាំងអស់ (គំនូរ, Word, តារាង, រូប)',
+    icon: FileCode2,
+    accent: 'text-indigo-600 dark:text-indigo-400',
+    buttonBg: 'bg-indigo-600 hover:bg-indigo-700',
+  },
   {
     id: 'pdf',
     label: 'PDF',
@@ -106,7 +118,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
   onExport,
 }) => {
   const currentKey = makeSheetKey(currentQuestionId, currentPageIndex);
-  const [format, setFormat] = useState<PenExportFormat>('pdf');
+  const [format, setFormat] = useState<PenExportModalFormat>('pdf');
   const [scope, setScope] = useState<PenExportScope>('current');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([currentKey]);
   const [includePaperBackground, setIncludePaperBackground] = useState<boolean>(true);
@@ -115,7 +127,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
     hasWordContent ? 'editable' : 'visual'
   );
   const [imageBundleMode, setImageBundleMode] = useState<ImageBundleMode>('individual');
-  const [exportingFormat, setExportingFormat] = useState<PenExportFormat | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<PenExportModalFormat | null>(null);
 
   useEffect(() => {
     if (open) {
@@ -159,7 +171,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
     );
   };
 
-  const handleConfirmExport = async (chosenFormat: PenExportFormat = format) => {
+  const handleConfirmExport = async (chosenFormat: PenExportModalFormat = format) => {
     if (targetSheets.length === 0 || exportingFormat) return;
     setFormat(chosenFormat);
     setExportingFormat(chosenFormat);

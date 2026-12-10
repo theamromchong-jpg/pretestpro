@@ -546,11 +546,17 @@ export async function renderPenSheetComposite(params: {
   }
 
   if (sourceCanvas && sourceCanvas.width > 0 && sourceCanvas.height > 0) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
     ctx.drawImage(sourceCanvas, 0, 0, w, h);
+    ctx.restore();
   } else if (sourceDataUrl) {
     const img = await loadDataUrlImage(sourceDataUrl);
     if (img) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
       ctx.drawImage(img, 0, 0, w, h);
+      ctx.restore();
     }
   }
   ctx.restore();

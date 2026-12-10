@@ -9,7 +9,9 @@ import {
   clampOverlayScale,
   clampRulerLengthCm,
   clampSetSquareLengthCm,
+  doesSegmentCrossSolidRulerBody,
   getOverlayDimensions,
+  isPointInsideSolidRulerBody,
   localToCanvas,
   snapPointerToRulers,
 } from './geometrySnap';
@@ -125,3 +127,51 @@ test('buildFrenchCurveTicks generates cm numbered markings and mm ticks', () => 
   assert.equal(majorTicks[0].label, '0');
   assert.equal(majorTicks[1].label, '1');
 });
+
+test('isPointInsideSolidRulerBody blocks solid plastic while allowing contour edges and hollow cutouts', () => {
+  const overlays = makeOverlays({
+    ruler: { open: true, x: 100, y: 420, rotation: 0, scale: 1, lengthCm: 15 },
+    setsquare: { open: true, x: 50, y: 50, rotation: 0, scale: 1, lengthCm: 10 },
+    protractor: { open: true, x: 420, y: 50, rotation: 0, scale: 1 },
+    frenchcurve: { open: true, x: 420, y: 260, rotation: 0, scale: 1 },
+  });
+
+  // 1. Inside Straight Ruler solid acrylic -> blocked!
+  assert.equal(isPointInsideSolidRulerBody({ x: 260, y: 458 }, overlays), true);
+  // Right on Straight Ruler top contour -> allowed for edge tracing!
+  assert.equal(isPointInsideSolidRulerBody({ x: 260, y: 420 }, overlays), false);
+  // Outside Straight Ruler -> allowed!
+  assert.equal(isPointInsideSolidRulerBody({ x: 260, y: 405 }, overlays), false);
+
+  // 2. Set Square: inside solid acrylic leg vs inside triangular cutout hole
+  // Left leg solid area around local (36, 260) -> canvas (86, 310)
+  assert.equal(isPointInsideSolidRulerBody({ x: 86, y: 310 }, overlays), true);
+  // Inside Set Square hollow triangle cutout (10cm size=340, cutLeft=58, cutTopY=112, cutBottom=282, cutRightX=228)
+  // Pick local (85, 240) -> canvas (135, 290) -> well inside triangle hole!
+  assert.equal(isPointInsideSolidRulerBody({ x: 135, y: 290 }, overlays), false);
+
+  // 3. Protractor: solid arch at local (170, 80) -> canvas (590, 130) -> blocked!
+  assert.equal(isPointInsideSolidRulerBody({ x: 590, y: 130 }, overlays), true);
+  // Protractor hollow inner D-window around local (170, 145) -> canvas (590, 195) -> allowed!
+  assert.equal(isPointInsideSolidRulerBody({ x: 590, y: 195 }, overlays), false);
+
+  // 4. French Curve: solid lobe vs hollow cutouts
+  // Solid body near local (130, 50) -> canvas (550, 310) -> blocked!
+  assert.equal(isPointInsideSolidRulerBody({ x: 550, y: 310 }, overlays), true);
+  // Inside Cutout 1 around local (82, 70) -> canvas (502, 330) -> allowed!
+  assert.equal(isPointInsideSolidRulerBody({ x: 502, y: 330 }, overlays), false);
+  // Inside Cutout 2 around local (180, 122) -> canvas (600, 382) -> allowed!
+  assert.equal(isPointInsideSolidRulerBody({ x: 600, y: 382 }, overlays), false);
+
+  // 5. Segment crossing check prevents jumping across Straight Ruler
+  assert.equal(
+    doesSegmentCrossSolidRulerBody({ x: 250, y: 400 }, { x: 250, y: 520 }, overlays),
+    true
+  );
+  // Segment running cleanly along top edge does not cross solid body
+  assert.equal(
+    doesSegmentCrossSolidRulerBody({ x: 150, y: 420 }, { x: 350, y: 420 }, overlays),
+    false
+  );
+});
+

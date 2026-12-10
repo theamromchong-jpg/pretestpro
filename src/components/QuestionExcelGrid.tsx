@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Lock, RotateCcw, Save, Trash2 } from 'lucide-react';
 import type { Category, Question, QuestionType, ToastKind } from '../types/exam';
 import {
@@ -6,6 +6,10 @@ import {
   isDuplicateQuestion,
   validateQuestionInput,
 } from '../utils/examLogic';
+import {
+  applyExcelFillColumnDown,
+  type ExcelFillColumn,
+} from '../utils/excelFill';
 
 interface QuestionExcelGridProps {
   questions: Question[];
@@ -44,8 +48,47 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
   onNotify,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, Question>>({});
+  const [activeCell, setActiveCell] = useState<{
+    rowId: string;
+    rowIndex: number;
+    col: ExcelFillColumn;
+  } | null>(null);
+  const [fillDrag, setFillDrag] = useState<{
+    sourceRowIndex: number;
+    targetRowIndex: number;
+    col: ExcelFillColumn;
+  } | null>(null);
+  const fillDragRef = useRef<{
+    sourceRowIndex: number;
+    targetRowIndex: number;
+    col: ExcelFillColumn;
+  } | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const tbodyRef = useRef<HTMLTableSectionElement | null>(null);
+
+  useEffect(() => {
+    if (!activeCell) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+      const handleEl = container.querySelector('[data-testid="excel-fill-handle"]');
+      const td = handleEl?.closest('td');
+      if (!td) return;
+      const contRect = container.getBoundingClientRect();
+      const tdRect = td.getBoundingClientRect();
+      if (tdRect.right > contRect.right - 14) {
+        container.scrollLeft += tdRect.right - (contRect.right - 14);
+      } else if (tdRect.left < contRect.left + 8) {
+        container.scrollLeft -= contRect.left + 8 - tdRect.left;
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeCell]);
 
   const dirtyIds = useMemo(() => Object.keys(drafts), [drafts]);
+
+  const canModifyQuestion = (q: Question) =>
+    isAdmin || !q.createdBy || q.createdBy === currentUid;
 
   const getRowData = (q: Question): Question => drafts[q.id] || q;
 
@@ -100,6 +143,135 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
       delete next[id];
       return next;
     });
+  };
+
+  const handleStartFillDrag = (
+    sourceRowIndex: number,
+    col: ExcelFillColumn,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const init = { sourceRowIndex, targetRowIndex: sourceRowIndex, col };
+    fillDragRef.current = init;
+    setFillDrag(init);
+  };
+
+  const handleMoveFillDrag = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const active = fillDragRef.current;
+    if (!active) return;
+
+    const scroller = scrollContainerRef.current;
+    if (scroller) {
+      const sRect = scroller.getBoundingClientRect();
+      if (e.clientY > sRect.bottom - 28) {
+        scroller.scrollTop += 16;
+      } else if (e.clientY < sRect.top + 48) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - 16);
+      }
+    }
+
+    const tbody = tbodyRef.current;
+    if (!tbody) return;
+    const rows = tbody.querySelectorAll<HTMLTableRowElement>('tr[data-excel-row-index]');
+    let matchedIdx = active.sourceRowIndex;
+
+    rows.forEach((tr) => {
+      const rIdxAttr = tr.getAttribute('data-excel-row-index');
+      if (rIdxAttr === null) return;
+      const rIdx = parseInt(rIdxAttr, 10);
+      if (!Number.isFinite(rIdx) || rIdx < active.sourceRowIndex) return;
+      const rect = tr.getBoundingClientRect();
+      if (e.clientY >= rect.top) {
+        matchedIdx = Math.max(matchedIdx, rIdx);
+      }
+    });
+
+    if (matchedIdx !== active.targetRowIndex) {
+      const nextState = { ...active, targetRowIndex: matchedIdx };
+      fillDragRef.current = nextState;
+      setFillDrag(nextState);
+    }
+  };
+
+  const handleEndFillDrag = () => {
+    const active = fillDragRef.current;
+    fillDragRef.current = null;
+    setFillDrag(null);
+    if (!active || active.targetRowIndex <= active.sourceRowIndex) return;
+
+    const result = applyExcelFillColumnDown({
+      questions,
+      drafts,
+      sourceRowIndex: active.sourceRowIndex,
+      targetRowIndex: active.targetRowIndex,
+      col: active.col,
+      canModifyRow: canModifyQuestion,
+    });
+
+    if (result.filledCount > 0) {
+      setDrafts(result.nextDrafts);
+      onNotify(`បានអូសចម្លងចុះក្រោម ${result.filledCount} ជួរ`, 'success');
+    }
+  };
+
+  const isCellInFillRange = (idx: number, col: ExcelFillColumn) =>
+    Boolean(
+      fillDrag &&
+        fillDrag.col === col &&
+        idx > fillDrag.sourceRowIndex &&
+        idx <= fillDrag.targetRowIndex
+    );
+
+  const isCellActive = (rowId: string, col: ExcelFillColumn) =>
+    Boolean(activeCell && activeCell.rowId === rowId && activeCell.col === col);
+
+  const getCellClassName = (rowId: string, idx: number, col: ExcelFillColumn) => {
+    const active = isCellActive(rowId, col);
+    const inFill = isCellInFillRange(idx, col);
+    return `border border-slate-200 dark:border-slate-700 p-1 relative ${
+      inFill
+        ? 'bg-blue-100/80 dark:bg-blue-900/40 ring-2 ring-dashed ring-blue-500 ring-inset'
+        : active
+          ? 'ring-2 ring-blue-600 ring-inset bg-blue-50/30 dark:bg-blue-950/20'
+          : ''
+    }`;
+  };
+
+  const renderFillHandle = (
+    rowId: string,
+    idx: number,
+    col: ExcelFillColumn,
+    allowed: boolean
+  ) => {
+    if (!allowed || !isCellActive(rowId, col)) return null;
+    const deltaRows =
+      fillDrag && fillDrag.col === col && fillDrag.sourceRowIndex === idx
+        ? fillDrag.targetRowIndex - fillDrag.sourceRowIndex
+        : 0;
+    return (
+      <button
+        type="button"
+        data-testid="excel-fill-handle"
+        aria-label="អូសចុះក្រោមដើម្បីចម្លងទិន្នន័យ"
+        title="ចុចអូសចុះក្រោមដើម្បីចម្លងទិន្នន័យ (Fill Down)"
+        onMouseDown={(e) => e.preventDefault()}
+        onPointerDown={(e) => handleStartFillDrag(idx, col, e)}
+        onPointerMove={handleMoveFillDrag}
+        onPointerUp={handleEndFillDrag}
+        onPointerCancel={handleEndFillDrag}
+        style={{ touchAction: 'none' }}
+        className="absolute -bottom-2.5 right-0.5 z-30 w-7 h-7 flex items-center justify-center cursor-crosshair select-none"
+      >
+        <span className="w-3.5 h-3.5 rounded-xs bg-blue-600 border-2 border-white shadow-md block pointer-events-none" />
+        {deltaRows > 0 && (
+          <span className="absolute right-0 bottom-full mb-0.5 px-1.5 py-0.5 rounded bg-blue-600 text-white text-[10px] font-bold whitespace-nowrap shadow-md pointer-events-none">
+            +{deltaRows} ជួរ
+          </span>
+        )}
+      </button>
+    );
   };
 
   const sanitizeDraftForSave = (draft: Question): Question => {
@@ -217,8 +389,13 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
     <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
       {/* Top Spreadsheet Action Bar */}
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
           <span>ទម្រង់តារាង Excel ({questions.length} សំណួរ)</span>
+          {activeCell && (
+            <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[11px] font-semibold">
+              អូសចំណុចខៀវកែងក្រោមស្តាំ ដើម្បីចម្លងចុះ
+            </span>
+          )}
           {dirtyIds.length > 0 && (
             <span className="px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300">
               មិនទាន់រក្សាទុក៖ {dirtyIds.length} ជួរ
@@ -249,7 +426,7 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
       </div>
 
       {/* Horizontal Scrollable Excel-like Table */}
-      <div className="overflow-x-auto max-h-[65vh]">
+      <div ref={scrollContainerRef} className="overflow-x-auto max-h-[65vh]">
         <table className="w-full min-w-[1580px] border-collapse text-xs">
           <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-200 font-bold">
             <tr>
@@ -298,12 +475,11 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
             </tr>
           </thead>
 
-          <tbody>
+          <tbody ref={tbodyRef} className={fillDrag ? 'select-none' : undefined}>
             {questions.map((origQ, idx) => {
               const row = getRowData(origQ);
               const isDirty = Boolean(drafts[origQ.id]);
-              const canModify =
-                isAdmin || !origQ.createdBy || origQ.createdBy === currentUid;
+              const canModify = canModifyQuestion(origQ);
               const isMcq = row.type === 'mcq';
 
               const isSelected = Boolean(selectedIds?.includes(origQ.id));
@@ -311,6 +487,7 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
               return (
                 <tr
                   key={origQ.id}
+                  data-excel-row-index={idx}
                   className={
                     isDirty
                       ? 'bg-amber-50/70 dark:bg-amber-950/25'
@@ -343,45 +520,57 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                     </div>
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'type')}>
                     <select
                       aria-label={`ប្រភេទសំណួរជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.type}
+                      onFocus={() =>
+                        setActiveCell({ rowId: origQ.id, rowIndex: idx, col: 'type' })
+                      }
                       onChange={(e) =>
                         updateRowDraft(origQ, { type: e.target.value as QuestionType })
                       }
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-60"
                     >
                       <option value="mcq">MCQ</option>
                       <option value="essay">សរសេរ</option>
                     </select>
+                    {renderFillHandle(origQ.id, idx, 'type', canModify)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'subject')}>
                     <input
                       type="text"
                       aria-label={`មុខវិជ្ជាជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.subject}
+                      onFocus={() =>
+                        setActiveCell({ rowId: origQ.id, rowIndex: idx, col: 'subject' })
+                      }
                       onChange={(e) => updateRowDraft(origQ, { subject: e.target.value })}
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-60"
                     />
+                    {renderFillHandle(origQ.id, idx, 'subject', canModify)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'lesson')}>
                     <input
                       type="text"
                       aria-label={`មេរៀនជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.lesson || ''}
                       placeholder="មេរៀន..."
+                      onFocus={() =>
+                        setActiveCell({ rowId: origQ.id, rowIndex: idx, col: 'lesson' })
+                      }
                       onChange={(e) => updateRowDraft(origQ, { lesson: e.target.value })}
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-60"
                     />
+                    {renderFillHandle(origQ.id, idx, 'lesson', canModify)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'gradeLevel')}>
                     <input
                       type="text"
                       list="excel-grade-presets"
@@ -390,20 +579,35 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                       maxLength={80}
                       value={row.gradeLevel || ''}
                       placeholder="កម្រិតថ្នាក់..."
+                      onFocus={() =>
+                        setActiveCell({
+                          rowId: origQ.id,
+                          rowIndex: idx,
+                          col: 'gradeLevel',
+                        })
+                      }
                       onChange={(e) =>
                         updateRowDraft(origQ, { gradeLevel: e.target.value })
                       }
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-60"
                     />
+                    {renderFillHandle(origQ.id, idx, 'gradeLevel', canModify)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'categoryId')}>
                     <select
                       aria-label={`ប្រភេទវិញ្ញាសាជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.categoryId}
+                      onFocus={() =>
+                        setActiveCell({
+                          rowId: origQ.id,
+                          rowIndex: idx,
+                          col: 'categoryId',
+                        })
+                      }
                       onChange={(e) => updateRowDraft(origQ, { categoryId: e.target.value })}
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-60"
                     >
                       {categories.map((cat) => (
                         <option key={cat.id} value={cat.id}>
@@ -411,47 +615,70 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                         </option>
                       ))}
                     </select>
+                    {renderFillHandle(origQ.id, idx, 'categoryId', canModify)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'question')}>
                     <textarea
                       rows={2}
                       aria-label={`ខ្លឹមសារសំណួរជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.question}
+                      onFocus={() =>
+                        setActiveCell({ rowId: origQ.id, rowIndex: idx, col: 'question' })
+                      }
                       onChange={(e) => updateRowDraft(origQ, { question: e.target.value })}
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none resize-y disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none resize-y disabled:opacity-60"
                     />
+                    {renderFillHandle(origQ.id, idx, 'question', canModify)}
                   </td>
 
-                  {[0, 1, 2, 3].map((optIdx) => (
-                    <td
-                      key={`opt-${origQ.id}-${optIdx}`}
-                      className="border border-slate-200 dark:border-slate-700 p-1"
-                    >
-                      <input
-                        type="text"
-                        aria-label={`ជម្រើស ${OPTION_LABELS[optIdx]} ជួរទី ${idx + 1}`}
-                        disabled={!canModify || !isMcq}
-                        value={isMcq ? row.options[optIdx] || '' : ''}
-                        placeholder={isMcq ? `ជម្រើស ${OPTION_LABELS[optIdx]}` : '—'}
-                        onChange={(e) => updateRowOption(origQ, optIdx, e.target.value)}
-                        className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none disabled:opacity-40"
-                      />
-                    </td>
-                  ))}
+                  {[0, 1, 2, 3].map((optIdx) => {
+                    const optCol = `opt${optIdx}` as ExcelFillColumn;
+                    return (
+                      <td
+                        key={`opt-${origQ.id}-${optIdx}`}
+                        className={getCellClassName(origQ.id, idx, optCol)}
+                      >
+                        <input
+                          type="text"
+                          aria-label={`ជម្រើស ${OPTION_LABELS[optIdx]} ជួរទី ${idx + 1}`}
+                          disabled={!canModify || !isMcq}
+                          value={isMcq ? row.options[optIdx] || '' : ''}
+                          placeholder={isMcq ? `ជម្រើស ${OPTION_LABELS[optIdx]}` : '—'}
+                          onFocus={() =>
+                            setActiveCell({
+                              rowId: origQ.id,
+                              rowIndex: idx,
+                              col: optCol,
+                            })
+                          }
+                          onChange={(e) => updateRowOption(origQ, optIdx, e.target.value)}
+                          className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none disabled:opacity-40"
+                        />
+                        {renderFillHandle(origQ.id, idx, optCol, canModify && isMcq)}
+                      </td>
+                    );
+                  })}
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'correctIndex')}>
                     <select
                       aria-label={`ចម្លើយត្រឹមត្រូវជួរទី ${idx + 1}`}
                       disabled={!canModify || !isMcq}
                       value={isMcq ? Math.max(0, row.correctIndex) : 0}
+                      onFocus={() =>
+                        setActiveCell({
+                          rowId: origQ.id,
+                          rowIndex: idx,
+                          col: 'correctIndex',
+                        })
+                      }
                       onChange={(e) =>
                         updateRowDraft(origQ, {
                           correctIndex: parseInt(e.target.value, 10) || 0,
                         })
                       }
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none font-bold text-center disabled:opacity-40"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none font-bold text-center disabled:opacity-40"
                     >
                       {OPTION_LABELS.map((lbl, i) => (
                         <option key={lbl} value={i}>
@@ -459,19 +686,28 @@ export const QuestionExcelGrid: React.FC<QuestionExcelGridProps> = ({
                         </option>
                       ))}
                     </select>
+                    {renderFillHandle(origQ.id, idx, 'correctIndex', canModify && isMcq)}
                   </td>
 
-                  <td className="border border-slate-200 dark:border-slate-700 p-1">
+                  <td className={getCellClassName(origQ.id, idx, 'explanation')}>
                     <textarea
                       rows={2}
                       aria-label={`ការពន្យល់ជួរទី ${idx + 1}`}
                       disabled={!canModify}
                       value={row.explanation}
+                      onFocus={() =>
+                        setActiveCell({
+                          rowId: origQ.id,
+                          rowIndex: idx,
+                          col: 'explanation',
+                        })
+                      }
                       onChange={(e) =>
                         updateRowDraft(origQ, { explanation: e.target.value })
                       }
-                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent focus:border-blue-500 outline-none resize-y disabled:opacity-60"
+                      className="w-full p-1.5 rounded bg-transparent focus:bg-white dark:focus:bg-slate-900 border border-transparent outline-none resize-y disabled:opacity-60"
                     />
+                    {renderFillHandle(origQ.id, idx, 'explanation', canModify)}
                   </td>
 
                   <td className="border border-slate-200 dark:border-slate-700 px-2 py-1 text-center">

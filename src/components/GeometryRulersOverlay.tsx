@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { Minus, Move, Plus, RotateCcw } from 'lucide-react';
 import type { GeoOverlayType, OverlayState } from '../types/exam';
 import {
   PIXELS_PER_CM,
@@ -21,8 +21,13 @@ interface GeometryRulersOverlayProps {
   overlayOrder: GeoOverlayType[];
   activeSnapPoint: Point2D | null;
   activeSnapOverlay: GeoOverlayType | null;
-  onStartDrag: (type: GeoOverlayType, e: React.PointerEvent<HTMLDivElement>) => void;
-  onMoveDrag: (type: GeoOverlayType, e: React.PointerEvent<HTMLDivElement>) => void;
+  interactiveBody?: boolean;
+  onStartDrag: (
+    type: GeoOverlayType,
+    e: React.PointerEvent<Element>,
+    forceMove?: boolean
+  ) => void;
+  onMoveDrag: (type: GeoOverlayType, e: React.PointerEvent<Element>) => void;
   onEndDrag: () => void;
   onStartResizeLength: (
     type: 'ruler' | 'setsquare',
@@ -44,6 +49,7 @@ interface OverlayControlsProps {
   lengthCm?: number;
   minCm?: number;
   maxCm?: number;
+  onStartForceDrag: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onAdjustLengthCm?: (deltaCm: number) => void;
   onRotate: (delta: number) => void;
   onReset: () => void;
@@ -56,6 +62,7 @@ const OverlayControls: React.FC<OverlayControlsProps> = ({
   lengthCm,
   minCm,
   maxCm,
+  onStartForceDrag,
   onAdjustLengthCm,
   onRotate,
   onReset,
@@ -65,8 +72,19 @@ const OverlayControls: React.FC<OverlayControlsProps> = ({
   return (
     <div
       onPointerDown={(e) => e.stopPropagation()}
-      className={`flex items-center gap-0.5 bg-white/95 dark:bg-slate-800/95 border border-slate-300 dark:border-slate-600 rounded-lg px-1 py-0.5 shadow-sm text-[10px] font-bold text-slate-700 dark:text-slate-200 ${className}`}
+      className={`pointer-events-auto flex items-center gap-0.5 bg-white/95 dark:bg-slate-800/95 border border-slate-300 dark:border-slate-600 rounded-lg px-1 py-0.5 shadow-sm text-[10px] font-bold text-slate-700 dark:text-slate-200 ${className}`}
     >
+      <button
+        type="button"
+        aria-label={`អូសទីតាំង${label}`}
+        title={`អូសផ្លាស់ទី${label}`}
+        onPointerDown={onStartForceDrag}
+        style={{ touchAction: 'none' }}
+        className="p-1 rounded hover:bg-blue-50 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-300 cursor-move"
+      >
+        <Move className="w-3 h-3" />
+      </button>
+      <span className="h-3 w-px bg-slate-200 dark:bg-slate-600 mx-0.5" />
       {onAdjustLengthCm &&
         lengthCm !== undefined &&
         minCm !== undefined &&
@@ -143,6 +161,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
   overlayOrder,
   activeSnapPoint,
   activeSnapOverlay,
+  interactiveBody = true,
   onStartDrag,
   onMoveDrag,
   onEndDrag,
@@ -155,6 +174,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
   onClose,
 }) => {
   const getZIndex = (type: GeoOverlayType) => 20 + Math.max(0, overlayOrder.indexOf(type));
+  const bodyPointerEvents = interactiveBody ? 'visibleFill' : 'none';
 
   // French Curve shapes & ticks (fixed 1cm = 30px)
   const frenchCurvePath = useMemo(() => buildFrenchCurveSvgPath(), []);
@@ -228,13 +248,13 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             zIndex: getZIndex('ruler'),
             touchAction: 'none',
           }}
-          className={`absolute z-20 cursor-move select-none ${
+          className={`absolute z-20 cursor-move select-none pointer-events-none ${
             activeSnapOverlay === 'ruler' ? 'ring-2 ring-blue-500/50 rounded-md' : ''
           }`}
         >
           <svg
             viewBox={`0 0 ${rulerDims.width} 76`}
-            className="w-full h-full drop-shadow-md overflow-visible"
+            className="w-full h-full drop-shadow-md overflow-visible pointer-events-none"
           >
             <rect
               x="0.5"
@@ -245,7 +265,9 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               fill="rgba(255, 255, 255, 0.78)"
               stroke={activeSnapOverlay === 'ruler' ? '#2563eb' : '#94a3b8'}
               strokeWidth="1.2"
+              pointerEvents={bodyPointerEvents}
             />
+            <g pointerEvents="none">
             {/* Top CM Scale (0..rulerCm, strict 30px/cm) */}
             {rulerMmTicks.map((mm) => {
               const x = 25 + (mm * PIXELS_PER_CM) / 10;
@@ -357,6 +379,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             <text x="36" y="59" fontSize="6.5" fontWeight="bold" fill="#0f172a">
               INCH
             </text>
+            </g>
           </svg>
 
           <OverlayControls
@@ -364,6 +387,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             lengthCm={rulerCm}
             minCm={RULER_MIN_CM}
             maxCm={RULER_MAX_CM}
+            onStartForceDrag={(e) => onStartDrag('ruler', e, true)}
             onAdjustLengthCm={(d) => onAdjustLengthCm('ruler', d)}
             onRotate={(d) => onRotate('ruler', d)}
             onReset={() => onResetTransform('ruler')}
@@ -384,7 +408,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             onPointerUp={onEndResizeLength}
             onPointerCancel={onEndResizeLength}
             style={{ touchAction: 'none' }}
-            className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-10 rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-ew-resize"
+            className="pointer-events-auto absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-10 rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-ew-resize"
           >
             ↔
           </button>
@@ -409,11 +433,11 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             zIndex: getZIndex('setsquare'),
             touchAction: 'none',
           }}
-          className="absolute z-20 cursor-move select-none"
+          className="absolute z-20 cursor-move select-none pointer-events-none"
         >
           <svg
             viewBox={`0 0 ${sqSize} ${sqSize}`}
-            className="w-full h-full drop-shadow-md overflow-visible"
+            className="w-full h-full drop-shadow-md overflow-visible pointer-events-none"
           >
             <path
               d={sqPathD}
@@ -421,7 +445,9 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               fillRule="evenodd"
               stroke={activeSnapOverlay === 'setsquare' ? '#2563eb' : '#1d4ed8'}
               strokeWidth="1.6"
+              pointerEvents={bodyPointerEvents}
             />
+            <g pointerEvents="none">
 
             {/* Inner subtle grid lines */}
             {Array.from({ length: Math.max(0, sqCm - 1) }, (_, idx) => idx + 1).map((cm) => {
@@ -568,6 +594,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             <text x={sqMargin + 44} y={sqBottom - 26} fontSize="8" fontWeight="bold" fill="#1d4ed8">
               90° / 45° CM
             </text>
+            </g>
           </svg>
 
           <OverlayControls
@@ -575,6 +602,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             lengthCm={sqCm}
             minCm={SETSQUARE_MIN_CM}
             maxCm={SETSQUARE_MAX_CM}
+            onStartForceDrag={(e) => onStartDrag('setsquare', e, true)}
             onAdjustLengthCm={(d) => onAdjustLengthCm('setsquare', d)}
             onRotate={(d) => onRotate('setsquare', d)}
             onReset={() => onResetTransform('setsquare')}
@@ -595,7 +623,7 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             onPointerUp={onEndResizeLength}
             onPointerCancel={onEndResizeLength}
             style={{ touchAction: 'none' }}
-            className="absolute right-0 bottom-2 w-6 h-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-nwse-resize"
+            className="pointer-events-auto absolute right-0 bottom-2 w-6 h-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-nwse-resize"
           >
             ⤢
           </button>
@@ -620,21 +648,24 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             zIndex: getZIndex('protractor'),
             touchAction: 'none',
           }}
-          className="absolute z-20 cursor-move select-none"
+          className="absolute z-20 cursor-move select-none pointer-events-none"
         >
           <svg
             viewBox="0 0 340 185"
-            className="w-full h-full drop-shadow-md overflow-visible"
+            className="w-full h-full drop-shadow-md overflow-visible pointer-events-none"
           >
             <path
-              d="M 20 160 A 150 150 0 0 1 320 160 L 324 182 L 16 182 Z"
+              d="M 20 160 A 150 150 0 0 1 320 160 L 324 182 L 16 182 Z M 135 160 A 35 35 0 0 1 205 160 Z"
               fill="rgba(255, 255, 255, 0.78)"
+              fillRule="evenodd"
               stroke={activeSnapOverlay === 'protractor' ? '#2563eb' : '#64748b'}
               strokeWidth="1.4"
+              pointerEvents={bodyPointerEvents}
             />
+            <g pointerEvents="none">
             <path
               d="M 135 160 A 35 35 0 0 1 205 160 Z"
-              fill="rgba(241, 245, 249, 0.45)"
+              fill="none"
               stroke="#334155"
               strokeWidth="1"
             />
@@ -760,10 +791,12 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             <text x="306" y="169" fontSize="6.5" fontWeight="bold" fill="#0f172a">
               cm
             </text>
+            </g>
           </svg>
 
           <OverlayControls
             label="រ៉ាប័រទ័រ"
+            onStartForceDrag={(e) => onStartDrag('protractor', e, true)}
             onRotate={(d) => onRotate('protractor', d)}
             onReset={() => onResetTransform('protractor')}
             onClose={() => onClose('protractor')}
@@ -790,11 +823,11 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             zIndex: getZIndex('frenchcurve'),
             touchAction: 'none',
           }}
-          className="absolute z-20 cursor-move select-none"
+          className="absolute z-20 cursor-move select-none pointer-events-none"
         >
           <svg
             viewBox="0 0 320 195"
-            className="w-full h-full drop-shadow-md overflow-visible"
+            className="w-full h-full drop-shadow-md overflow-visible pointer-events-none"
           >
             <defs>
               <linearGradient id="french-acrylic-grad" x1="0" y1="0" x2="1" y2="1">
@@ -811,7 +844,9 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
               fillRule="evenodd"
               stroke={activeSnapOverlay === 'frenchcurve' ? '#2563eb' : '#475569'}
               strokeWidth="1.9"
+              pointerEvents={bodyPointerEvents}
             />
+            <g pointerEvents="none">
             {/* Inner bevel highlights matching molded clear acrylic edge in photo */}
             <path
               d={frenchCurvePath}
@@ -858,10 +893,12 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
                 )}
               </g>
             ))}
+            </g>
           </svg>
 
           <OverlayControls
             label="បន្ទាត់កោង"
+            onStartForceDrag={(e) => onStartDrag('frenchcurve', e, true)}
             onRotate={(d) => onRotate('frenchcurve', d)}
             onReset={() => onResetTransform('frenchcurve')}
             onClose={() => onClose('frenchcurve')}
