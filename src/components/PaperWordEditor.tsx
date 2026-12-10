@@ -16,7 +16,8 @@ import type {
 import { clampFontSize, getKhmerFontCss } from '../utils/paperElements';
 import {
   DEFAULT_WORD_LINE_HEIGHT,
-  getWordPageInsets,
+  getPaperGridMetrics,
+  getRuledRowHeightPx,
   matchKhmerFontIdFromCss,
   normalizeCssColorToHex,
   parseDomToWordBlocks,
@@ -91,10 +92,15 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
     const internalUpdateRef = useRef<boolean>(false);
     const [focused, setFocused] = useState<boolean>(false);
 
-    const insets = getWordPageInsets(paperStyle, paperWidth);
+    const gridMetrics = getPaperGridMetrics(
+      paperStyle,
+      paperWidth,
+      defaults.fontSize,
+      DEFAULT_WORD_LINE_HEIGHT
+    );
     const hasContent = wordBlocksHaveContent(blocks);
 
-    // Populate DOM when switching sheets or external updates (e.g. Clear/Restore)
+    // Populate DOM when switching sheets, paper styles, or external updates
     useEffect(() => {
       const root = editorRef.current;
       if (!root) return;
@@ -102,11 +108,11 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
         internalUpdateRef.current = false;
         return;
       }
-      const sig = `${sheetKey}::${blocks.length}::${JSON.stringify(blocks)}`;
+      const sig = `${sheetKey}::${paperStyle}::${blocks.length}::${JSON.stringify(blocks)}`;
       if (lastLoadedSignatureRef.current === sig) return;
       lastLoadedSignatureRef.current = sig;
-      populateRootFromWordBlocks(root, blocks, defaults);
-    }, [sheetKey, blocks, defaults]);
+      populateRootFromWordBlocks(root, blocks, defaults, paperStyle);
+    }, [sheetKey, paperStyle, blocks, defaults]);
 
     const saveCurrentSelection = useCallback(() => {
       const root = editorRef.current;
@@ -153,9 +159,9 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
       if (!root) return;
       const next = parseDomToWordBlocks(root, defaults);
       internalUpdateRef.current = true;
-      lastLoadedSignatureRef.current = `${sheetKey}::${next.length}::${JSON.stringify(next)}`;
+      lastLoadedSignatureRef.current = `${sheetKey}::${paperStyle}::${next.length}::${JSON.stringify(next)}`;
       onChangeBlocks(next);
-    }, [sheetKey, defaults, onChangeBlocks]);
+    }, [sheetKey, paperStyle, defaults, onChangeBlocks]);
 
     const inspectSelectionState = useCallback(() => {
       const root = editorRef.current;
@@ -209,11 +215,14 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
         alignRaw === 'center' || alignRaw === 'right' || alignRaw === 'justify'
           ? alignRaw
           : 'left';
+      const lhMultAttr = parseFloat(blockEl?.dataset.lineHeightMult || '');
       const lhRaw = parseFloat(blockEl?.style.lineHeight || '');
       const lineHeight =
-        Number.isFinite(lhRaw) && lhRaw >= 1 && lhRaw <= 3
-          ? lhRaw
-          : DEFAULT_WORD_LINE_HEIGHT;
+        Number.isFinite(lhMultAttr) && lhMultAttr >= 1 && lhMultAttr <= 3
+          ? lhMultAttr
+          : Number.isFinite(lhRaw) && lhRaw >= 1 && lhRaw <= 3 && !(blockEl?.style.lineHeight || '').endsWith('px')
+            ? lhRaw
+            : DEFAULT_WORD_LINE_HEIGHT;
       const parentListTag = blockEl?.parentElement?.tagName.toLowerCase();
       const listType: WordListType =
         parentListTag === 'ol'
@@ -268,6 +277,36 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
         }
       });
       return matched.length > 0 ? matched : [topBlocks[0]];
+    };
+
+    const getBlockMaxFontSize = (blk: HTMLElement, fallbackFontSize: number): number => {
+      let maxF = clampFontSize(fallbackFontSize);
+      const inlineF = parseFloat(blk.style.fontSize || '');
+      if (Number.isFinite(inlineF)) maxF = Math.max(maxF, clampFontSize(inlineF));
+      blk.querySelectorAll('span, font').forEach((child) => {
+        const fs = parseFloat((child as HTMLElement).style?.fontSize || '');
+        if (Number.isFinite(fs)) maxF = Math.max(maxF, clampFontSize(fs));
+      });
+      return maxF;
+    };
+
+    const syncBlockLineHeight = (blk: HTMLElement, explicitMult?: number) => {
+      const multRaw =
+        explicitMult ??
+        parseFloat(blk.dataset.lineHeightMult || blk.style.lineHeight || '');
+      const mult =
+        Number.isFinite(multRaw) && multRaw >= 1 && multRaw <= 3 && (explicitMult !== undefined || !(blk.style.lineHeight || '').endsWith('px'))
+          ? multRaw
+          : DEFAULT_WORD_LINE_HEIGHT;
+      blk.dataset.lineHeightMult = String(mult);
+      if (gridMetrics.isRuled) {
+        const maxF = getBlockMaxFontSize(blk, defaults.fontSize);
+        blk.style.lineHeight = `${getRuledRowHeightPx(paperStyle, maxF, mult)}px`;
+        blk.style.marginTop = '0px';
+        blk.style.marginBottom = '0px';
+      } else {
+        blk.style.lineHeight = String(mult);
+      }
     };
 
     useImperativeHandle(
@@ -391,6 +430,12 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
             }
           }
 
+          if (patch.fontSize !== undefined && sel) {
+            for (const blk of getBlockElementsInSelection(root, sel)) {
+              syncBlockLineHeight(blk);
+            }
+          }
+
           syncFromDom();
           inspectSelectionState();
         },
@@ -413,7 +458,7 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
           }
           if (patch.lineHeight !== undefined) {
             for (const blk of targetBlocks) {
-              blk.style.lineHeight = String(patch.lineHeight);
+              syncBlockLineHeight(blk, patch.lineHeight);
             }
           }
           if (patch.indentDelta !== undefined) {
@@ -440,9 +485,9 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
               }
               return blk;
             });
-            populateRootFromWordBlocks(root, updated, defaults);
+            populateRootFromWordBlocks(root, updated, defaults, paperStyle);
             internalUpdateRef.current = true;
-            lastLoadedSignatureRef.current = `${sheetKey}::${updated.length}::${JSON.stringify(updated)}`;
+            lastLoadedSignatureRef.current = `${sheetKey}::${paperStyle}::${updated.length}::${JSON.stringify(updated)}`;
             onChangeBlocks(updated);
             // Put caret back at first matched block
             const firstTargetId = targetBlocks[0]?.dataset.blockId;
@@ -465,7 +510,16 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
           inspectSelectionState();
         },
       }),
-      [defaults, inspectSelectionState, onChangeBlocks, restoreSelection, sheetKey, syncFromDom]
+      [
+        defaults,
+        gridMetrics.isRuled,
+        inspectSelectionState,
+        onChangeBlocks,
+        paperStyle,
+        restoreSelection,
+        sheetKey,
+        syncFromDom,
+      ]
     );
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -525,10 +579,10 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
       <div
         data-testid="paper-word-layer"
         style={{
-          top: insets.top,
-          right: insets.right,
-          bottom: insets.bottom,
-          left: insets.left,
+          top: gridMetrics.top,
+          right: gridMetrics.right,
+          bottom: gridMetrics.bottom,
+          left: gridMetrics.left,
           touchAction: active ? 'manipulation' : 'none',
         }}
         className={`absolute ${
@@ -549,8 +603,9 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
             style={{
               fontFamily: getKhmerFontCss(defaults.fontFamily),
               fontSize: `${clampFontSize(defaults.fontSize)}px`,
+              lineHeight: `${gridMetrics.rowHeightPx}px`,
             }}
-            className="pointer-events-none absolute top-0 left-0 text-slate-400/75 select-none leading-relaxed"
+            className="pointer-events-none absolute top-0 left-0 text-slate-400/75 select-none"
           >
             {focused
               ? 'ចាប់ផ្តើមវាយអក្សរលើក្រដាសដូច Word...'
@@ -586,6 +641,25 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
           }}
           onInput={() => {
             if (isComposingRef.current) return;
+            if (gridMetrics.isRuled && editorRef.current) {
+              Array.from(editorRef.current.children).forEach((child) => {
+                const tag = child.tagName.toLowerCase();
+                if (tag === 'p' || tag === 'div' || tag === 'ul' || tag === 'ol') {
+                  const el = child as HTMLElement;
+                  el.style.marginTop = '0px';
+                  el.style.marginBottom = '0px';
+                  if (tag === 'p' || tag === 'div') {
+                    syncBlockLineHeight(el);
+                  } else if (tag === 'ul' || tag === 'ol') {
+                    Array.from(el.children).forEach((li) => {
+                      if (li.tagName.toLowerCase() === 'li') {
+                        syncBlockLineHeight(li as HTMLElement);
+                      }
+                    });
+                  }
+                }
+              });
+            }
             syncFromDom();
           }}
           onKeyDown={handleKeyDown}
@@ -594,11 +668,13 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
             fontFamily: getKhmerFontCss(defaults.fontFamily),
             fontSize: `${clampFontSize(defaults.fontSize)}px`,
             color: defaults.color,
-            lineHeight: DEFAULT_WORD_LINE_HEIGHT,
+            lineHeight: `${gridMetrics.rowHeightPx}px`,
           }}
           className={`w-full h-full outline-none overflow-y-auto break-words ${
-            active ? 'cursor-text' : 'select-none'
-          }`}
+            gridMetrics.isRuled
+              ? '[&_p]:m-0 [&_div]:m-0 [&_ul]:m-0 [&_ol]:m-0 [&_li]:m-0'
+              : '[&_p]:mt-0 [&_p]:mb-1.5 [&_ul]:mt-0 [&_ul]:mb-1.5 [&_ol]:mt-0 [&_ol]:mb-1.5'
+          } ${active ? 'cursor-text' : 'select-none'}`}
         />
       </div>
     );

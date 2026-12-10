@@ -54,9 +54,9 @@ const FORMAT_OPTIONS: {
 }[] = [
   {
     id: 'paper',
-    label: 'File ក្រដាសកែប្រែបាន',
-    ext: '.smartpaper.json',
-    pcHint: 'នាំចូលមកវិញកែបានទាំងអស់ (គំនូរ, Word, តារាង, រូប)',
+    label: 'File ក្រដាស (បើកក្នុង Browser)',
+    ext: '.smartpaper.html',
+    pcHint: 'បើកមើលផ្ទាល់តាម Browser & នាំចូលមកវិញកែបានទាំងអស់',
     icon: FileCode2,
     accent: 'text-indigo-600 dark:text-indigo-400',
     buttonBg: 'bg-indigo-600 hover:bg-indigo-700',

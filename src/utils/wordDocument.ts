@@ -35,36 +35,154 @@ export interface WordPageInsets {
   left: number;
 }
 
-export function getWordPageInsets(
+export interface PaperGridMetrics extends WordPageInsets {
+  paperStyle: PaperStyle;
+  isRuled: boolean;
+  pitchPx: number;
+  rowHeightPx: number;
+  paragraphGapPx: number;
+}
+
+export function isRuledPaperStyle(paperStyle: PaperStyle): boolean {
+  return paperStyle !== 'paper-blank';
+}
+
+export function getPaperPitchPx(paperStyle: PaperStyle): number {
+  switch (paperStyle) {
+    case 'paper-exam':
+      return 30;
+    case 'paper-khmer-notebook':
+      return 40;
+    case 'paper-lined':
+      return 32;
+    case 'paper-grid':
+      return 24;
+    case 'paper-dotted':
+      return 20;
+    case 'paper-blank':
+    default:
+      return 0;
+  }
+}
+
+export function getRuledRowHeightPx(
   paperStyle: PaperStyle,
-  paperWidth: number = 794
-): WordPageInsets {
+  fontSize: number = 16,
+  lineHeightMult: number = DEFAULT_WORD_LINE_HEIGHT
+): number {
+  const safeFont = clampFontSize(fontSize);
+  const safeMult =
+    Number.isFinite(lineHeightMult) && lineHeightMult >= 1 && lineHeightMult <= 3
+      ? lineHeightMult
+      : DEFAULT_WORD_LINE_HEIGHT;
+  const pitch = getPaperPitchPx(paperStyle);
+  if (pitch <= 0) {
+    return Math.max(20, Math.round(safeFont * safeMult));
+  }
+  const minReadable = safeFont * 1.38;
+  const desired = Math.max(minReadable, safeFont * safeMult);
+  const spanRows = Math.max(1, Math.ceil((desired - 0.5) / pitch));
+  return spanRows * pitch;
+}
+
+export function getPaperGridMetrics(
+  paperStyle: PaperStyle,
+  paperWidth: number = 794,
+  fontSize: number = 16,
+  lineHeightMult: number = DEFAULT_WORD_LINE_HEIGHT
+): PaperGridMetrics {
   const narrow = paperWidth < 480;
   const sidePad = narrow ? 20 : 38;
-  const vertPad = narrow ? 22 : 34;
+  const pitchPx = getPaperPitchPx(paperStyle);
+  const rowHeightPx = getRuledRowHeightPx(paperStyle, fontSize, lineHeightMult);
 
   if (paperStyle === 'paper-khmer-notebook') {
     return {
-      top: narrow ? 24 : 38,
+      paperStyle,
+      isRuled: true,
+      pitchPx,
+      rowHeightPx,
+      paragraphGapPx: 0,
+      top: 40,
       right: sidePad,
-      bottom: vertPad,
+      bottom: 20,
       left: 96,
     };
   }
   if (paperStyle === 'paper-exam') {
     return {
-      top: narrow ? 22 : 28,
+      paperStyle,
+      isRuled: true,
+      pitchPx,
+      rowHeightPx,
+      paragraphGapPx: 0,
+      top: 28,
       right: sidePad,
-      bottom: vertPad,
+      bottom: 28,
       left: 62,
     };
   }
+  if (paperStyle === 'paper-lined') {
+    return {
+      paperStyle,
+      isRuled: true,
+      pitchPx,
+      rowHeightPx,
+      paragraphGapPx: 0,
+      top: 32,
+      right: sidePad,
+      bottom: 24,
+      left: sidePad,
+    };
+  }
+  if (paperStyle === 'paper-grid') {
+    return {
+      paperStyle,
+      isRuled: true,
+      pitchPx,
+      rowHeightPx,
+      paragraphGapPx: 0,
+      top: 24,
+      right: 24,
+      bottom: 24,
+      left: narrow ? 24 : 48,
+    };
+  }
+  if (paperStyle === 'paper-dotted') {
+    return {
+      paperStyle,
+      isRuled: true,
+      pitchPx,
+      rowHeightPx,
+      paragraphGapPx: 0,
+      top: 20,
+      right: narrow ? 20 : 40,
+      bottom: 20,
+      left: narrow ? 20 : 40,
+    };
+  }
+
+  const vertPad = narrow ? 22 : 34;
   return {
+    paperStyle: 'paper-blank',
+    isRuled: false,
+    pitchPx: 0,
+    rowHeightPx,
+    paragraphGapPx: 6,
     top: vertPad,
     right: sidePad,
     bottom: vertPad,
     left: sidePad,
   };
+}
+
+export function getWordPageInsets(
+  paperStyle: PaperStyle,
+  paperWidth: number = 794,
+  fontSize: number = 16
+): WordPageInsets {
+  const { top, right, bottom, left } = getPaperGridMetrics(paperStyle, paperWidth, fontSize);
+  return { top, right, bottom, left };
 }
 
 export function createEmptyWordBlock(
@@ -315,11 +433,14 @@ export function parseDomToWordBlocks(
         ? alignAttr
         : 'left';
 
+    const lhMultAttr = parseFloat(el.dataset.lineHeightMult || '');
     const lhRaw = parseFloat(el.style?.lineHeight || '');
     const lineHeight =
-      Number.isFinite(lhRaw) && lhRaw >= 1 && lhRaw <= 3
-        ? lhRaw
-        : DEFAULT_WORD_LINE_HEIGHT;
+      Number.isFinite(lhMultAttr) && lhMultAttr >= 1 && lhMultAttr <= 3
+        ? lhMultAttr
+        : Number.isFinite(lhRaw) && lhRaw >= 1 && lhRaw <= 3 && !(el.style?.lineHeight || '').endsWith('px')
+          ? lhRaw
+          : DEFAULT_WORD_LINE_HEIGHT;
 
     const indentAttr = parseInt(el.dataset.indent || '0', 10);
     const mlPx = parseFloat(el.style?.marginLeft || '0');
@@ -408,22 +529,35 @@ export function parseDomToWordBlocks(
 export function populateRootFromWordBlocks(
   rootEl: HTMLElement,
   blocks: WordParagraphBlock[],
-  defaults: WordStyleDefaults
+  defaults: WordStyleDefaults,
+  paperStyle: PaperStyle = 'paper-blank'
 ): void {
   const safeBlocks = normalizeWordBlocks(blocks, defaults);
   const doc = rootEl.ownerDocument;
   const fragments: Node[] = [];
+  const ruled = isRuledPaperStyle(paperStyle);
 
   const buildParagraphDom = (block: WordParagraphBlock, tag: 'p' | 'li'): HTMLElement => {
     const el = doc.createElement(tag);
     el.dataset.blockId = block.id;
     el.dataset.indent = String(block.indent || 0);
+    const mult = block.lineHeight || DEFAULT_WORD_LINE_HEIGHT;
+    el.dataset.lineHeightMult = String(mult);
     if (block.listType !== 'none') {
       el.dataset.listType = block.listType;
     }
+
+    const nonEmptyRuns = block.runs.filter((r) => r.text.length > 0);
+    const blockMaxFont = (nonEmptyRuns.length > 0 ? nonEmptyRuns : block.runs).reduce(
+      (acc, r) => Math.max(acc, clampFontSize(r.fontSize ?? defaults.fontSize)),
+      clampFontSize(defaults.fontSize)
+    );
+
     el.style.textAlign = block.align;
-    el.style.lineHeight = String(block.lineHeight || DEFAULT_WORD_LINE_HEIGHT);
-    el.style.margin = '0 0 6px 0';
+    el.style.lineHeight = ruled
+      ? `${getRuledRowHeightPx(paperStyle, blockMaxFont, mult)}px`
+      : String(mult);
+    el.style.margin = ruled ? '0px' : '0 0 6px 0';
     if (tag === 'li') {
       el.style.listStylePosition =
         block.align === 'center' || block.align === 'right' ? 'inside' : 'outside';
@@ -432,7 +566,6 @@ export function populateRootFromWordBlocks(
       el.style.marginLeft = `${block.indent * 28}px`;
     }
 
-    const nonEmptyRuns = block.runs.filter((r) => r.text.length > 0);
     if (nonEmptyRuns.length === 0) {
       const firstRun = block.runs[0];
       const span = doc.createElement('span');
@@ -471,7 +604,7 @@ export function populateRootFromWordBlocks(
     if (blk.listType === 'bullet' || blk.listType === 'number') {
       const listTag = blk.listType === 'number' ? 'ol' : 'ul';
       const listEl = doc.createElement(listTag);
-      listEl.style.margin = '0 0 6px 0';
+      listEl.style.margin = ruled ? '0px' : '0 0 6px 0';
       listEl.style.paddingLeft = `${26 + blk.indent * 24}px`;
       listEl.style.listStyleType = blk.listType === 'number' ? 'decimal' : 'disc';
       while (idx < safeBlocks.length && safeBlocks[idx].listType === blk.listType) {
@@ -545,19 +678,24 @@ export function drawWordBlocksOnCtx(
   }
 ): void {
   if (!wordBlocksHaveContent(blocks)) return;
-  const insets = getWordPageInsets(opts.paperStyle, opts.width);
   const baseDefaults: WordStyleDefaults = opts.defaults ?? {
     fontFamily: 'khmer-battambang',
     fontSize: 16,
     color: '#0f172a',
   };
+  const grid = getPaperGridMetrics(opts.paperStyle, opts.width, baseDefaults.fontSize);
 
   ctx.save();
   ctx.beginPath();
-  ctx.rect(insets.left, insets.top, opts.width - insets.left - insets.right, opts.height - insets.top - insets.bottom);
+  ctx.rect(
+    grid.left,
+    grid.top,
+    opts.width - grid.left - grid.right,
+    opts.height - grid.top - grid.bottom
+  );
   ctx.clip();
 
-  let cursorY = insets.top;
+  let cursorY = grid.top;
   let listCounter = 0;
 
   for (const block of blocks) {
@@ -575,8 +713,8 @@ export function drawWordBlocksOnCtx(
           ? `${listCounter}. `
           : '';
     const prefixPad = block.listType !== 'none' ? 24 : 0;
-    const blockLeft = insets.left + indentPx + prefixPad;
-    const blockMaxW = Math.max(80, opts.width - insets.right - blockLeft);
+    const blockLeft = grid.left + indentPx + prefixPad;
+    const blockMaxW = Math.max(80, opts.width - grid.right - blockLeft);
 
     // Build visual lines from runs
     const visualLines: { segs: PositionedSegment[]; totalW: number; maxFontSize: number }[] = [];
@@ -635,8 +773,10 @@ export function drawWordBlocksOnCtx(
     const lhMult = block.lineHeight || DEFAULT_WORD_LINE_HEIGHT;
 
     visualLines.forEach((line, lineIdx) => {
-      const linePx = Math.round(line.maxFontSize * lhMult);
-      if (cursorY + linePx > opts.height - insets.bottom) return;
+      const linePx = getRuledRowHeightPx(opts.paperStyle, line.maxFontSize, lhMult);
+      if (cursorY + linePx > opts.height - grid.bottom) return;
+
+      const lineCenterY = cursorY + linePx / 2;
 
       if (lineIdx === 0 && listPrefix) {
         const firstSeg = line.segs[0];
@@ -645,8 +785,8 @@ export function drawWordBlocksOnCtx(
         ctx.font = `bold ${pFontSize}px ${pFontCss}`;
         ctx.fillStyle = firstSeg?.color || baseDefaults.color;
         ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        ctx.fillText(listPrefix, insets.left + indentPx + 2, cursorY);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(listPrefix, grid.left + indentPx + 2, lineCenterY);
       }
 
       let x = blockLeft;
@@ -657,7 +797,7 @@ export function drawWordBlocksOnCtx(
       }
 
       ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
+      ctx.textBaseline = 'middle';
 
       const isJustify =
         block.align === 'justify' &&
@@ -674,13 +814,12 @@ export function drawWordBlocksOnCtx(
       for (const seg of line.segs) {
         ctx.font = seg.fontStr;
         ctx.fillStyle = seg.color;
-        const yOffset = Math.max(0, (line.maxFontSize - seg.fontSize) * 0.85);
-        ctx.fillText(seg.text, x, cursorY + yOffset);
+        ctx.fillText(seg.text, x, lineCenterY);
         if (seg.underline && seg.text.trim().length > 0) {
           ctx.beginPath();
           ctx.strokeStyle = seg.color;
           ctx.lineWidth = Math.max(1, seg.fontSize / 16);
-          const uy = cursorY + yOffset + seg.fontSize + 2;
+          const uy = lineCenterY + seg.fontSize * 0.48;
           ctx.moveTo(x, uy);
           ctx.lineTo(x + seg.width, uy);
           ctx.stroke();
@@ -691,7 +830,7 @@ export function drawWordBlocksOnCtx(
       cursorY += linePx;
     });
 
-    cursorY += 6;
+    cursorY += grid.paragraphGapPx;
   }
 
   ctx.restore();

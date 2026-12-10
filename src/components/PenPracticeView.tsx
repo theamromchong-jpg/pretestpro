@@ -126,7 +126,7 @@ import {
   buildPaperFileFilename,
   hydrateWorkspaceFromPaperFile,
   parsePaperWorkspaceFile,
-  serializePaperWorkspaceFile,
+  serializePaperWorkspaceHtmlFile,
   triggerPaperFileDownload,
   type PaperFileSheetV1,
 } from '../utils/paperFile';
@@ -1217,16 +1217,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
     const sheets = buildPaperSheetsPayload(allSessionSheets);
     if (sheets.length === 0) return;
-    const content = serializePaperWorkspaceFile({
+    const { width: pageWidth, height: pageHeight } = logicalSizeRef.current;
+    const content = serializePaperWorkspaceHtmlFile({
       paperStyle,
       paperSize,
       activeQuestionIndex: currentIndex,
       activePageIndex,
       sheets,
+      pageWidth,
+      pageHeight,
     });
     triggerPaperFileDownload(content, buildPaperFileFilename('all'));
     onNotify(
-      `បានទាញយក File ក្រដាសកែប្រែបាន (${sheets.length} ទំព័រ) ដោយជោគជ័យ!`,
+      `បានទាញយក File ក្រដាស (${sheets.length} ទំព័រ) — បើកមើលក្នុង Browser ឬនាំចូលកែវិញបាន!`,
       'success'
     );
   };
@@ -1294,16 +1297,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     if (req.format === 'paper') {
       const sheets = buildPaperSheetsPayload(targets);
-      const content = serializePaperWorkspaceFile({
+      const { width: pageWidth, height: pageHeight } = logicalSizeRef.current;
+      const content = serializePaperWorkspaceHtmlFile({
         paperStyle,
         paperSize,
         activeQuestionIndex: currentIndex,
         activePageIndex,
         sheets,
+        pageWidth,
+        pageHeight,
       });
       triggerPaperFileDownload(content, buildPaperFileFilename(req.scope));
       onNotify(
-        `បានទាញយក File ក្រដាសកែប្រែបាន (${sheets.length} ទំព័រ) ដោយជោគជ័យ!`,
+        `បានទាញយក File ក្រដាស (${sheets.length} ទំព័រ) — បើកមើលក្នុង Browser ឬនាំចូលកែវិញបាន!`,
         'success'
       );
       return;
@@ -2751,7 +2757,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <input
             ref={paperFileInputRef}
             type="file"
-            accept=".json,.smartpaper.json,application/json"
+            accept=".html,.htm,.json,.smartpaper.html,.smartpaper.json,text/html,application/json"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -3613,7 +3619,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <button
                 type="button"
                 onClick={handleExportPaperFileNow}
-                title="ទាញយក File ក្រដាសកែប្រែបាន (.smartpaper.json)"
+                title="ទាញយក File ក្រដាសបើកមើលតាម Browser & កែប្រែបាន (.smartpaper.html)"
                 className="px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-900/40 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-200 text-xs font-bold flex items-center justify-center gap-1 transition"
               >
                 <FileCode2 className="w-3.5 h-3.5" />
@@ -3622,7 +3628,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <button
                 type="button"
                 onClick={() => paperFileInputRef.current?.click()}
-                title="នាំចូល File ក្រដាសដើម្បីកែប្រែទិន្នន័យលើក្រដាសទាំងអស់"
+                title="នាំចូល File ក្រដាស (.smartpaper.html / .json) ដើម្បីកែប្រែទិន្នន័យលើក្រដាសទាំងអស់"
                 className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 text-xs font-bold flex items-center justify-center gap-1 transition"
               >
                 <Upload className="w-3.5 h-3.5" />
@@ -3631,7 +3637,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <input
                 ref={paperFileInputRef}
                 type="file"
-                accept=".json,.smartpaper.json,application/json"
+                accept=".html,.htm,.json,.smartpaper.html,.smartpaper.json,text/html,application/json"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];

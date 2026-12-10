@@ -218,8 +218,8 @@ function drawPaperPattern(
     ctx.stroke();
   } else if (paperStyle === 'paper-dotted') {
     ctx.fillStyle = '#cbd5e1';
-    for (let y = 20; y < height; y += 20) {
-      for (let x = 20; x < width; x += 20) {
+    for (let y = 10; y < height; y += 20) {
+      for (let x = 10; x < width; x += 20) {
         ctx.beginPath();
         ctx.arc(x, y, 1.5, 0, Math.PI * 2);
         ctx.fill();

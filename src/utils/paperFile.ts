@@ -6,12 +6,20 @@ import type {
   Question,
   WordParagraphBlock,
 } from '../types/exam';
-import { makePageElementsKey } from './paperElements';
-import { normalizeWordBlocks } from './wordDocument';
+import { clampFontSize, getKhmerFontCss, makePageElementsKey } from './paperElements';
+import {
+  DEFAULT_WORD_LINE_HEIGHT,
+  getPaperGridMetrics,
+  getRuledRowHeightPx,
+  isRuledPaperStyle,
+  normalizeWordBlocks,
+  wordBlocksHaveContent,
+} from './wordDocument';
 import type { PenExportScope } from './penExport';
 
 export const PAPER_FILE_FORMAT = 'smart-exam-paper-workspace' as const;
 export const PAPER_FILE_VERSION = 1 as const;
+export const PAPER_DATA_SCRIPT_ID = 'smart-exam-paper-data' as const;
 
 export interface PaperFileSheetV1 {
   questionId: string;
@@ -61,6 +69,24 @@ function isSafeImageSrc(src: unknown): src is string {
     trimmed.startsWith('https://') ||
     trimmed.startsWith('/')
   );
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeCssColor(raw: string | undefined, fallback = '#0f172a'): string {
+  const c = (raw || '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(c)) return c;
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(c)) {
+    return c;
+  }
+  return fallback;
 }
 
 function sanitizePaperElement(raw: unknown): PaperElement | null {
@@ -179,17 +205,17 @@ export function buildPaperFileFilename(
       : scope === 'selected'
         ? 'SelectedPages'
         : 'AllPages';
-  return `SmartExam_Paper_${scopeTag}_${nowMs}.smartpaper.json`;
+  return `SmartExam_Paper_${scopeTag}_${nowMs}.smartpaper.html`;
 }
 
-export function serializePaperWorkspaceFile(params: {
+export function buildPaperWorkspacePayload(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
   activeQuestionIndex: number;
   activePageIndex: number;
   sheets: PaperFileSheetV1[];
   nowIso?: string;
-}): string {
+}): PaperWorkspaceFileV1 {
   const pageCounts: Record<string, number> = {};
   const questionIds: string[] = [];
 
@@ -201,7 +227,7 @@ export function serializePaperWorkspaceFile(params: {
     pageCounts[sheet.questionId] = Math.max(prevCount, sheet.pageIndex + 1);
   }
 
-  const payload: PaperWorkspaceFileV1 = {
+  return {
     format: PAPER_FILE_FORMAT,
     version: PAPER_FILE_VERSION,
     exportedAt: params.nowIso || new Date().toISOString(),
@@ -223,14 +249,549 @@ export function serializePaperWorkspaceFile(params: {
       wordBlocks: s.wordBlocks || [],
     })),
   };
+}
 
+export function serializePaperWorkspaceFile(params: {
+  paperStyle: PaperStyle;
+  paperSize: PaperSizeMode;
+  activeQuestionIndex: number;
+  activePageIndex: number;
+  sheets: PaperFileSheetV1[];
+  nowIso?: string;
+}): string {
+  const payload = buildPaperWorkspacePayload(params);
   return JSON.stringify(payload, null, 2);
 }
 
+function getPaperStyleKhmerName(style: PaperStyle): string {
+  switch (style) {
+    case 'paper-exam':
+      return 'ក្រដាសប្រឡងស្តង់ដា';
+    case 'paper-khmer-notebook':
+      return 'ក្រឡាសៀវភៅ (៤ ជាន់)';
+    case 'paper-grid':
+      return 'ក្រឡាការ៉ូ';
+    case 'paper-lined':
+      return 'បន្ទាត់ផ្តេក';
+    case 'paper-dotted':
+      return 'ក្រឡាចំណុច';
+    case 'paper-blank':
+    default:
+      return 'ក្រដាសទទេ';
+  }
+}
+
+function resolvePaperLogicalSize(
+  paperSize: PaperSizeMode,
+  width?: number,
+  height?: number
+): { width: number; height: number } {
+  if (paperSize === 'a4-portrait') {
+    return { width: 794, height: 1123 };
+  }
+  if (paperSize === 'a4-landscape') {
+    return { width: 1123, height: 794 };
+  }
+  return {
+    width: width && Number.isFinite(width) && width >= 280 ? Math.round(width) : 820,
+    height: height && Number.isFinite(height) && height >= 280 ? Math.round(height) : 1040,
+  };
+}
+
+function renderHtmlWordLayer(
+  wordBlocks: WordParagraphBlock[],
+  paperStyle: PaperStyle,
+  pageWidth: number
+): string {
+  if (!wordBlocksHaveContent(wordBlocks)) return '';
+  const defaults = {
+    fontFamily: 'khmer-battambang' as KhmerFontId,
+    fontSize: 16,
+    color: '#0f172a',
+  };
+  const safeBlocks = normalizeWordBlocks(wordBlocks, defaults);
+  const grid = getPaperGridMetrics(paperStyle, pageWidth, defaults.fontSize);
+  const ruled = isRuledPaperStyle(paperStyle);
+
+  const renderBlockHtml = (block: WordParagraphBlock, tag: 'p' | 'li'): string => {
+    const nonEmptyRuns = block.runs.filter((r) => r.text.length > 0);
+    const maxFont = (nonEmptyRuns.length > 0 ? nonEmptyRuns : block.runs).reduce(
+      (acc, r) => Math.max(acc, clampFontSize(r.fontSize ?? defaults.fontSize)),
+      defaults.fontSize
+    );
+    const mult = block.lineHeight || DEFAULT_WORD_LINE_HEIGHT;
+    const lineH = ruled ? `${getRuledRowHeightPx(paperStyle, maxFont, mult)}px` : String(mult);
+    const marginStyle = ruled ? 'margin:0;' : 'margin:0 0 6px 0;';
+    const indentLeft = tag === 'p' && block.indent > 0 ? `margin-left:${block.indent * 28}px;` : '';
+    const listPos =
+      tag === 'li' && (block.align === 'center' || block.align === 'right')
+        ? 'list-style-position:inside;'
+        : '';
+
+    const spansHtml =
+      nonEmptyRuns.length === 0
+        ? `<span style="font-family:${escapeHtml(getKhmerFontCss(defaults.fontFamily))};font-size:${defaults.fontSize}px;"><br></span>`
+        : nonEmptyRuns
+            .map((run) => {
+              const cssFamily = getKhmerFontCss(run.fontFamily || defaults.fontFamily);
+              const fSize = clampFontSize(run.fontSize ?? defaults.fontSize);
+              const color = sanitizeCssColor(run.color, defaults.color);
+              const weight = run.bold ? '700' : '400';
+              const fStyle = run.italic ? 'italic' : 'normal';
+              const deco = run.underline ? 'underline' : 'none';
+              return `<span style="font-family:${escapeHtml(cssFamily)};font-size:${fSize}px;color:${color};font-weight:${weight};font-style:${fStyle};text-decoration:${deco};">${escapeHtml(run.text)}</span>`;
+            })
+            .join('');
+
+    return `<${tag} style="text-align:${block.align};line-height:${lineH};${marginStyle}${indentLeft}${listPos}">${spansHtml}</${tag}>`;
+  };
+
+  let body = '';
+  let idx = 0;
+  while (idx < safeBlocks.length) {
+    const blk = safeBlocks[idx];
+    if (blk.listType === 'bullet' || blk.listType === 'number') {
+      const listTag = blk.listType === 'number' ? 'ol' : 'ul';
+      const listStyleType = blk.listType === 'number' ? 'decimal' : 'disc';
+      const padLeft = 26 + blk.indent * 24;
+      const listMargin = ruled ? 'margin:0;' : 'margin:0 0 6px 0;';
+      let items = '';
+      while (idx < safeBlocks.length && safeBlocks[idx].listType === blk.listType) {
+        items += renderBlockHtml(safeBlocks[idx], 'li');
+        idx += 1;
+      }
+      body += `<${listTag} style="${listMargin}padding-left:${padLeft}px;list-style-type:${listStyleType};">${items}</${listTag}>`;
+    } else {
+      body += renderBlockHtml(blk, 'p');
+      idx += 1;
+    }
+  }
+
+  return `<div class="word-layer" style="top:${grid.top}px;right:${grid.right}px;bottom:${grid.bottom}px;left:${grid.left}px;">${body}</div>`;
+}
+
+function renderHtmlElementsLayer(elements: PaperElement[]): string {
+  if (!elements || elements.length === 0) return '';
+  return elements
+    .map((el) => {
+      if (el.type === 'textbox') {
+        if (!el.text || !el.text.trim()) return '';
+        const fontCss = getKhmerFontCss(el.fontFamily);
+        const fSize = clampFontSize(el.fontSize);
+        const color = sanitizeCssColor(el.color, '#0f172a');
+        const boxStyles = el.boxed
+          ? 'border:1.5px solid #94a3b8;background:rgba(255,255,255,0.88);border-radius:8px;padding:6px 8px;'
+          : 'padding:4px;';
+        return `<div class="el-textbox" style="left:${Math.round(el.x)}px;top:${Math.round(el.y)}px;width:${Math.round(el.width)}px;min-height:${Math.round(el.height)}px;font-family:${escapeHtml(fontCss)};font-size:${fSize}px;color:${color};font-weight:${el.bold ? '700' : '400'};font-style:${el.italic ? 'italic' : 'normal'};text-decoration:${el.underline ? 'underline' : 'none'};text-align:${el.align};${boxStyles}">${escapeHtml(el.text || '').replace(/\n/g, '<br>')}</div>`;
+      }
+
+      if (el.type === 'table') {
+        const fontCss = getKhmerFontCss(el.fontFamily);
+        const fSize = clampFontSize(el.fontSize);
+        const color = sanitizeCssColor(el.color, '#0f172a');
+        const rowsHtml = el.cells
+          .map((row, rIdx) => {
+            const isHead = el.headerRow && rIdx === 0;
+            const bg = isHead ? 'background:#f1f5f9;font-weight:700;' : 'background:rgba(255,255,255,0.9);';
+            const cellsHtml = row
+              .map(
+                (cell) =>
+                  `<td style="border:1px solid #64748b;padding:5px 7px;${bg}">${escapeHtml(cell || '')}</td>`
+              )
+              .join('');
+            return `<tr>${cellsHtml}</tr>`;
+          })
+          .join('');
+        return `<div class="el-table" style="left:${Math.round(el.x)}px;top:${Math.round(el.y)}px;width:${Math.round(el.width)}px;font-family:${escapeHtml(fontCss)};font-size:${fSize}px;color:${color};"><table style="width:100%;border-collapse:collapse;table-layout:fixed;"><tbody>${rowsHtml}</tbody></table></div>`;
+      }
+
+      if (el.type === 'image' && isSafeImageSrc(el.src)) {
+        return `<img class="el-image" src="${escapeHtml(el.src)}" alt="" style="left:${Math.round(el.x)}px;top:${Math.round(el.y)}px;width:${Math.round(el.width)}px;height:${Math.round(el.height)}px;" />`;
+      }
+
+      return '';
+    })
+    .join('');
+}
+
+/**
+ * Generates a self-contained browser-viewable HTML document (.smartpaper.html) that renders
+ * every paper sheet visually (background grids, Word text, TextBoxes, Tables, Images, and ink)
+ * AND embeds the lossless JSON payload inside <script id="smart-exam-paper-data"> for re-import.
+ */
+export function serializePaperWorkspaceHtmlFile(params: {
+  paperStyle: PaperStyle;
+  paperSize: PaperSizeMode;
+  activeQuestionIndex: number;
+  activePageIndex: number;
+  sheets: PaperFileSheetV1[];
+  pageWidth?: number;
+  pageHeight?: number;
+  nowIso?: string;
+}): string {
+  const payload = buildPaperWorkspacePayload(params);
+  const rawJson = JSON.stringify(payload, null, 2);
+  const safeEmbeddedJson = rawJson
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+
+  const dims = resolvePaperLogicalSize(
+    payload.paperSize,
+    params.pageWidth,
+    params.pageHeight
+  );
+
+  const sheetsHtml = payload.sheets
+    .map((sheet, idx) => {
+      const wordHtml = renderHtmlWordLayer(
+        sheet.wordBlocks,
+        payload.paperStyle,
+        dims.width
+      );
+      const elementsHtml = renderHtmlElementsLayer(sheet.elements);
+      const inkHtml =
+        sheet.drawingDataUrl && isSafeImageSrc(sheet.drawingDataUrl)
+          ? `<img class="ink-layer" src="${escapeHtml(sheet.drawingDataUrl)}" alt="" />`
+          : '';
+      const gradeTag = sheet.gradeLevel
+        ? `<span class="meta-badge">${escapeHtml(sheet.gradeLevel)}</span>`
+        : '';
+      return `
+      <section class="sheet-card">
+        <header class="sheet-header">
+          <div class="sheet-meta">
+            <span class="meta-title">លំហាត់ទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}</span>
+            <span class="meta-badge">${escapeHtml(sheet.subject || 'ទូទៅ')}</span>
+            ${gradeTag}
+            <span class="meta-num">#${idx + 1}/${payload.sheets.length}</span>
+          </div>
+          <p class="sheet-question">${escapeHtml(sheet.questionText || '')}</p>
+        </header>
+        <div class="sheet-stage" data-paper-w="${dims.width}" data-paper-h="${dims.height}">
+          <div class="paper-sheet ${payload.paperStyle}" style="width:${dims.width}px;height:${dims.height}px;">
+            ${wordHtml}
+            ${elementsHtml}
+            ${inkHtml}
+          </div>
+        </div>
+      </section>`;
+    })
+    .join('\n');
+
+  const exportedDateLabel = escapeHtml(payload.exportedAt.slice(0, 10));
+  const styleLabel = escapeHtml(getPaperStyleKhmerName(payload.paperStyle));
+
+  return `<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>សន្លឹកកិច្ចការ Smart Exam (${payload.sheets.length} ទំព័រ)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Kantumruy+Pro:wght@400;600;700&family=Moul&family=Siemreap&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: #e2e8f0;
+      color: #0f172a;
+      font-family: "Khmer OS Battambang", "Battambang", "Kantumruy Pro", system-ui, sans-serif;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid #cbd5e1;
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .topbar-title {
+      font-weight: 700;
+      font-size: 15px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .topbar-sub {
+      font-size: 12px;
+      color: #475569;
+    }
+    .print-btn {
+      border: none;
+      background: #2563eb;
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .print-btn:hover { background: #1d4ed8; }
+    .container {
+      max-width: ${Math.max(900, dims.width + 48)}px;
+      margin: 18px auto 36px;
+      padding: 0 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .sheet-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 16px;
+      padding: 12px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+    }
+    .sheet-header {
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .sheet-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .meta-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .meta-badge {
+      font-size: 11px;
+      font-weight: 700;
+      background: #e0f2fe;
+      color: #0369a1;
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+    .meta-num {
+      margin-left: auto;
+      font-size: 11px;
+      color: #64748b;
+      font-weight: 700;
+    }
+    .sheet-question {
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #334155;
+      white-space: pre-wrap;
+    }
+    .sheet-stage {
+      position: relative;
+      margin: 0 auto;
+      overflow: hidden;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+    }
+    .paper-sheet {
+      position: relative;
+      transform-origin: top left;
+      overflow: hidden;
+    }
+    .paper-blank { background-color: #ffffff; }
+    .paper-lined {
+      background-color: #ffffff;
+      background-image: linear-gradient(#cbd5e1 1.25px, transparent 1.25px);
+      background-size: 100% 32px;
+    }
+    .paper-grid {
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, #cbd5e1 1.25px, transparent 1.25px),
+        linear-gradient(to bottom, #cbd5e1 1.25px, transparent 1.25px);
+      background-size: 24px 24px;
+    }
+    .paper-dotted {
+      background-color: #ffffff;
+      background-image: radial-gradient(#94a3b8 1.6px, transparent 1.6px);
+      background-size: 20px 20px;
+    }
+    .paper-exam {
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, transparent 48px, #0f172a 48px, #0f172a 50px, transparent 50px),
+        linear-gradient(to bottom, #94a3b8 1.25px, transparent 1.25px);
+      background-size: 100% 100%, 100% 30px;
+      background-position: 0 0, 0 28px;
+    }
+    .paper-khmer-notebook {
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 86.5px, transparent 86.5px),
+        linear-gradient(to bottom, #475569 1.25px, transparent 1.25px),
+        linear-gradient(to right, #ffffff 84px, transparent 84px),
+        linear-gradient(to right, #475569 1.25px, transparent 1.25px),
+        linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+      background-size: 100% 100%, 100% 40px, 100% 100%, 40px 100%, 100% 10px;
+      background-position: 0 0, 0 0, 0 0, 86px 0, 0 0;
+    }
+    .compact-grid.paper-lined {
+      background-image: linear-gradient(#94a3b8 2.5px, transparent 2.5px);
+    }
+    .compact-grid.paper-grid {
+      background-image:
+        linear-gradient(to right, #94a3b8 2.5px, transparent 2.5px),
+        linear-gradient(to bottom, #94a3b8 2.5px, transparent 2.5px);
+    }
+    .compact-grid.paper-dotted {
+      background-image: radial-gradient(#64748b 2.5px, transparent 2.5px);
+    }
+    .compact-grid.paper-exam {
+      background-image:
+        linear-gradient(to right, transparent 48px, #0f172a 48px, #0f172a 51px, transparent 51px),
+        linear-gradient(to bottom, #64748b 2.5px, transparent 2.5px);
+    }
+    .compact-grid.paper-khmer-notebook {
+      background-image:
+        linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 87px, transparent 87px),
+        linear-gradient(to bottom, #334155 2.5px, transparent 2.5px),
+        linear-gradient(to right, #ffffff 84px, transparent 84px),
+        linear-gradient(to right, #475569 2px, transparent 2px),
+        linear-gradient(to bottom, #94a3b8 2px, transparent 2px);
+    }
+    .word-layer {
+      position: absolute;
+      overflow: hidden;
+      word-break: break-word;
+      z-index: 15;
+    }
+    .el-textbox {
+      position: absolute;
+      z-index: 18;
+      word-break: break-word;
+      line-height: 1.45;
+    }
+    .el-table {
+      position: absolute;
+      z-index: 18;
+    }
+    .el-image {
+      position: absolute;
+      z-index: 18;
+      object-fit: contain;
+    }
+    .ink-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      mix-blend-mode: multiply;
+      z-index: 20;
+    }
+    @media print {
+      body { background: #ffffff; }
+      .topbar { display: none; }
+      .container { margin: 0; padding: 0; max-width: none; gap: 0; }
+      .sheet-card {
+        border: none;
+        box-shadow: none;
+        padding: 0;
+        page-break-after: always;
+        break-after: page;
+      }
+      .sheet-stage {
+        width: ${dims.width}px !important;
+        height: ${dims.height}px !important;
+        border: none;
+      }
+      .paper-sheet { transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <div class="topbar-title">សន្លឹកកិច្ចការ Smart Exam • ${payload.sheets.length} ទំព័រ</div>
+      <div class="topbar-sub">${styleLabel} • កាលបរិច្ឆេទ ${exportedDateLabel} • អាចនាំចូលទៅកែប្រែក្នុងកម្មវិធីវិញបាន</div>
+    </div>
+    <button type="button" class="print-btn" onclick="window.print()">បោះពុម្ព / Save PDF</button>
+  </div>
+
+  <main class="container">
+    ${sheetsHtml}
+  </main>
+
+  <script id="${PAPER_DATA_SCRIPT_ID}" type="application/json">
+${safeEmbeddedJson}
+  </script>
+  <script>
+    (function () {
+      function fitSheets() {
+        var stages = document.querySelectorAll('.sheet-stage');
+        for (var i = 0; i < stages.length; i++) {
+          var stage = stages[i];
+          var paper = stage.querySelector('.paper-sheet');
+          if (!paper) continue;
+          var pw = Number(stage.getAttribute('data-paper-w')) || 800;
+          var ph = Number(stage.getAttribute('data-paper-h')) || 1000;
+          var card = stage.parentElement;
+          var avail = card ? Math.max(240, card.clientWidth - 24) : window.innerWidth - 48;
+          var scale = Math.min(1, avail / pw);
+          stage.style.width = Math.round(pw * scale) + 'px';
+          stage.style.height = Math.round(ph * scale) + 'px';
+          if (scale < 0.65) {
+            paper.classList.add('compact-grid');
+          } else {
+            paper.classList.remove('compact-grid');
+          }
+          if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('zoom', '1')) {
+            paper.style.zoom = scale < 0.999 ? String(scale) : '1';
+            paper.style.transform = 'none';
+          } else {
+            paper.style.transform = scale < 0.999 ? 'scale(' + scale + ')' : 'none';
+          }
+        }
+      }
+      window.addEventListener('resize', fitSheets);
+      fitSheets();
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+function extractEmbeddedPaperJsonFromHtml(rawText: string): string {
+  const scriptRegex = new RegExp(
+    `<script\\b[^>]*\\bid=["']${PAPER_DATA_SCRIPT_ID}["'][^>]*>([\\s\\S]*?)<\\/script>`,
+    'i'
+  );
+  const match = rawText.match(scriptRegex);
+  if (!match || !match[1]) {
+    throw new Error('រកមិនឃើញទិន្នន័យក្រដាសនៅក្នុងឯកសារ HTML នេះទេ');
+  }
+  return match[1].trim();
+}
+
 export function parsePaperWorkspaceFile(rawText: string): PaperWorkspaceFileV1 {
+  const trimmed = rawText.trim();
+  const isHtmlInput =
+    trimmed.startsWith('<') ||
+    trimmed.includes(`id="${PAPER_DATA_SCRIPT_ID}"`) ||
+    trimmed.includes(`id='${PAPER_DATA_SCRIPT_ID}'`);
+  const jsonSource = isHtmlInput ? extractEmbeddedPaperJsonFromHtml(rawText) : rawText;
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(rawText);
+    parsed = JSON.parse(jsonSource);
   } catch {
     throw new Error('ឯកសារក្រដាសមិនត្រឹមត្រូវ (Invalid JSON)');
   }
@@ -446,7 +1007,12 @@ export function hydrateWorkspaceFromPaperFile(
 }
 
 export function triggerPaperFileDownload(content: string, filename: string): void {
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+  const lower = filename.toLowerCase();
+  const mimeType =
+    lower.endsWith('.html') || lower.endsWith('.htm')
+      ? 'text/html;charset=utf-8'
+      : 'application/json;charset=utf-8';
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
