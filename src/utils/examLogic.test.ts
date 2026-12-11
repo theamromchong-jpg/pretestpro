@@ -595,8 +595,13 @@ test('gradeLevel progress, filtering, unique sorting, and AI/Excel roundtrip wor
 });
 
 import {
+  canGoNextQuestion,
+  canGoPreviousQuestion,
   canModifyQuestionRecord,
+  countAnsweredInMcqMap,
   resolveCanonicalQuestion,
+  restoreMcqAnswersFromDraft,
+  stepQuestionIndex,
   updateQuestionInSessionList,
 } from './examLogic.ts';
 
@@ -660,4 +665,55 @@ test('live-session question edit helpers preserve shuffled option order and chec
     false
   );
 });
+
+test('practice session backward/forward navigation helpers clamp bounds and preserve MCQ answer maps', () => {
+  assert.equal(canGoPreviousQuestion(0), false);
+  assert.equal(canGoPreviousQuestion(1), true);
+  assert.equal(canGoPreviousQuestion(2, true), false);
+
+  assert.equal(canGoNextQuestion(0, 3), true);
+  assert.equal(canGoNextQuestion(2, 3), false);
+  assert.equal(canGoNextQuestion(0, 3, true), false);
+
+  assert.equal(stepQuestionIndex(0, 3, -1), 0);
+  assert.equal(stepQuestionIndex(2, 3, -1), 1);
+  assert.equal(stepQuestionIndex(1, 3, 1), 2);
+  assert.equal(stepQuestionIndex(2, 3, 1), 2);
+
+  const baseMcqs = SAMPLE_QUESTIONS.filter((q) => q.type === 'mcq');
+  const mcqSubset: Question[] = [
+    baseMcqs[0],
+    baseMcqs[1],
+    { ...baseMcqs[0], id: 'q_nav_3', question: '3 + 3 = ?' },
+  ];
+  const answers = { [mcqSubset[0].id]: 1, [mcqSubset[2].id]: 0 };
+  assert.equal(countAnsweredInMcqMap(mcqSubset, answers), 2);
+
+  const parsedMap = parseSavedSessionsMap(
+    JSON.stringify({
+      mcq: {
+        mode: 'mcq',
+        questionIds: mcqSubset.map((q) => q.id),
+        currentIndex: 1,
+        score: 20,
+        streak: 1,
+        selectedIdx: null,
+        answers,
+        remainingSeconds: 600,
+        savedAtMs: 123456,
+      },
+    })
+  );
+  assert.deepEqual(parsedMap.mcq?.answers, answers);
+  assert.deepEqual(restoreMcqAnswersFromDraft(parsedMap.mcq!), answers);
+
+  // Legacy draft fallback without answers map still restores current question selectedIdx
+  const legacyAnswers = restoreMcqAnswersFromDraft({
+    questionIds: mcqSubset.map((q) => q.id),
+    currentIndex: 1,
+    selectedIdx: 2,
+  });
+  assert.deepEqual(legacyAnswers, { [mcqSubset[1].id]: 2 });
+});
+
 

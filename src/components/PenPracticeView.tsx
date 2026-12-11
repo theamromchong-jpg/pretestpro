@@ -6,6 +6,7 @@ import {
   AlignLeft,
   AlignRight,
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   Bold,
   BookmarkCheck,
@@ -80,6 +81,7 @@ import {
   getUniqueSubjects,
   resolveCanonicalQuestion,
   resolveSavedQuestions,
+  stepQuestionIndex,
   updateQuestionInSessionList,
 } from '../utils/examLogic';
 import {
@@ -2886,9 +2888,43 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 tabular-nums">
                 លំហាត់ទី {currentIndex + 1} / {total}
               </span>
+              {total > 1 && (
+                <div className="inline-flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={pageLocked || currentIndex === 0}
+                    onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+                    aria-label="ថយក្រោយទៅលំហាត់មុន"
+                    title={
+                      pageLocked
+                        ? 'សូមដោះសោរទំព័រជាមុនសិន'
+                        : 'ថយក្រោយទៅលំហាត់មុន'
+                    }
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                    <span>ថយក្រោយ</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={pageLocked || currentIndex >= total - 1}
+                    onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, 1))}
+                    aria-label="ទៅលំហាត់បន្ទាប់"
+                    title={
+                      pageLocked
+                        ? 'សូមដោះសោរទំព័រជាមុនសិន'
+                        : 'ទៅលំហាត់បន្ទាប់'
+                    }
+                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                  >
+                    <span>បន្ទាប់</span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                  </button>
+                </div>
+              )}
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {currentQ.subject}
               </span>
@@ -4364,24 +4400,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <button
             type="button"
             disabled={pageLocked || currentIndex === 0}
-            onClick={() => switchQuestion(Math.max(0, currentIndex - 1))}
-            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 disabled:opacity-50 text-xs font-bold"
+            onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+            aria-label="ថយក្រោយទៅលំហាត់មុន"
+            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
           >
-            មុន
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+            <span>ថយក្រោយ</span>
           </button>
           <button
             type="button"
             disabled={pageLocked}
             onClick={() => {
               if (currentIndex < total - 1) {
-                switchQuestion(currentIndex + 1);
+                switchQuestion(stepQuestionIndex(currentIndex, total, 1));
               } else {
                 onNotify('អ្នកបានបញ្ចប់លំហាត់ទាំងអស់ហើយ!', 'success');
               }
             }}
-            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-50 text-white text-xs font-bold"
+            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
           >
-            បន្ទាប់
+            <span>បន្ទាប់</span>
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
           </button>
         </div>
       </div>

@@ -556,6 +556,42 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           </button>
         </div>
 
+        {/* Quick Question Jump Navigator */}
+        {examQuestions.length > 1 && (
+          <div className="bg-white dark:bg-slate-800 px-3.5 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 flex items-center gap-2 overflow-x-auto">
+            <span className="text-xs font-bold text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              សំណួរ៖
+            </span>
+            <div className="flex items-center gap-1.5">
+              {examQuestions.map((qItem, idx) => {
+                const rawAns = answers[qItem.id];
+                const isAnswered =
+                  typeof rawAns === 'number' ||
+                  (typeof rawAns === 'string' && rawAns.trim().length > 0);
+                return (
+                  <button
+                    key={qItem.id}
+                    type="button"
+                    onClick={() => {
+                      document
+                        .getElementById(`exam-question-${qItem.id}`)
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    aria-label={`ទៅសំណួរទី ${idx + 1}`}
+                    className={`min-w-[32px] h-8 px-2 rounded-lg text-xs font-bold tabular-nums transition shrink-0 ${
+                      isAnswered
+                        ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {idx + 1}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Questions List (Mixed MCQ + Essay) */}
         <div className="space-y-6">
           {examQuestions.map((q, index) => {
@@ -563,6 +599,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
               return (
                 <div
                   key={q.id}
+                  id={`exam-question-${q.id}`}
                   className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -626,6 +663,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             return (
               <div
                 key={q.id}
+                id={`exam-question-${q.id}`}
                 className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">

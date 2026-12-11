@@ -27,12 +27,15 @@ import {
   applySessionOptionOrders,
   buildSessionOptionOrders,
   clampMinutes,
+  countAnsweredInMcqMap,
   filterQuestions,
   formatClock,
   getUniqueGradeLevels,
   getUniqueSubjects,
   resolveCanonicalQuestion,
   resolveSavedQuestions,
+  restoreMcqAnswersFromDraft,
+  stepQuestionIndex,
   updateQuestionInSessionList,
 } from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
@@ -114,7 +117,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [streak, setStreak] = useState<number>(0);
   const [score, setScore] = useState<number>(0);
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
 
   const latestRef = useRef({
@@ -124,7 +127,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     currentIndex,
     streak,
     score,
-    selectedIdx,
+    selectedAnswers,
   });
   latestRef.current = {
     sessionQuestions,
@@ -133,7 +136,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     currentIndex,
     streak,
     score,
-    selectedIdx,
+    selectedAnswers,
   };
 
   const exitImmediately = useCallback(() => {
@@ -142,7 +145,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     setSessionQuestions(null);
     setSessionShuffled(false);
     setSessionOptionOrders({});
-    setSelectedIdx(null);
+    setSelectedAnswers({});
     setEditingQuestion(null);
   }, [onStopAndHideTimer, onClearOverride]);
 
@@ -156,13 +159,18 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
       buildDraft: (remainingSeconds: number) => {
         const cur = latestRef.current;
         if (!cur.sessionQuestions || cur.sessionQuestions.length === 0) return null;
+        const activeQ = cur.sessionQuestions[cur.currentIndex];
+        const curSelectedIdx = activeQ
+          ? (cur.selectedAnswers[activeQ.id] ?? null)
+          : null;
         return {
           mode: 'mcq',
           questionIds: cur.sessionQuestions.map((q) => q.id),
           currentIndex: cur.currentIndex,
           score: cur.score,
           streak: cur.streak,
-          selectedIdx: cur.selectedIdx,
+          selectedIdx: curSelectedIdx,
+          answers: { ...cur.selectedAnswers },
           shuffleOptions: cur.sessionShuffled,
           optionOrders: cur.sessionShuffled ? cur.sessionOptionOrders : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
@@ -202,7 +210,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     setCurrentIndex(0);
     setStreak(0);
     setScore(0);
-    setSelectedIdx(null);
+    setSelectedAnswers({});
     onStartTimer(mins, 'ហ្វឹកហាត់ MCQ');
   }, [overrideSession]);
 
@@ -245,7 +253,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     setCurrentIndex(0);
     setStreak(0);
     setScore(0);
-    setSelectedIdx(null);
+    setSelectedAnswers({});
     onStartTimer(mins, 'ហ្វឹកហាត់ MCQ');
   };
 
@@ -272,7 +280,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     setCurrentIndex(safeIdx);
     setStreak(savedDraft.streak);
     setScore(savedDraft.score);
-    setSelectedIdx(savedDraft.selectedIdx);
+    setSelectedAnswers(restoreMcqAnswersFromDraft(savedDraft));
     onStartTimer(mins, 'ហ្វឹកហាត់ MCQ', secs);
   };
 
@@ -281,11 +289,15 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   };
 
   const handleSelectOption = (idx: number) => {
-    if (!sessionQuestions || selectedIdx !== null) return;
+    if (!sessionQuestions) return;
     const currentQ = sessionQuestions[currentIndex];
+    if (!currentQ || selectedAnswers[currentQ.id] !== undefined) return;
     const isCorrect = idx === currentQ.correctIndex;
 
-    setSelectedIdx(idx);
+    setSelectedAnswers((prev) => ({
+      ...prev,
+      [currentQ.id]: idx,
+    }));
     onRecordAnswer(currentQ.id, isCorrect);
 
     if (isCorrect) {
@@ -298,11 +310,16 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
     }
   };
 
+  const handlePrevious = useCallback(() => {
+    setCurrentIndex((prev) =>
+      stepQuestionIndex(prev, sessionQuestions?.length ?? 0, -1)
+    );
+  }, [sessionQuestions?.length]);
+
   const handleNext = () => {
     if (!sessionQuestions) return;
     if (currentIndex < sessionQuestions.length - 1) {
       setCurrentIndex((prev) => prev + 1);
-      setSelectedIdx(null);
     } else {
       onStopAndHideTimer();
       onClearSavedDraft();
@@ -310,6 +327,27 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
       onFinishModal(score, sessionQuestions.length, exitImmediately);
     }
   };
+
+  useEffect(() => {
+    if (!sessionQuestions || editingQuestion) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft' && currentIndex > 0) {
+        e.preventDefault();
+        handlePrevious();
+      } else if (
+        e.key === 'ArrowRight' &&
+        currentIndex < sessionQuestions.length - 1
+      ) {
+        e.preventDefault();
+        setCurrentIndex((prev) => prev + 1);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [sessionQuestions, editingQuestion, currentIndex, handlePrevious]);
 
   if (!sessionQuestions) {
     const resolvedDraftQuestions = savedDraft
@@ -581,8 +619,10 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   const total = sessionQuestions.length;
   const catName =
     categories.find((c) => c.id === currentQ.categoryId)?.name || 'ទូទៅ';
+  const selectedIdx = selectedAnswers[currentQ.id] ?? null;
   const hasAnswered = selectedIdx !== null;
   const isCorrect = hasAnswered && selectedIdx === currentQ.correctIndex;
+  const answeredCount = countAnsweredInMcqMap(sessionQuestions, selectedAnswers);
 
   const handleOpenEditCurrent = () => {
     const canonical = resolveCanonicalQuestion(currentQ, questions);
@@ -599,39 +639,86 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   return (
     <div className="max-w-3xl mx-auto space-y-4">
       {/* Top Progress & Streak Bar */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={handleExit}
-            title="ចាកចេញ"
-            aria-label="ត្រឡប់ទៅផ្ទាំងកំណត់"
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-600 dark:text-slate-300"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div>
-            <span className="font-bold text-sm">
-              សំណួរទី {currentIndex + 1} / {total}
-            </span>
-            <div className="w-32 sm:w-48 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden mt-1">
-              <div
-                className="h-full bg-blue-600 transition-all duration-300"
-                style={{ width: `${((currentIndex + 1) / total) * 100}%` }}
-              />
+      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleExit}
+              title="ចាកចេញ"
+              aria-label="ត្រឡប់ទៅផ្ទាំងកំណត់"
+              className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>ចាកចេញ</span>
+            </button>
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold tabular-nums">
+                <span>
+                  សំណួរទី {currentIndex + 1} / {total}
+                </span>
+                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">
+                  ·
+                </span>
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  បានឆ្លើយ {answeredCount}/{total}
+                </span>
+              </div>
+              <div className="w-32 sm:w-48 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden mt-1">
+                <div
+                  className="h-full bg-blue-600 transition-all duration-300"
+                  style={{ width: `${((currentIndex + 1) / total) * 100}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-sm font-bold flex items-center gap-1.5 tabular-nums">
+              <Flame className="w-4 h-4 fill-current" />
+              <span>Streak: {streak}</span>
+            </div>
+            <div className="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm font-bold tabular-nums">
+              ពិន្ទុ: {score}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="px-3 py-1.5 rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 text-sm font-bold flex items-center gap-1.5 tabular-nums">
-            <Flame className="w-4 h-4 fill-current" />
-            <span>Streak: {streak}</span>
+        {total > 1 && (
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-0.5"
+            aria-label="ជ្រើសរើសលេខសំណួរ"
+          >
+            {sessionQuestions.map((qItem, idx) => {
+              const ans = selectedAnswers[qItem.id];
+              const isCurrent = idx === currentIndex;
+              const isItemAnswered = typeof ans === 'number';
+              const isItemCorrect = isItemAnswered && ans === qItem.correctIndex;
+              let btnClass =
+                'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-700/70 dark:text-slate-300 dark:hover:bg-slate-700';
+              if (isCurrent) {
+                btnClass =
+                  'bg-blue-600 text-white shadow-sm ring-2 ring-blue-300 dark:ring-blue-500/50';
+              } else if (isItemAnswered) {
+                btnClass = isItemCorrect
+                  ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300'
+                  : 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/40 dark:text-rose-300';
+              }
+              return (
+                <button
+                  key={qItem.id}
+                  type="button"
+                  onClick={() => setCurrentIndex(idx)}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  aria-label={`សំណួរទី ${idx + 1}`}
+                  className={`min-w-[34px] h-8 px-2 rounded-lg text-xs font-bold tabular-nums transition shrink-0 ${btnClass}`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm font-bold tabular-nums">
-            ពិន្ទុ: {score}
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Question Card */}
@@ -747,28 +834,63 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           </div>
         )}
 
-        {/* Next Button */}
-        {hasAnswered && (
-          <div className="mt-6 flex justify-end">
-            <button
-              type="button"
-              onClick={handleNext}
-              className="px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow transition flex items-center gap-2"
-            >
-              {currentIndex < total - 1 ? (
-                <>
-                  <span>សំណួរបន្ទាប់</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              ) : (
-                <>
-                  <span>បញ្ចប់ការហ្វឹកហាត់</span>
-                  <Check className="w-4 h-4" />
-                </>
-              )}
-            </button>
+        {/* Persistent Back / Next Navigation Bar */}
+        <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-700/70 flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            disabled={currentIndex === 0}
+            onClick={handlePrevious}
+            aria-label="ថយក្រោយទៅសំណួរមុន"
+            className="px-4 py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-100 text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span>ថយក្រោយ</span>
+          </button>
+
+          <div className="flex items-center gap-2 ml-auto">
+            {hasAnswered ? (
+              <button
+                type="button"
+                onClick={handleNext}
+                className={`px-5 py-2.5 sm:py-3 rounded-xl text-white text-xs sm:text-sm font-bold shadow transition inline-flex items-center gap-2 whitespace-nowrap shrink-0 ${
+                  currentIndex < total - 1
+                    ? 'bg-blue-600 hover:bg-blue-700'
+                    : 'bg-emerald-600 hover:bg-emerald-700'
+                }`}
+              >
+                {currentIndex < total - 1 ? (
+                  <>
+                    <span>សំណួរបន្ទាប់</span>
+                    <ArrowRight className="w-4 h-4 shrink-0" />
+                  </>
+                ) : (
+                  <>
+                    <span>បញ្ចប់ការហ្វឹកហាត់</span>
+                    <Check className="w-4 h-4 shrink-0" />
+                  </>
+                )}
+              </button>
+            ) : currentIndex < total - 1 ? (
+              <button
+                type="button"
+                onClick={handleNext}
+                className="px-4 py-2.5 sm:py-3 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <span>រំលងទៅមុខ</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            ) : answeredCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleNext}
+                className="px-4 py-2.5 sm:py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow transition inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <span>បញ្ចប់ការហ្វឹកហាត់</span>
+                <Check className="w-4 h-4 shrink-0" />
+              </button>
+            ) : null}
           </div>
-        )}
+        </div>
       </div>
 
       <EditQuestionModal

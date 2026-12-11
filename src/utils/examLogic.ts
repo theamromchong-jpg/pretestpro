@@ -231,6 +231,18 @@ function sanitizeOptionOrders(raw: unknown): Record<string, number[]> | undefine
   return hasAny ? result : undefined;
 }
 
+function sanitizeNumericAnswers(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, number> = {};
+  let hasAny = false;
+  for (const [qId, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) continue;
+    out[qId] = val;
+    hasAny = true;
+  }
+  return hasAny ? out : undefined;
+}
+
 export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
   if (!raw) return {};
   try {
@@ -246,6 +258,7 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       mcqRaw.questionIds.length > 0
     ) {
       const optionOrders = sanitizeOptionOrders(mcqRaw.optionOrders);
+      const parsedAnswers = sanitizeNumericAnswers(mcqRaw.answers);
       out.mcq = {
         mode: 'mcq',
         questionIds: mcqRaw.questionIds.map((id) => String(id)),
@@ -254,6 +267,7 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
         streak: Math.max(0, Math.floor(Number(mcqRaw.streak) || 0)),
         selectedIdx:
           typeof mcqRaw.selectedIdx === 'number' ? mcqRaw.selectedIdx : null,
+        ...(parsedAnswers ? { answers: parsedAnswers } : {}),
         ...(typeof mcqRaw.shuffleOptions === 'boolean'
           ? { shuffleOptions: mcqRaw.shuffleOptions }
           : {}),
@@ -623,6 +637,58 @@ export function canModifyQuestionRecord(
   if (context.isAdmin) return true;
   if (!context.hasBankAccess) return false;
   return !question.createdBy || question.createdBy === context.uid;
+}
+
+export function stepQuestionIndex(
+  currentIndex: number,
+  total: number,
+  delta: -1 | 1
+): number {
+  if (total <= 0) return 0;
+  return Math.max(0, Math.min(total - 1, currentIndex + delta));
+}
+
+export function canGoPreviousQuestion(
+  currentIndex: number,
+  pageLocked = false
+): boolean {
+  return !pageLocked && currentIndex > 0;
+}
+
+export function canGoNextQuestion(
+  currentIndex: number,
+  total: number,
+  pageLocked = false
+): boolean {
+  return !pageLocked && total > 0 && currentIndex < total - 1;
+}
+
+export function countAnsweredInMcqMap(
+  questions: Question[],
+  answers: Record<string, number>
+): number {
+  let count = 0;
+  for (const q of questions) {
+    if (typeof answers[q.id] === 'number') {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function restoreMcqAnswersFromDraft(
+  draft: Pick<SavedMcqSession, 'questionIds' | 'currentIndex' | 'selectedIdx' | 'answers'>
+): Record<string, number> {
+  if (draft.answers && Object.keys(draft.answers).length > 0) {
+    return { ...draft.answers };
+  }
+  if (typeof draft.selectedIdx === 'number') {
+    const qId = draft.questionIds[draft.currentIndex];
+    if (qId) {
+      return { [qId]: draft.selectedIdx };
+    }
+  }
+  return {};
 }
 
 export function mergeShuffledMistakeOrder(

@@ -250,6 +250,7 @@ export interface SavedMcqSession {
   score: number;
   streak: number;
   selectedIdx: number | null;
+  answers?: Record<string, number>;
   shuffleOptions?: boolean;
   optionOrders?: Record<string, number[]>;
   remainingSeconds: number;
