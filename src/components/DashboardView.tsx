@@ -11,6 +11,7 @@ import {
   Layers,
   PenTool,
   Play,
+  Printer,
   RefreshCw,
   Sparkles,
   Target,
@@ -40,6 +41,7 @@ interface DashboardViewProps {
   stats: ExamStats;
   onNavigate: (tab: TabId, bankSubTab?: BankSubTabId) => void;
   onExportExcel: () => void;
+  onOpenPdfBookStudio: () => void;
 }
 
 const PROGRESS_TABS: { id: DashboardProgressTab; label: string }[] = [
@@ -56,6 +58,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   stats,
   onNavigate,
   onExportExcel,
+  onOpenPdfBookStudio,
 }) => {
   const [progressTab, setProgressTab] = useState<DashboardProgressTab>('overall');
 
@@ -427,6 +430,24 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>មុខងាររហ័ស</span>
             </h3>
             <div className="space-y-3">
+              <button
+                type="button"
+                onClick={onOpenPdfBookStudio}
+                className="w-full p-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800 flex items-center gap-3 text-left transition"
+              >
+                <div className="p-2 rounded-lg bg-blue-600 text-white shrink-0">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="font-semibold text-sm text-blue-900 dark:text-blue-100">
+                    បង្កើតសៀវភៅ & ក្រដាសប្រឡង PDF
+                  </div>
+                  <div className="text-xs text-blue-700/80 dark:text-blue-300/80">
+                    រចនាក្រប ក្បាលវិញ្ញាសា ចម្លើយស្រាប់ ឬអត្រាកំណែទំព័រចុងក្រោយ
+                  </div>
+                </div>
+              </button>
+
               <button
                 type="button"
                 onClick={() => onNavigate('pen')}

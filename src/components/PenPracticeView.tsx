@@ -38,6 +38,7 @@ import {
   Play,
   Plus,
   Presentation,
+  Printer,
   RotateCcw,
   Ruler,
   Spline,
@@ -150,6 +151,7 @@ import {
   shiftPageWordDocsOnDelete,
   wordBlocksHaveContent,
 } from '../utils/wordDocument';
+import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 export interface ActivePenSessionHandle {
   mode: SessionMode;
@@ -171,6 +173,7 @@ interface PenPracticeViewProps {
   onStopAndHideTimer: () => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
+  onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
 }
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
@@ -317,6 +320,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   onStopAndHideTimer,
   onPlaySound,
   onNotify,
+  onOpenPdfBookStudio,
 }) => {
   // Setup state
   const [subject, setSubject] = useState<string>('all');
@@ -2745,6 +2749,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <Edit3 className="w-5 h-5" />
             <span>បើកក្តារសរសេរលំហាត់</span>
           </button>
+
+          {onOpenPdfBookStudio && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenPdfBookStudio({
+                  layoutMode: 'exam-paper',
+                  questionType: 'essay',
+                  subjectFilter: subject,
+                  gradeFilter: gradeLevel,
+                  categoryFilter: categoryId,
+                  selectionMode: selectionMode === 'manual' ? 'manual' : 'filter',
+                  selectedIds: selectionMode === 'manual' ? selectedQuestionIds : [],
+                })
+              }
+              className="sm:w-auto px-4 py-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-200 border border-blue-200 dark:border-blue-800 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>សៀវភៅ / ក្រដាសប្រឡង PDF</span>
+            </button>
+          )}
 
           <button
             type="button"

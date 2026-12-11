@@ -13,11 +13,14 @@ import {
   DownloadCloud,
   Edit2,
   FileSpreadsheet,
+  FileText,
   FolderOpen,
   LayoutList,
   Lock,
   LogIn,
+  Paperclip,
   Plus,
+  Printer,
   Search,
   Send,
   ShieldCheck,
@@ -42,6 +45,8 @@ import type {
   UserRole,
 } from '../types/exam';
 import {
+  type AIDocumentStrategy,
+  type AIPromptQuestionMode,
   NO_LESSON_FILTER_KEY,
   buildAIPrompt,
   filterCandidateQuestionsForCategory,
@@ -56,9 +61,11 @@ import {
   sortQuestions,
   validateQuestionInput,
 } from '../utils/examLogic';
+import { extractTextFromDocumentFile } from '../utils/documentTextExtractor';
 import { EditQuestionModal } from './EditQuestionModal';
 import { GradeLevelField } from './GradeLevelField';
 import { QuestionExcelGrid } from './QuestionExcelGrid';
+import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 interface QuestionBankViewProps {
   subTab: BankSubTabId;
@@ -91,6 +98,7 @@ interface QuestionBankViewProps {
     targetCategoryId: string
   ) => void;
   onExportExcel: () => void;
+  onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
   onRequestConfirm: (
     title: string,
     description: string,
@@ -126,6 +134,7 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   onMoveQuestionsToSubject,
   onAssignQuestionsToCategory,
   onExportExcel,
+  onOpenPdfBookStudio,
   onRequestConfirm,
   onNotify,
 }) => {
@@ -158,9 +167,17 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
   const [aiGradeLevel, setAiGradeLevel] = useState('');
   const [aiCategoryId, setAiCategoryId] = useState(categories[0]?.id || 'cat_1');
   const [aiTopic, setAiTopic] = useState('លីមីត និងដេរីវេ');
-  const [aiQtype, setAiQtype] = useState<QuestionType>('mcq');
+  const [aiQtype, setAiQtype] = useState<AIPromptQuestionMode>('mcq');
   const [aiCount, setAiCount] = useState<string>('5');
+  const [aiIncludeDocument, setAiIncludeDocument] = useState<boolean>(false);
+  const [aiDocumentAllQuestions, setAiDocumentAllQuestions] = useState<boolean>(true);
+  const [aiDocumentStrategy, setAiDocumentStrategy] =
+    useState<AIDocumentStrategy>('extract-all');
+  const [aiDocumentName, setAiDocumentName] = useState<string>('');
+  const [aiDocumentContent, setAiDocumentContent] = useState<string>('');
+  const [aiDocExtracting, setAiDocExtracting] = useState<boolean>(false);
   const [aiJsonInput, setAiJsonInput] = useState('');
+  const aiDocInputRef = useRef<HTMLInputElement | null>(null);
 
   // Sub-tab 3: Manual Add Question
   const [manType, setManType] = useState<QuestionType>('mcq');
@@ -192,6 +209,27 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
 
   // Sub-tab 5: Excel file input ref
   const excelInputRef = useRef<HTMLInputElement | null>(null);
+
+  const filteredQuestions = useMemo(() => {
+    const filtered = questions.filter((q) => {
+      if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
+      if (gradeFilter !== 'all' && (q.gradeLevel || '').trim() !== gradeFilter) return false;
+      if (typeFilter !== 'all' && q.type !== typeFilter) return false;
+      if (searchQuery.trim()) {
+        const needle = searchQuery.trim().toLowerCase();
+        if (
+          !q.question.toLowerCase().includes(needle) &&
+          !q.subject.toLowerCase().includes(needle) &&
+          !(q.gradeLevel || '').toLowerCase().includes(needle) &&
+          !(q.lesson || '').toLowerCase().includes(needle)
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+    return sortQuestions(filtered, sortBy);
+  }, [questions, subjectFilter, gradeFilter, typeFilter, searchQuery, sortBy]);
 
   const isAdmin = userProfile?.role === 'admin';
   const hasBankAccess =
@@ -372,27 +410,6 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
     });
   };
 
-  const filteredQuestions = useMemo(() => {
-    const filtered = questions.filter((q) => {
-      if (subjectFilter !== 'all' && q.subject !== subjectFilter) return false;
-      if (gradeFilter !== 'all' && (q.gradeLevel || '').trim() !== gradeFilter) return false;
-      if (typeFilter !== 'all' && q.type !== typeFilter) return false;
-      if (searchQuery.trim()) {
-        const needle = searchQuery.trim().toLowerCase();
-        if (
-          !q.question.toLowerCase().includes(needle) &&
-          !q.subject.toLowerCase().includes(needle) &&
-          !(q.gradeLevel || '').toLowerCase().includes(needle) &&
-          !(q.lesson || '').toLowerCase().includes(needle)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-    return sortQuestions(filtered, sortBy);
-  }, [questions, subjectFilter, gradeFilter, typeFilter, searchQuery, sortBy]);
-
   const filteredUsers = adminUsers.filter((u) => {
     if (approvalFilter !== 'all' && u.accessStatus !== approvalFilter) return false;
     if (userSearch.trim()) {
@@ -413,7 +430,41 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
     gradeLevel: aiGradeLevel,
     count: parseInt(aiCount, 10) || 5,
     qtype: aiQtype,
+    includeDocument: aiIncludeDocument,
+    documentAllQuestions: aiDocumentAllQuestions,
+    documentStrategy: aiDocumentStrategy,
+    documentName: aiDocumentName,
+    documentContent: aiDocumentContent,
   });
+
+  const handleSelectAiDocumentFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAiDocExtracting(true);
+    try {
+      const result = await extractTextFromDocumentFile(file);
+      setAiDocumentName(result.fileName);
+      setAiIncludeDocument(true);
+      if (result.extracted && result.text) {
+        setAiDocumentContent(result.text);
+        onNotify(
+          `បានដកស្រង់អត្ថបទពី "${result.fileName}" ចូលក្នុង Prompt រួចរាល់!`,
+          'success'
+        );
+      } else {
+        setAiDocumentContent('');
+        onNotify(
+          `បានភ្ជាប់ឈ្មោះឯកសារ "${result.fileName}"។ ពេលបិទភ្ជាប់ Prompt ក្នុង Gemini/ChatGPT សូមភ្ជាប់ឯកសារនេះទៅជាមួយផង។`,
+          'info'
+        );
+      }
+    } catch {
+      onNotify('មិនអាចអានឯកសារនេះបានទេ សូមសាកល្បងម្តងទៀត ឬបិទភ្ជាប់អត្ថបទដោយផ្ទាល់។', 'warning');
+    } finally {
+      setAiDocExtracting(false);
+      if (aiDocInputRef.current) aiDocInputRef.current.value = '';
+    }
+  };
 
   const handleCopyPrompt = async () => {
     try {
@@ -683,17 +734,37 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
           )}
         </div>
 
-        {isAdmin && (
-          <button
-            type="button"
-            onClick={onSeedCloudDefaults}
-            title="បញ្ចូលសំណួរគំរូ និងវិញ្ញាសាដំបូងទៅកាន់ Cloud Firestore"
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenPdfBookStudio && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenPdfBookStudio({
+                  layoutMode: 'book',
+                  questionType: typeFilter === 'all' ? 'all' : typeFilter,
+                  subjectFilter,
+                  gradeFilter,
+                })
+              }
+              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm flex items-center gap-1.5 transition whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>បង្កើតសៀវភៅ / វិញ្ញាសា PDF</span>
+            </button>
+          )}
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onSeedCloudDefaults}
+              title="បញ្ចូលសំណួរគំរូ និងវិញ្ញាសាដំបូងទៅកាន់ Cloud Firestore"
             className="w-full sm:w-auto px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 text-slate-700 dark:text-slate-200"
           >
             <CloudUpload className="w-4 h-4 text-blue-600 shrink-0" />
             <span>Sync សំណួរគំរូទៅ Cloud</span>
           </button>
-        )}
+          )}
+        </div>
       </div>
 
       {/* SUB-TAB 1: QUESTION LIST (with Sort, Excel Grid, Edit & Delete) */}
@@ -1089,6 +1160,146 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
               <h3>បង្កើតគំរូពាក្យបញ្ជាសម្រាប់ AI (Gemini / ChatGPT)</h3>
             </div>
 
+            {/* Toggle: Topic-only vs Document-based Prompt */}
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                ប្រភពខ្លឹមសារសម្រាប់ AI៖
+              </span>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-700/70">
+                <button
+                  type="button"
+                  onClick={() => setAiIncludeDocument(false)}
+                  aria-pressed={!aiIncludeDocument}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                    !aiIncludeDocument
+                      ? 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <span>គ្មានឯកសារ (តាមប្រធានបទ)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiIncludeDocument(true)}
+                  aria-pressed={aiIncludeDocument}
+                  className={`py-2 px-2.5 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 ${
+                    aiIncludeDocument
+                      ? 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-300 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0" />
+                  <span>មានបញ្ចូលឯកសារ</span>
+                </button>
+              </div>
+            </div>
+
+            {aiIncludeDocument && (
+              <div className="p-3.5 rounded-2xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/70 space-y-3">
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-blue-900 dark:text-blue-200">
+                    វិធីបង្កើតសំណួរ & ចម្លើយពីឯកសារ៖
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAiDocumentStrategy('extract-all')}
+                      className={`py-2 px-2.5 rounded-lg border text-xs font-semibold text-left transition ${
+                        aiDocumentStrategy === 'extract-all'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      ដកស្រង់ & បង្កើតតាមឯកសារទាំងអស់
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAiDocumentStrategy('generate-from-doc')}
+                      className={`py-2 px-2.5 rounded-lg border text-xs font-semibold text-left transition ${
+                        aiDocumentStrategy === 'generate-from-doc'
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      បង្កើតសំណួរថ្មីពីមេរៀនក្នុងឯកសារ
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={aiDocInputRef}
+                    type="file"
+                    accept=".txt,.md,.csv,.json,.html,.htm,.docx,.pdf,.png,.jpg,.jpeg,.webp,text/*,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*"
+                    className="hidden"
+                    onChange={handleSelectAiDocumentFile}
+                  />
+                  <button
+                    type="button"
+                    disabled={aiDocExtracting}
+                    onClick={() => aiDocInputRef.current?.click()}
+                    className="px-3 py-2 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-blue-300 dark:border-blue-700 text-xs font-bold text-blue-700 dark:text-blue-300 flex items-center gap-1.5 transition"
+                  >
+                    <Paperclip className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {aiDocExtracting
+                        ? 'កំពុងអានឯកសារ...'
+                        : 'បញ្ចូលឯកសារ (.docx, .txt, .pdf, រូបភាព)'}
+                    </span>
+                  </button>
+
+                  {(aiDocumentName || aiDocumentContent) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiDocumentName('');
+                        setAiDocumentContent('');
+                      }}
+                      className="px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+                    >
+                      សម្អាតឯកសារ
+                    </button>
+                  )}
+                </div>
+
+                {aiDocumentName && (
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    ឯកសារ៖ <b>{aiDocumentName}</b>{' '}
+                    {aiDocumentContent
+                      ? `(បានអានអត្ថបទ ${aiDocumentContent.length} តួអក្សរ ចូលក្នុង Prompt)`
+                      : '— សូមភ្ជាប់ឯកសារនេះក្នុង Gemini/ChatGPT ពេលបិទភ្ជាប់ Prompt'}
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="ai-doc-content"
+                    className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1"
+                  >
+                    ខ្លឹមសារឯកសារ (បិទភ្ជាប់អត្ថបទដោយផ្ទាល់ ឬទុកទទេបើភ្ជាប់ PDF/រូបភាពក្នុង Gemini/ChatGPT)៖
+                  </label>
+                  <textarea
+                    id="ai-doc-content"
+                    rows={3}
+                    value={aiDocumentContent}
+                    onChange={(e) => setAiDocumentContent(e.target.value)}
+                    placeholder="ចម្លងខ្លឹមសារមេរៀន ឬសំណួរពីឯកសារមកបិទភ្ជាប់ទីនេះ..."
+                    className="w-full p-2.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={aiDocumentAllQuestions}
+                    onChange={(e) => setAiDocumentAllQuestions(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>យកគ្រប់សំណួរ & ចម្លើយទាំងអស់ក្នុងឯកសារ (មិនកំណត់ត្រឹមចំនួនខាងក្រោម)</span>
+                </label>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="ai-subject" className="block text-xs font-semibold mb-1">
@@ -1146,11 +1357,12 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                   <select
                     id="ai-qtype"
                     value={aiQtype}
-                    onChange={(e) => setAiQtype(e.target.value as QuestionType)}
+                    onChange={(e) => setAiQtype(e.target.value as AIPromptQuestionMode)}
                     className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
                   >
                     <option value="mcq">ពហុជ្រើសរើស</option>
                     <option value="essay">សំណួរសរសេរ</option>
+                    <option value="both">ទាំងពីរ (ពហុជ្រើស + សរសេរ)</option>
                   </select>
                 </div>
                 <div>
@@ -1161,10 +1373,14 @@ export const QuestionBankView: React.FC<QuestionBankViewProps> = ({
                     id="ai-count"
                     type="number"
                     min={1}
-                    max={30}
-                    value={aiCount}
+                    max={100}
+                    disabled={aiIncludeDocument && aiDocumentAllQuestions}
+                    value={aiIncludeDocument && aiDocumentAllQuestions ? '' : aiCount}
+                    placeholder={
+                      aiIncludeDocument && aiDocumentAllQuestions ? 'ទាំងអស់តាមឯកសារ' : '5'
+                    }
                     onChange={(e) => setAiCount(e.target.value)}
-                    className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                    className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none disabled:opacity-60"
                   />
                 </div>
               </div>

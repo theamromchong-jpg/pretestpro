@@ -72,6 +72,10 @@ import { TimedExamView, type ActiveExamSessionHandle } from './components/TimedE
 import { MistakesView } from './components/MistakesView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuestionBankView } from './components/QuestionBankView';
+import {
+  PdfBookStudioModal,
+  type PdfBookInitialPreset,
+} from './components/PdfBookStudioModal';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
 
@@ -204,6 +208,10 @@ export default function App() {
     mode: SessionMode | null;
     targetTab: TabId | null;
   }>({ open: false, mode: null, targetTab: null });
+  const [pdfStudioState, setPdfStudioState] = useState<{
+    open: boolean;
+    preset: PdfBookInitialPreset | null;
+  }>({ open: false, preset: null });
 
   const activeSessionRef = useRef<ActiveSessionHandle | null>(null);
   const timerSecondsLeftRef = useRef<number>(900);
@@ -469,6 +477,14 @@ export default function App() {
       playSoundEffect(effect, appData.settings.soundEnabled);
     },
     [appData.settings.soundEnabled]
+  );
+
+  const openPdfBookStudio = useCallback(
+    (preset?: PdfBookInitialPreset) => {
+      playSound('click');
+      setPdfStudioState({ open: true, preset: preset ?? null });
+    },
+    [playSound]
   );
 
   const requestConfirm = useCallback(
@@ -834,6 +850,7 @@ export default function App() {
               setActiveTab(tab);
             }}
             onExportExcel={handleExportExcel}
+            onOpenPdfBookStudio={() => openPdfBookStudio()}
           />
         )}
 
@@ -854,6 +871,7 @@ export default function App() {
             onStopAndHideTimer={handleStopAndHideTimer}
             onPlaySound={playSound}
             onNotify={notify}
+            onOpenPdfBookStudio={openPdfBookStudio}
             onFinishModal={(finalScore, total, onConfirm) =>
               requestConfirm(
                 'បញ្ចប់ការហ្វឹកហាត់ MCQ!',
@@ -884,6 +902,7 @@ export default function App() {
             onStopAndHideTimer={handleStopAndHideTimer}
             onPlaySound={playSound}
             onNotify={notify}
+            onOpenPdfBookStudio={openPdfBookStudio}
           />
         )}
 
@@ -906,6 +925,7 @@ export default function App() {
             }
             onPlaySound={playSound}
             onNotify={notify}
+            onOpenPdfBookStudio={openPdfBookStudio}
           />
         )}
 
@@ -1312,6 +1332,7 @@ export default function App() {
               }
             }}
             onExportExcel={handleExportExcel}
+            onOpenPdfBookStudio={openPdfBookStudio}
             onRequestConfirm={requestConfirm}
             onNotify={notify}
           />
@@ -1333,6 +1354,15 @@ export default function App() {
       <FloatingCalculator
         open={calcOpen}
         onClose={() => setCalcOpen(false)}
+      />
+
+      <PdfBookStudioModal
+        open={pdfStudioState.open}
+        onClose={() => setPdfStudioState({ open: false, preset: null })}
+        questions={appData.questions}
+        categories={appData.categories}
+        initialPreset={pdfStudioState.preset}
+        onNotify={notify}
       />
 
       <ExitSessionModal

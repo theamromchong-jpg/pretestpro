@@ -9,6 +9,7 @@ import {
   Flame,
   ListOrdered,
   Play,
+  Printer,
   Shuffle,
   Trash2,
   XCircle,
@@ -36,6 +37,7 @@ import {
   QuestionPickerPanel,
   type QuestionSelectionMode,
 } from './QuestionPickerPanel';
+import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 export interface ActiveMcqSessionHandle {
   mode: SessionMode;
@@ -62,6 +64,7 @@ interface McqPracticeViewProps {
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
   onFinishModal: (score: number, total: number, onConfirm: () => void) => void;
+  onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
 }
 
 const KHMER_LABELS = ['ក', 'ខ', 'គ', 'ឃ', 'ង'];
@@ -81,6 +84,7 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
   onPlaySound,
   onNotify,
   onFinishModal,
+  onOpenPdfBookStudio,
 }) => {
   // Setup filters
   const [subject, setSubject] = useState<string>('all');
@@ -528,14 +532,37 @@ export const McqPracticeView: React.FC<McqPracticeViewProps> = ({
           accentColor="blue"
         />
 
-        <button
-          type="button"
-          onClick={handleStart}
-          className="w-full py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
-        >
-          <Play className="w-5 h-5 fill-current" />
-          <span>ចាប់ផ្តើមហ្វឹកហាត់ឥឡូវនេះ</span>
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <button
+            type="button"
+            onClick={handleStart}
+            className="flex-1 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+          >
+            <Play className="w-5 h-5 fill-current" />
+            <span>ចាប់ផ្តើមហ្វឹកហាត់ឥឡូវនេះ</span>
+          </button>
+
+          {onOpenPdfBookStudio && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenPdfBookStudio({
+                  layoutMode: 'exam-paper',
+                  questionType: 'mcq',
+                  subjectFilter: subject,
+                  gradeFilter: gradeLevel,
+                  categoryFilter: categoryId,
+                  selectionMode: selectionMode === 'manual' ? 'manual' : 'filter',
+                  selectedIds: selectionMode === 'manual' ? selectedIds : [],
+                })
+              }
+              className="sm:w-auto px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
+            >
+              <Printer className="w-4 h-4 shrink-0" />
+              <span>ទាញយកសៀវភៅ / វិញ្ញាសា PDF</span>
+            </button>
+          )}
+        </div>
       </div>
     );
   }

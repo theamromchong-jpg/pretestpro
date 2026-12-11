@@ -7,6 +7,7 @@ import {
   FileClock,
   ListOrdered,
   Play,
+  Printer,
   Send,
   ShieldCheck,
   Shuffle,
@@ -40,6 +41,7 @@ import {
   QuestionPickerPanel,
   type QuestionSelectionMode,
 } from './QuestionPickerPanel';
+import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 export interface ActiveExamSessionHandle {
   mode: SessionMode;
@@ -66,6 +68,7 @@ interface TimedExamViewProps {
   ) => void;
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
+  onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
 }
 
 const KHMER_LABELS = ['ក', 'ខ', 'គ', 'ឃ'];
@@ -84,6 +87,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   onRequestConfirm,
   onPlaySound,
   onNotify,
+  onOpenPdfBookStudio,
 }) => {
   // Setup state
   const [categoryId, setCategoryId] = useState<string>('all');
@@ -811,14 +815,37 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
         accentColor="indigo"
       />
 
-      <button
-        type="button"
-        onClick={handleStartExam}
-        className="w-full py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
-      >
-        <ShieldCheck className="w-5 h-5" />
-        <span>ចាប់ផ្តើមប្រឡងឥឡូវនេះ</span>
-      </button>
+      <div className="flex flex-col sm:flex-row gap-2.5">
+        <button
+          type="button"
+          onClick={handleStartExam}
+          className="flex-1 py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+        >
+          <ShieldCheck className="w-5 h-5" />
+          <span>ចាប់ផ្តើមប្រឡងឥឡូវនេះ</span>
+        </button>
+
+        {onOpenPdfBookStudio && (
+          <button
+            type="button"
+            onClick={() =>
+              onOpenPdfBookStudio({
+                layoutMode: 'exam-paper',
+                questionType: qtype === 'mixed' ? 'all' : qtype,
+                subjectFilter: subject,
+                gradeFilter: gradeLevel,
+                categoryFilter: categoryId,
+                selectionMode: selectionMode === 'manual' ? 'manual' : 'filter',
+                selectedIds: selectionMode === 'manual' ? selectedIds : [],
+              })
+            }
+            className="sm:w-auto px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
+          >
+            <Printer className="w-4 h-4 shrink-0" />
+            <span>បង្កើតក្រដាសប្រឡង PDF</span>
+          </button>
+        )}
+      </div>
     </div>
   );
 };

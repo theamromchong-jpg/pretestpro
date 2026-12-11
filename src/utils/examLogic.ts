@@ -825,12 +825,20 @@ export function validateQuestionInput(draft: QuestionFormDraft): string | null {
   return null;
 }
 
+export type AIPromptQuestionMode = QuestionType | 'both';
+export type AIDocumentStrategy = 'extract-all' | 'generate-from-doc';
+
 export interface AIPromptConfig {
   subject: string;
   topic: string;
   gradeLevel?: string;
   count: number;
-  qtype: QuestionType;
+  qtype: AIPromptQuestionMode;
+  includeDocument?: boolean;
+  documentAllQuestions?: boolean;
+  documentStrategy?: AIDocumentStrategy;
+  documentName?: string;
+  documentContent?: string;
 }
 
 export function buildAIPrompt(config: AIPromptConfig): string {
@@ -838,16 +846,60 @@ export function buildAIPrompt(config: AIPromptConfig): string {
   const topic = config.topic.trim() || 'ទូទៅ';
   const gradeLevel = (config.gradeLevel || '').trim();
   const exampleGrade = gradeLevel || 'ថ្នាក់ទី ១២';
-  const count = Math.max(1, Math.min(30, config.count || 5));
+  const count = Math.max(1, Math.min(100, config.count || 5));
+
+  const mcqExample = `{"type":"mcq","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}`;
+  const essayExample = `{"type":"essay","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}`;
 
   const formatExample =
     config.qtype === 'mcq'
-      ? `[{"type":"mcq","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"សំណួរទី១...","options":["ជម្រើស ក","ជម្រើស ខ","ជម្រើស គ","ជម្រើស ឃ"],"correctIndex":0,"explanation":"ការពន្យល់លម្អិត..."}]`
-      : `[{"type":"essay","subject":"${subject}","lesson":"${topic}","gradeLevel":"${exampleGrade}","question":"ប្រធានលំហាត់ទី១...","explanation":"អត្រាកំណែ និងដំណោះស្រាយគំរូលម្អិត..."}]`;
+      ? `[${mcqExample}]`
+      : config.qtype === 'essay'
+        ? `[${essayExample}]`
+        : `[${mcqExample},${essayExample}]`;
 
   const gradeClause = gradeLevel ? ` សម្រាប់កម្រិត "${gradeLevel}"` : '';
+  const typeInstruction =
+    config.qtype === 'both'
+      ? 'បង្កើតទាំងសំណួរពហុជ្រើសរើស ("type":"mcq") និងសំណួរសរសេរ ("type":"essay") ឱ្យសមស្របតាមខ្លឹមសារ'
+      : config.qtype === 'mcq'
+        ? 'បង្កើតជាសំណួរពហុជ្រើសរើស ("type":"mcq") មាន ៤ ជម្រើស (ក ខ គ ឃ)'
+        : 'បង្កើតជាសំណួរសរសេរ ("type":"essay") ភ្ជាប់ជាមួយអត្រាកំណែ និងដំណោះស្រាយលម្អិត';
+
+  if (config.includeDocument) {
+    const docName = (config.documentName || '').trim();
+    const docContent = (config.documentContent || '').trim();
+    const allQuestions = config.documentAllQuestions !== false;
+    const strategy: AIDocumentStrategy = config.documentStrategy ?? 'extract-all';
+
+    const countClause = allQuestions
+      ? 'ឱ្យគ្របដណ្តប់ខ្លឹមសារ/សំណួរទាំងអស់នៅក្នុងឯកសារទាំងស្រុង (កុំរំលងចំណុចសំខាន់ៗ ឬកំណត់ត្រឹម ៥ សំណួរឡើយ)'
+      : `ចំនួន ${count} សំណួរ ដោយគ្របដណ្តប់ខ្លឹមសារសំខាន់ៗក្នុងឯកសារ`;
+
+    const strategyClause =
+      strategy === 'extract-all'
+        ? 'សូមអាន និងវិភាគឯកសារទាំងអស់ខាងក្រោម/ដែលបានភ្ជាប់ រួចដកស្រង់ និងបង្កើតសំណួរ ព្រមទាំងចម្លើយត្រឹមត្រូវ និងការពន្យល់ឱ្យត្រូវតាមខ្លឹមសារដើមក្នុងឯកសារទាំងស្រុង។ ប្រសិនបើឯកសារមានសំណួរស្រាប់ សូមរក្សាខ្លឹមសារសំណួរទាំងនោះ និងបំពេញចម្លើយ-ការពន្យល់ឱ្យគ្រប់គ្រាន់។'
+        : 'សូមអាន និងសិក្សាខ្លឹមសារមេរៀនក្នុងឯកសារទាំងអស់ខាងក្រោម/ដែលបានភ្ជាប់ រួចបង្កើតសំណួរ និងចម្លើយថ្មីៗឱ្យស្របតាមមេរៀនក្នុងឯកសារទាំងស្រុង។';
+
+    const attachmentNote = docName
+      ? `\nឯកសារយោង៖ "${docName}"${docContent ? '' : ' (សូមពិនិត្យមើលឯកសារដែលបានភ្ជាប់មកជាមួយសារនេះ)'}`
+      : docContent
+        ? ''
+        : '\n(សូមអានឯកសារ PDF / Word / រូបភាព ដែលខ្ញុំភ្ជាប់មកជាមួយសារនេះឱ្យអស់ពីទំព័រដំបូងដល់ទំព័រចុងក្រោយ)';
+
+    const embeddedDocBlock = docContent
+      ? `\n\n--- ចាប់ផ្តើមខ្លឹមសារឯកសារ ---\n${docContent}\n--- បញ្ចប់ខ្លឹមសារឯកសារ ---`
+      : '';
+
+    return `សូមបង្កើតសំណួរ និងចម្លើយជាភាសាខ្មែរ ${countClause} សម្រាប់មុខវិជ្ជា "${subject}" ប្រធានបទ "${topic}"${gradeClause}។
+${strategyClause}
+${typeInstruction}។${attachmentNote}
+សូមឆ្លើយតបជាទម្រង់ JSON Array សុទ្ធសាធ (កុំដាក់អក្សរពន្យល់ក្រៅពី JSON) តាមគំរូខាងក្រោម៖
+${formatExample}${embeddedDocBlock}`;
+  }
 
   return `សូមបង្កើតសំណួរត្រៀមប្រឡងជាភាសាខ្មែរ ចំនួន ${count} សំណួរ សម្រាប់មុខវិជ្ជា "${subject}" លើប្រធានបទ "${topic}"${gradeClause}។
+${typeInstruction}។
 សូមឆ្លើយតបជាទម្រង់ JSON Array សុទ្ធសាធ (កុំដាក់អក្សរពន្យល់ក្រៅពី JSON) តាមគំរូខាងក្រោម៖
 ${formatExample}`;
 }
