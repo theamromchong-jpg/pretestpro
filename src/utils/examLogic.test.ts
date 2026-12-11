@@ -594,7 +594,70 @@ test('gradeLevel progress, filtering, unique sorting, and AI/Excel roundtrip wor
   assert.equal(xlImported.addedQuestions[0].gradeLevel, 'ថ្នាក់ទី ១១');
 });
 
+import {
+  canModifyQuestionRecord,
+  resolveCanonicalQuestion,
+  updateQuestionInSessionList,
+} from './examLogic.ts';
 
+test('live-session question edit helpers preserve shuffled option order and check RBAC permissions', () => {
+  const canonical: Question = {
+    ...SAMPLE_QUESTIONS[0],
+    id: 'live_edit_1',
+    type: 'mcq',
+    question: 'តើ 2 + 2 ស្មើប៉ុន្មាន?',
+    options: ['3', '4', '5', '6'],
+    correctIndex: 1,
+    explanation: '2 + 2 = 4',
+    createdBy: 'owner_uid',
+  };
 
+  // Shuffled order: [3, 1, 0, 2] -> displayed options are ['6', '4', '3', '5'], correctIndex = 1
+  const orders = { live_edit_1: [3, 1, 0, 2] };
+  const [shuffled] = applySessionOptionOrders([canonical], orders);
+  assert.deepEqual(shuffled.options, ['6', '4', '3', '5']);
+  assert.equal(shuffled.correctIndex, 1);
 
+  // Resolving canonical question always recovers unshuffled original for editing
+  const resolved = resolveCanonicalQuestion(shuffled, [canonical]);
+  assert.deepEqual(resolved.options, ['3', '4', '5', '6']);
+  assert.equal(resolved.correctIndex, 1);
+
+  // User edits canonical question: changes option 0 ('3' -> '10'), sets correctIndex = 0, edits explanation
+  const updatedCanonical: Question = {
+    ...resolved,
+    question: 'តើ 5 + 5 ស្មើប៉ុន្មាន?',
+    options: ['10', '4', '5', '6'],
+    correctIndex: 0,
+    explanation: '5 + 5 = 10',
+  };
+  const updatedSession = updateQuestionInSessionList([shuffled], updatedCanonical, orders);
+  // Displayed order remains [3, 1, 0, 2] -> ['6', '4', '10', '5'], so correctIndex is now 2 ('10')
+  assert.deepEqual(updatedSession[0].options, ['6', '4', '10', '5']);
+  assert.equal(updatedSession[0].correctIndex, 2);
+  assert.equal(updatedSession[0].question, 'តើ 5 + 5 ស្មើប៉ុន្មាន?');
+  assert.equal(updatedSession[0].explanation, '5 + 5 = 10');
+
+  // Permission checks
+  assert.equal(
+    canModifyQuestionRecord(canonical, { uid: null, isAdmin: false, hasBankAccess: false, isInCloud: true }),
+    true
+  );
+  assert.equal(
+    canModifyQuestionRecord(canonical, { uid: 'other_uid', isAdmin: false, hasBankAccess: true, isInCloud: true }),
+    false
+  );
+  assert.equal(
+    canModifyQuestionRecord(canonical, { uid: 'owner_uid', isAdmin: false, hasBankAccess: true, isInCloud: true }),
+    true
+  );
+  assert.equal(
+    canModifyQuestionRecord(canonical, { uid: 'admin_uid', isAdmin: true, hasBankAccess: true, isInCloud: true }),
+    true
+  );
+  assert.equal(
+    canModifyQuestionRecord(canonical, { uid: 'owner_uid', isAdmin: false, hasBankAccess: false, isInCloud: true }),
+    false
+  );
+});
 

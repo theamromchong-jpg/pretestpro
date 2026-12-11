@@ -12,6 +12,8 @@ interface EditQuestionModalProps {
   question: Question | null;
   allQuestions: Question[];
   categories: Category[];
+  lockType?: boolean;
+  subtitle?: string;
   onClose: () => void;
   onSave: (updated: Question) => void;
   onNotify: (message: string, kind: ToastKind) => void;
@@ -21,6 +23,8 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
   question,
   allQuestions,
   categories,
+  lockType = false,
+  subtitle,
   onClose,
   onSave,
   onNotify,
@@ -57,24 +61,36 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     setExplanation(question.explanation || '');
   }, [question, categories]);
 
+  useEffect(() => {
+    if (!question) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [question, onClose]);
+
   if (!question) return null;
 
   const existingGrades = getUniqueGradeLevels(allQuestions);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const effectiveType = lockType ? question.type : type;
     const subjectVal = subject.trim() || 'ទូទៅ';
     const targetCatId = categories.some((c) => c.id === categoryId)
       ? categoryId
       : categories[0]?.id || 'cat_1';
 
     const validationErr = validateQuestionInput({
-      type,
+      type: effectiveType,
       subject: subjectVal,
       categoryId: targetCatId,
       question: prompt,
       options,
-      correctIndex: type === 'mcq' ? correctIndex : -1,
+      correctIndex: effectiveType === 'mcq' ? correctIndex : -1,
       explanation,
     });
     if (validationErr) {
@@ -91,14 +107,14 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     const cleanGrade = gradeLevel.trim().slice(0, 80);
     onSave({
       ...question,
-      type,
+      type: effectiveType,
       subject: subjectVal,
       gradeLevel: cleanGrade || undefined,
       lesson: cleanLesson || undefined,
       categoryId: targetCatId,
       question: prompt.trim(),
-      options: type === 'mcq' ? options.map((o) => o.trim()) : [],
-      correctIndex: type === 'mcq' ? correctIndex : -1,
+      options: effectiveType === 'mcq' ? options.map((o) => o.trim()) : [],
+      correctIndex: effectiveType === 'mcq' ? correctIndex : -1,
       explanation: explanation.trim(),
     });
   };
@@ -108,21 +124,30 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-question-title"
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 select-text touch-auto"
     >
       <form
         onSubmit={handleSubmit}
-        className="bg-white dark:bg-slate-800 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 select-text touch-auto"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-700 pb-3">
-          <h3 id="edit-question-title" className="font-bold text-lg">
-            កែសម្រួលសំណួរឡើងវិញ
-          </h3>
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-700 pb-3">
+          <div>
+            <h3 id="edit-question-title" className="font-bold text-lg">
+              កែសម្រួលសំណួរ និងចម្លើយ
+            </h3>
+            {subtitle && (
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {subtitle}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="បិទផ្ទាំងកែសម្រួល"
-            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500"
+            className="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-500 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -136,12 +161,18 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
             <select
               id="edit-q-type"
               value={type}
+              disabled={lockType}
               onChange={(e) => setType(e.target.value as QuestionType)}
-              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none disabled:opacity-60"
             >
               <option value="mcq">ពហុជ្រើសរើស (MCQ)</option>
               <option value="essay">សំណួរសរសេរ (Pen/Essay)</option>
             </select>
+            {lockType && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                ប្រភេទសំណួរត្រូវបានរក្សាទុកដូចដើមពេលកំពុងអនុវត្ត
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="edit-q-subject" className="block text-xs font-semibold mb-1">

@@ -52,6 +52,7 @@ import {
   assignQuestionsToCategory,
   buildExcelExportRows,
   buildReviewLaunchBatch,
+  canModifyQuestionRecord,
   moveQuestionsToSubject,
   parseSavedSessionsMap,
   removeSavedSession,
@@ -755,6 +756,71 @@ export default function App() {
     [playSound, notify, scheduleProgressSync]
   );
 
+  const canEditQuestion = useCallback(
+    (q: Question) =>
+      canModifyQuestionRecord(q, {
+        uid,
+        isAdmin,
+        hasBankAccess,
+        isInCloud: cloudQuestionIdSet.has(q.id),
+      }),
+    [uid, isAdmin, hasBankAccess, cloudQuestionIdSet]
+  );
+
+  const handleEditQuestion = useCallback(
+    (updated: Question) => {
+      if (!canEditQuestion(updated)) {
+        notify(
+          'អាចកែសម្រួលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+          'warning'
+        );
+        return;
+      }
+      const stamped: Question = {
+        ...updated,
+        updatedAtMs: Date.now(),
+      };
+      setAppData((prev) => ({
+        ...prev,
+        questions: prev.questions.map((q) =>
+          q.id === stamped.id ? stamped : q
+        ),
+      }));
+      playSound('correct');
+      notify('បានកែសម្រួលសំណួរ និងចម្លើយដោយជោគជ័យ!', 'success');
+      if (uid && hasBankAccess) {
+        if (cloudQuestionIdSet.has(stamped.id)) {
+          void updateQuestionInFirestore(stamped).catch((err) => {
+            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+          });
+        } else {
+          const cat = appData.categories.find(
+            (c) => c.id === stamped.categoryId
+          );
+          const ensureCat =
+            cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+          void createQuestionInFirestore(stamped, uid, ensureCat).catch(
+            (err) => {
+              setAsyncError(
+                err instanceof Error ? err : new Error(String(err))
+              );
+            }
+          );
+        }
+      }
+    },
+    [
+      canEditQuestion,
+      notify,
+      playSound,
+      uid,
+      hasBankAccess,
+      cloudQuestionIdSet,
+      appData.categories,
+      cloudCatIdSet,
+    ]
+  );
+
   const handleExportExcel = useCallback(() => {
     try {
       const qRows = buildExcelExportRows(appData.questions, appData.categories);
@@ -865,6 +931,8 @@ export default function App() {
             onRequestExitSession={() => handleRequestExitSession(null)}
             onActiveSessionChange={handleActiveSessionChange}
             onRecordAnswer={handleRecordMcqAnswer}
+            onEditQuestion={handleEditQuestion}
+            canEditQuestion={canEditQuestion}
             onStartTimer={(mins, lbl, initSecs) =>
               handleStartTimer(mins, lbl, 'mcq', initSecs)
             }
@@ -896,6 +964,8 @@ export default function App() {
             onRequestExitSession={() => handleRequestExitSession(null)}
             onActiveSessionChange={handleActiveSessionChange}
             onRateQuestion={handleRatePenQuestion}
+            onEditQuestion={handleEditQuestion}
+            canEditQuestion={canEditQuestion}
             onStartTimer={(mins, lbl, initSecs) =>
               handleStartTimer(mins, lbl, 'pen', initSecs)
             }
@@ -916,6 +986,8 @@ export default function App() {
             onRequestExitSession={() => handleRequestExitSession(null)}
             onActiveSessionChange={handleActiveSessionChange}
             onCompleteExam={handleCompleteExam}
+            onEditQuestion={handleEditQuestion}
+            canEditQuestion={canEditQuestion}
             onStartExamTimer={(mins, initSecs) =>
               handleStartTimer(mins, 'កំពុងប្រឡង', 'exam', initSecs)
             }
@@ -932,6 +1004,10 @@ export default function App() {
         {activeTab === 'mistakes' && (
           <MistakesView
             questions={appData.questions}
+            categories={appData.categories}
+            onEditQuestion={handleEditQuestion}
+            canEditQuestion={canEditQuestion}
+            onNotify={notify}
             onRetrySingle={(q) => {
               playSound('click');
               if (q.type === 'mcq') {
@@ -1002,40 +1078,7 @@ export default function App() {
                 });
               }
             }}
-            onEditQuestion={(updated) => {
-              const stamped: Question = {
-                ...updated,
-                updatedAtMs: Date.now(),
-              };
-              setAppData((prev) => ({
-                ...prev,
-                questions: prev.questions.map((q) =>
-                  q.id === stamped.id ? stamped : q
-                ),
-              }));
-              playSound('correct');
-              notify('បានកែសម្រួលសំណួរដោយជោគជ័យ!', 'success');
-              if (uid && hasBankAccess) {
-                if (cloudQuestionIdSet.has(stamped.id)) {
-                  void updateQuestionInFirestore(stamped).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
-                  });
-                } else {
-                  const cat = appData.categories.find(
-                    (c) => c.id === stamped.categoryId
-                  );
-                  const ensureCat =
-                    cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
-                  void createQuestionInFirestore(stamped, uid, ensureCat).catch(
-                    (err) => {
-                      setAsyncError(
-                        err instanceof Error ? err : new Error(String(err))
-                      );
-                    }
-                  );
-                }
-              }
-            }}
+            onEditQuestion={handleEditQuestion}
             onDeleteQuestion={(qId) => {
               setAppData((prev) => ({
                 ...prev,

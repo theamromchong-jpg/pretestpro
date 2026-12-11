@@ -591,6 +591,40 @@ export function applySessionOptionOrders(
   return questions.map((q) => applyOptionOrderToQuestion(q, optionOrders[q.id]));
 }
 
+export function resolveCanonicalQuestion(
+  activeQuestion: Question,
+  allQuestions: Question[]
+): Question {
+  return allQuestions.find((q) => q.id === activeQuestion.id) ?? activeQuestion;
+}
+
+export function updateQuestionInSessionList(
+  sessionQuestions: Question[],
+  updatedCanonical: Question,
+  optionOrders?: Record<string, number[]>
+): Question[] {
+  const prepared =
+    updatedCanonical.type === 'mcq' && optionOrders?.[updatedCanonical.id]
+      ? applyOptionOrderToQuestion(updatedCanonical, optionOrders[updatedCanonical.id])
+      : updatedCanonical;
+  return sessionQuestions.map((q) => (q.id === updatedCanonical.id ? prepared : q));
+}
+
+export function canModifyQuestionRecord(
+  question: Question,
+  context: {
+    uid: string | null;
+    isAdmin: boolean;
+    hasBankAccess: boolean;
+    isInCloud: boolean;
+  }
+): boolean {
+  if (!context.uid || !context.isInCloud) return true;
+  if (context.isAdmin) return true;
+  if (!context.hasBankAccess) return false;
+  return !question.createdBy || question.createdBy === context.uid;
+}
+
 export function mergeShuffledMistakeOrder(
   currentOrderIds: string[],
   reviewQuestions: Question[],

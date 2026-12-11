@@ -3,26 +3,38 @@ import {
   AlertCircle,
   Check,
   CheckCircle,
+  Edit2,
   Play,
   RotateCw,
   Shuffle,
 } from 'lucide-react';
-import type { Question } from '../types/exam';
+import type { Category, Question, ToastKind } from '../types/exam';
 import { mergeShuffledMistakeOrder } from '../utils/examLogic';
+import { EditQuestionModal } from './EditQuestionModal';
 
 interface MistakesViewProps {
   questions: Question[];
+  categories: Category[];
   onRetrySingle: (question: Question) => void;
   onPracticeAllMistakes: () => void;
   onResolveMistake: (questionId: string) => void;
+  onEditQuestion?: (updated: Question) => void;
+  canEditQuestion?: (q: Question) => boolean;
+  onNotify?: (message: string, kind: ToastKind) => void;
 }
 
 export const MistakesView: React.FC<MistakesViewProps> = ({
   questions,
+  categories,
   onRetrySingle,
   onPracticeAllMistakes,
   onResolveMistake,
+  onEditQuestion,
+  canEditQuestion,
+  onNotify,
 }) => {
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
+
   const reviewQuestions = useMemo(
     () => questions.filter((q) => q.status === 'review'),
     [questions]
@@ -119,20 +131,40 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
                 <p className="font-bold text-sm leading-relaxed">{q.question}</p>
               </div>
 
-              <div className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-700">
                 <button
                   type="button"
                   onClick={() => onRetrySingle(q)}
-                  className="flex-1 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5"
+                  className="flex-1 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 whitespace-nowrap"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   <span>ហាត់ធ្វើឡើងវិញ</span>
                 </button>
+                {onEditQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (canEditQuestion && !canEditQuestion(q)) {
+                        onNotify?.(
+                          'អាចកែសម្រួលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+                          'warning'
+                        );
+                        return;
+                      }
+                      setEditingQuestion(q);
+                    }}
+                    title="កែសម្រួលសំណួរ និងចម្លើយ"
+                    className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-xs font-bold transition flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Edit2 className="w-3.5 h-3.5" />
+                    <span>កែសម្រួល</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => onResolveMistake(q.id)}
                   title="យល់ច្បាស់ហើយ ដកចេញ"
-                  className="px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition flex items-center gap-1"
+                  className="px-3 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition flex items-center gap-1 whitespace-nowrap"
                 >
                   <Check className="w-4 h-4" />
                   <span>យល់ច្បាស់ហើយ</span>
@@ -142,6 +174,19 @@ export const MistakesView: React.FC<MistakesViewProps> = ({
           ))}
         </div>
       )}
+
+      <EditQuestionModal
+        question={editingQuestion}
+        allQuestions={questions}
+        categories={categories}
+        subtitle="កែសម្រួលសំណួរ ចម្លើយ ឬការពន្យល់ ដោយរក្សាទុកទៅឃ្លាំងសំណួរភ្លាមៗ"
+        onClose={() => setEditingQuestion(null)}
+        onSave={(updated) => {
+          onEditQuestion?.(updated);
+          setEditingQuestion(null);
+        }}
+        onNotify={(msg, kind) => onNotify?.(msg, kind)}
+      />
     </div>
   );
 };

@@ -4,6 +4,7 @@ import {
   BookmarkCheck,
   CheckCircle2,
   Clock,
+  Edit2,
   FileClock,
   ListOrdered,
   Play,
@@ -33,14 +34,17 @@ import {
   formatClock,
   getUniqueGradeLevels,
   getUniqueSubjects,
+  resolveCanonicalQuestion,
   resolveSavedQuestions,
   scoreMixedExam,
+  updateQuestionInSessionList,
 } from '../utils/examLogic';
 import type { SoundEffect } from '../utils/sound';
 import {
   QuestionPickerPanel,
   type QuestionSelectionMode,
 } from './QuestionPickerPanel';
+import { EditQuestionModal } from './EditQuestionModal';
 import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 export interface ActiveExamSessionHandle {
@@ -58,6 +62,8 @@ interface TimedExamViewProps {
   onRequestExitSession: () => void;
   onActiveSessionChange: (handle: ActiveExamSessionHandle | null) => void;
   onCompleteExam: (summary: ExamResultSummary) => void;
+  onEditQuestion?: (updated: Question) => void;
+  canEditQuestion?: (q: Question) => boolean;
   onStartExamTimer: (minutes: number, initialSeconds?: number) => void;
   onStopAndHideTimer: () => void;
   onRequestConfirm: (
@@ -82,6 +88,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   onRequestExitSession,
   onActiveSessionChange,
   onCompleteExam,
+  onEditQuestion,
+  canEditQuestion,
   onStartExamTimer,
   onStopAndHideTimer,
   onRequestConfirm,
@@ -111,6 +119,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     {}
   );
   const [result, setResult] = useState<ExamResultSummary | null>(null);
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
 
   const latestRef = useRef({
     examQuestions,
@@ -134,6 +143,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setSessionOptionOrders({});
     setAnswers({});
     setResult(null);
+    setEditingQuestion(null);
   }, [onStopAndHideTimer]);
 
   const isExamActive = Boolean(examQuestions && !result);
@@ -304,7 +314,50 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setExamQuestions(null);
     setAnswers({});
     setResult(null);
+    setEditingQuestion(null);
   };
+
+  const handleOpenEditQuestion = (targetQ: Question) => {
+    const canonical = resolveCanonicalQuestion(targetQ, questions);
+    if (canEditQuestion && !canEditQuestion(canonical)) {
+      onNotify(
+        'អាចកែសម្រួលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+        'warning'
+      );
+      return;
+    }
+    setEditingQuestion(canonical);
+  };
+
+  const handleSaveEditedQuestion = (updated: Question) => {
+    onEditQuestion?.(updated);
+    setExamQuestions((prev) => {
+      if (!prev) return prev;
+      const next = updateQuestionInSessionList(
+        prev,
+        updated,
+        sessionShuffled ? sessionOptionOrders : undefined
+      );
+      if (result) {
+        setResult(scoreMixedExam(next, answers));
+      }
+      return next;
+    });
+    setEditingQuestion(null);
+  };
+
+  const editModalElement = (
+    <EditQuestionModal
+      question={editingQuestion}
+      allQuestions={questions}
+      categories={categories}
+      lockType={true}
+      subtitle="ការកែសម្រួលនឹងធ្វើបច្ចុប្បន្នភាពវិញ្ញាសានេះភ្លាមៗ និងរក្សាទុកទៅឃ្លាំងសំណួរ"
+      onClose={() => setEditingQuestion(null)}
+      onSave={handleSaveEditedQuestion}
+      onNotify={onNotify}
+    />
+  );
 
   if (result) {
     return (
@@ -364,24 +417,36 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                       : 'border-rose-300 dark:border-rose-700/70'
                   }`}
                 >
-                  <div className="flex justify-between items-start gap-2 mb-2">
-                    <span className="font-bold text-sm">
+                  <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
+                    <span className="font-bold text-sm flex-1 min-w-0">
                       សំណួរទី {idx + 1}: {q.question}
                     </span>
-                    <span
-                      className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 inline-flex items-center gap-1 ${
-                        item.isCorrect
-                          ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
-                      }`}
-                    >
-                      {item.isCorrect ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <XCircle className="w-3.5 h-3.5" />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onEditQuestion && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditQuestion(q)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                          <span>កែសម្រួល</span>
+                        </button>
                       )}
-                      <span>{item.isCorrect ? 'ត្រឹមត្រូវ' : 'ខុស'}</span>
-                    </span>
+                      <span
+                        className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 inline-flex items-center gap-1 ${
+                          item.isCorrect
+                            ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {item.isCorrect ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <XCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{item.isCorrect ? 'ត្រឹមត្រូវ' : 'ខុស'}</span>
+                      </span>
+                    </div>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mb-1">
                     ចម្លើយរបស់អ្នក៖{' '}
@@ -419,8 +484,20 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                 key={q.id}
                 className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-purple-300 dark:border-purple-700/70 shadow-sm"
               >
-                <div className="font-bold text-sm mb-2">
-                  សំណួរទី {idx + 1} (សរសេរ): {q.question}
+                <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+                  <div className="font-bold text-sm flex-1 min-w-0">
+                    សំណួរទី {idx + 1} (សរសេរ): {q.question}
+                  </div>
+                  {onEditQuestion && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenEditQuestion(q)}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-xs font-bold inline-flex items-center gap-1 transition shrink-0 whitespace-nowrap"
+                    >
+                      <Edit2 className="w-3 h-3" />
+                      <span>កែសម្រួល</span>
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
                   ចម្លើយរបស់អ្នក៖{' '}
@@ -437,6 +514,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             );
           })}
         </div>
+
+        {editModalElement}
       </div>
     );
   }
@@ -507,6 +586,16 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                       <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
                         ពហុជ្រើសរើស
                       </span>
+                      {onEditQuestion && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditQuestion(q)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                        >
+                          <Edit2 className="w-3 h-3" />
+                          <span>កែសម្រួល</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                   <p className="font-bold text-base mb-4">{q.question}</p>
@@ -550,9 +639,21 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
-                    សំណួរសរសេរ
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
+                      សំណួរសរសេរ
+                    </span>
+                    {onEditQuestion && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditQuestion(q)}
+                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>កែសម្រួល</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <p className="font-bold text-base mb-4">{q.question}</p>
                 <textarea
@@ -566,6 +667,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             );
           })}
         </div>
+
+        {editModalElement}
       </div>
     );
   }
