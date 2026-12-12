@@ -3,7 +3,9 @@ import {
   Award,
   BarChart3,
   BookOpen,
+  BookOpenCheck,
   Bot,
+  Briefcase,
   CheckSquare,
   FileSpreadsheet,
   FolderKanban,
@@ -22,6 +24,7 @@ import type {
   Category,
   DashboardProgressTab,
   ExamStats,
+  PenWorkspaceMode,
   ProgressBucket,
   Question,
   TabId,
@@ -40,6 +43,7 @@ interface DashboardViewProps {
   categories: Category[];
   stats: ExamStats;
   onNavigate: (tab: TabId, bankSubTab?: BankSubTabId) => void;
+  onOpenPenMode?: (mode: PenWorkspaceMode) => void;
   onExportExcel: () => void;
   onOpenPdfBookStudio: () => void;
 }
@@ -57,6 +61,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   categories,
   stats,
   onNavigate,
+  onOpenPenMode,
   onExportExcel,
   onOpenPdfBookStudio,
 }) => {
@@ -448,21 +453,37 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
               </button>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('pen')}
-                className="w-full p-3.5 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-700/50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 flex items-center gap-3 text-left transition"
-              >
-                <div className="p-2 rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400 shrink-0">
-                  <PenTool className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="font-semibold text-sm">ក្តារសរសេរ & ដែកឈាន</div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    គាំទ្រ Stylus Pen និងក្រឡាសៀវភៅ
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-700/50 border border-slate-200 dark:border-slate-600 space-y-2.5">
+                <div className="flex items-center gap-3">
+                  <div className="p-2 rounded-lg bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400 shrink-0">
+                    <PenTool className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm">ក្តារសរសេរ & ដែកឈាន</div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      ចែកជា ២ ផ្នែក៖ សម្រាប់រៀន និងការងារទូទៅ
+                    </div>
                   </div>
                 </div>
-              </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => (onOpenPenMode ? onOpenPenMode('study') : onNavigate('pen'))}
+                    className="min-h-[40px] px-2.5 py-2 rounded-lg bg-white hover:bg-purple-50 dark:bg-slate-800 dark:hover:bg-purple-950/40 border border-slate-200 dark:border-slate-600 text-xs font-bold text-purple-700 dark:text-purple-300 flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                  >
+                    <BookOpenCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>សម្រាប់រៀន</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => (onOpenPenMode ? onOpenPenMode('general') : onNavigate('pen'))}
+                    className="min-h-[40px] px-2.5 py-2 rounded-lg bg-white hover:bg-emerald-50 dark:bg-slate-800 dark:hover:bg-emerald-950/40 border border-slate-200 dark:border-slate-600 text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center justify-center gap-1.5 transition whitespace-nowrap"
+                  >
+                    <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                    <span>ការងារទូទៅ</span>
+                  </button>
+                </div>
+              </div>
 
               <button
                 type="button"

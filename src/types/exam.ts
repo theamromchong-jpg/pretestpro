@@ -241,7 +241,9 @@ export interface TimerCommand {
   token: number;
 }
 
-export type SessionMode = 'mcq' | 'pen' | 'exam';
+export type SessionMode = 'mcq' | 'pen' | 'pen_general' | 'exam';
+
+export type PenWorkspaceMode = 'study' | 'general';
 
 export interface SavedMcqSession {
   mode: 'mcq';
@@ -258,8 +260,11 @@ export interface SavedMcqSession {
 }
 
 export interface SavedPenSession {
-  mode: 'pen';
+  mode: 'pen' | 'pen_general';
+  workspaceMode?: PenWorkspaceMode;
   questionIds: string[];
+  generalDocuments?: Question[];
+  generalTitle?: string;
   currentIndex: number;
   showSolution: boolean;
   pageCounts: Record<string, number>;
@@ -286,6 +291,7 @@ export interface SavedExamSession {
 export interface SavedSessionsMap {
   mcq?: SavedMcqSession;
   pen?: SavedPenSession;
+  pen_general?: SavedPenSession;
   exam?: SavedExamSession;
 }
 

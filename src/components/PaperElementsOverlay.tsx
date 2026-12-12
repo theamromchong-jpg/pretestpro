@@ -11,6 +11,7 @@ interface PaperElementsOverlayProps {
   elements: PaperElement[];
   interactive: boolean;
   addTextOnClick: boolean;
+  passthroughBackground?: boolean;
   selectedId: string | null;
   paperZoom: number;
   onSelect: (id: string | null) => void;
@@ -23,6 +24,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
   elements,
   interactive,
   addTextOnClick,
+  passthroughBackground = false,
   selectedId,
   paperZoom,
   onSelect,
@@ -150,7 +152,9 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
       onPointerDown={handleBackgroundPointerDown}
       className={`absolute inset-0 overflow-hidden ${
         interactive
-          ? `z-25 pointer-events-auto ${addTextOnClick ? 'cursor-text' : 'cursor-default'}`
+          ? `z-25 ${passthroughBackground ? 'pointer-events-none' : 'pointer-events-auto'} ${
+              addTextOnClick ? 'cursor-text' : 'cursor-default'
+            }`
           : 'z-10 pointer-events-none'
       }`}
     >

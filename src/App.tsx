@@ -33,6 +33,7 @@ import type {
   Category,
   ConfirmDialogState,
   ExamResultSummary,
+  PenWorkspaceMode,
   Question,
   QuestionStatus,
   SavedExamSession,
@@ -100,6 +101,9 @@ function persistSavedSessions(map: SavedSessionsMap): void {
       const lite: SavedSessionsMap = {
         ...map,
         pen: map.pen ? { ...map.pen, pageDrawings: undefined } : undefined,
+        pen_general: map.pen_general
+          ? { ...map.pen_general, pageDrawings: undefined }
+          : undefined,
       };
       window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(lite));
     } catch {
@@ -178,6 +182,10 @@ export default function App() {
   } | null>(null);
   const [penOverride, setPenOverride] = useState<{
     questions: Question[];
+    token: number;
+  } | null>(null);
+  const [penEntryMode, setPenEntryMode] = useState<{
+    mode: PenWorkspaceMode;
     token: number;
   } | null>(null);
 
@@ -915,6 +923,11 @@ export default function App() {
               }
               setActiveTab(tab);
             }}
+            onOpenPenMode={(mode) => {
+              playSound('click');
+              setPenEntryMode({ mode, token: Date.now() });
+              setActiveTab('pen');
+            }}
             onExportExcel={handleExportExcel}
             onOpenPdfBookStudio={() => openPdfBookStudio()}
           />
@@ -959,8 +972,12 @@ export default function App() {
             categories={appData.categories}
             overrideSession={penOverride}
             onClearOverride={() => setPenOverride(null)}
+            entryModeRequest={penEntryMode}
+            onClearEntryModeRequest={() => setPenEntryMode(null)}
             savedDraft={savedSessions.pen}
             onClearSavedDraft={() => handleClearSavedDraft('pen')}
+            savedGeneralDraft={savedSessions.pen_general}
+            onClearSavedGeneralDraft={() => handleClearSavedDraft('pen_general')}
             onRequestExitSession={() => handleRequestExitSession(null)}
             onActiveSessionChange={handleActiveSessionChange}
             onRateQuestion={handleRatePenQuestion}

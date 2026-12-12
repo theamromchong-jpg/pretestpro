@@ -11,6 +11,8 @@ import {
   Bold,
   BookmarkCheck,
   BookOpenCheck,
+  Briefcase,
+  Check,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -22,12 +24,14 @@ import {
   Eye,
   FileCode2,
   FilePlus2,
+  FileText,
   Gauge,
   Highlighter,
   ImagePlus,
   IndentDecrease,
   IndentIncrease,
   Italic,
+  Layers,
   List,
   ListOrdered,
   Lock,
@@ -43,6 +47,7 @@ import {
   Printer,
   RotateCcw,
   Ruler,
+  Sparkles,
   Spline,
   Square,
   Table2,
@@ -66,6 +71,7 @@ import type {
   PaperSizeMode,
   PaperStyle,
   PenToolType,
+  PenWorkspaceMode,
   Question,
   QuestionStatus,
   SavedPenSession,
@@ -73,6 +79,13 @@ import type {
   ToastKind,
   WordParagraphBlock,
 } from '../types/exam';
+import {
+  GENERAL_WORK_PRESETS,
+  clampGeneralInitialPages,
+  createGeneralWorkSection,
+  createGeneralWorkWorkspace,
+  resolveGeneralDraftSummary,
+} from '../utils/generalWorkspace';
 import {
   clampMinutes,
   filterQuestions,
@@ -121,6 +134,7 @@ import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPicke
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import { PenSlideshowModal } from './PenSlideshowModal';
 import { EditQuestionModal } from './EditQuestionModal';
+import type { SlideLiveEntry } from '../utils/slideshow';
 import {
   buildSessionSheetMetas,
   exportRenderedSheets,
@@ -170,8 +184,12 @@ interface PenPracticeViewProps {
   categories: Category[];
   overrideSession: { questions: Question[]; token: number } | null;
   onClearOverride: () => void;
+  entryModeRequest?: { mode: PenWorkspaceMode; token: number } | null;
+  onClearEntryModeRequest?: () => void;
   savedDraft?: SavedPenSession;
   onClearSavedDraft: () => void;
+  savedGeneralDraft?: SavedPenSession;
+  onClearSavedGeneralDraft?: () => void;
   onRequestExitSession: () => void;
   onActiveSessionChange: (handle: ActivePenSessionHandle | null) => void;
   onRateQuestion: (questionId: string, isGood: boolean) => void;
@@ -319,8 +337,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   categories,
   overrideSession,
   onClearOverride,
+  entryModeRequest,
+  onClearEntryModeRequest,
   savedDraft,
   onClearSavedDraft,
+  savedGeneralDraft,
+  onClearSavedGeneralDraft,
   onRequestExitSession,
   onActiveSessionChange,
   onRateQuestion,
@@ -332,7 +354,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   onNotify,
   onOpenPdfBookStudio,
 }) => {
-  // Setup state
+  // Dual-mode setup state (For Study vs For General Work)
+  const [setupMode, setSetupMode] = useState<PenWorkspaceMode>('study');
+  const [activeWorkspaceMode, setActiveWorkspaceMode] = useState<PenWorkspaceMode>('study');
   const [subject, setSubject] = useState<string>('all');
   const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [categoryId, setCategoryId] = useState<string>('all');
@@ -341,6 +365,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [minutesInput, setMinutesInput] = useState<string>('30');
   const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
+
+  // General Work setup state
+  const [generalPresetId, setGeneralPresetId] = useState<'notes' | 'presentation' | 'sketch'>(
+    'notes'
+  );
+  const [generalTitleInput, setGeneralTitleInput] = useState<string>('');
+  const [generalPaperStyle, setGeneralPaperStyle] = useState<PaperStyle>('paper-lined');
+  const [generalPaperSize, setGeneralPaperSize] = useState<PaperSizeMode>('screen');
+  const [generalPagesInput, setGeneralPagesInput] = useState<string>('1');
+  const [editingGeneralTitle, setEditingGeneralTitle] = useState<boolean>(false);
+  const [generalTitleDraft, setGeneralTitleDraft] = useState<string>('');
 
   // Active workspace session & multi-page state
   const [sessionQuestions, setSessionQuestions] = useState<Question[] | null>(null);
@@ -361,7 +396,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [pageLocked, setPageLocked] = useState<boolean>(false);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
-  const [slideshowSlides, setSlideshowSlides] = useState<RenderedPenSheet[]>([]);
+  const [slideshowSlides, setSlideshowSlides] = useState<SlideLiveEntry[]>([]);
   const [slideshowStartIndex, setSlideshowStartIndex] = useState<number>(0);
   const [slideshowLoading, setSlideshowLoading] = useState<boolean>(false);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
@@ -711,20 +746,36 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     return () => window.clearTimeout(id);
   }, [sessionQuestions, currentIndex, activePageIndex, resizeCanvas, restorePageSnapshot]);
 
+  // Pre-select Study vs General Work tab when launched from Dashboard shortcuts
+  useEffect(() => {
+    if (!entryModeRequest) return;
+    if (!sessionQuestions) {
+      setSetupMode(entryModeRequest.mode);
+    }
+    onClearEntryModeRequest?.();
+  }, [entryModeRequest, sessionQuestions, onClearEntryModeRequest]);
+
   // Launch custom session when navigating from Mistakes Review
   useEffect(() => {
     if (!overrideSession || overrideSession.questions.length === 0) return;
     const mins = clampMinutes(minutesInput, 30, 180);
     pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = {};
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setPageElements({});
     setPageWordDocs({});
     setSelectedElementId(null);
+    setActiveWorkspaceMode('study');
+    setSetupMode('study');
+    setPaperStyle('paper-exam');
+    paperSizeRef.current = 'screen';
+    setPaperSize('screen');
     setSessionQuestions(overrideSession.questions);
     setCurrentIndex(0);
     setActivePageIndex(0);
     setShowSolution(false);
+    setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
@@ -768,13 +819,66 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageElements({});
     setPageWordDocs({});
     setSelectedElementId(null);
+    setActiveWorkspaceMode('study');
+    setSetupMode('study');
+    setPaperStyle('paper-exam');
+    paperSizeRef.current = 'screen';
+    setPaperSize('screen');
     setSessionQuestions(chosen);
     setCurrentIndex(0);
     setActivePageIndex(0);
     setShowSolution(false);
+    setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
+  };
+
+  const handleApplyGeneralPreset = (presetId: 'notes' | 'presentation' | 'sketch') => {
+    const preset = GENERAL_WORK_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setGeneralPresetId(preset.id);
+    setGeneralPaperStyle(preset.paperStyle);
+    setGeneralPaperSize(preset.paperSize);
+    setGeneralPagesInput(String(preset.initialPages));
+    if (!generalTitleInput.trim()) {
+      setGeneralTitleInput(preset.defaultTitle);
+    }
+  };
+
+  const handleStartGeneral = () => {
+    const preset = GENERAL_WORK_PRESETS.find((p) => p.id === generalPresetId);
+    const chosenTitle =
+      generalTitleInput.trim() || preset?.defaultTitle || 'ឯកសារការងារទូទៅ';
+    const workspace = createGeneralWorkWorkspace({
+      title: chosenTitle,
+      initialPages: generalPagesInput,
+      paperStyle: generalPaperStyle,
+      paperSize: generalPaperSize,
+    });
+
+    onClearOverride();
+    onClearSavedGeneralDraft?.();
+    onStopAndHideTimer();
+    pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = {};
+    loadedSheetKeyRef.current = null;
+    setPageCounts(workspace.pageCounts);
+    setPageElements({});
+    setPageWordDocs({});
+    setSelectedElementId(null);
+    setActiveWorkspaceMode('general');
+    setSetupMode('general');
+    setPaperStyle(workspace.paperStyle);
+    paperSizeRef.current = workspace.paperSize;
+    setPaperSize(workspace.paperSize);
+    setSessionQuestions(workspace.documents);
+    setCurrentIndex(0);
+    setActivePageIndex(0);
+    setShowSolution(false);
+    setEditingGeneralTitle(false);
+    setPaperZoom(1);
+    setPaperPan({ x: 0, y: 0 });
   };
 
   const latestPenRef = useRef({
@@ -787,6 +891,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     paperSize,
     pageElements,
     pageWordDocs,
+    activeWorkspaceMode,
   });
   latestPenRef.current = {
     sessionQuestions,
@@ -798,6 +903,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     paperSize,
     pageElements,
     pageWordDocs,
+    activeWorkspaceMode,
   };
 
   const exitImmediately = useCallback(() => {
@@ -808,6 +914,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setShowExportModal(false);
     setSlideshowOpen(false);
     setEditingQuestion(null);
+    setEditingGeneralTitle(false);
     setShowTableMenu(false);
     setSelectedElementId(null);
     loadedSheetKeyRef.current = null;
@@ -845,8 +952,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       onActiveSessionChange(null);
       return;
     }
+    const handleMode: SessionMode =
+      activeWorkspaceMode === 'general' ? 'pen_general' : 'pen';
     onActiveSessionChange({
-      mode: 'pen',
+      mode: handleMode,
       buildDraft: (remainingSeconds: number) => {
         const cur = latestPenRef.current;
         if (!cur.sessionQuestions || cur.sessionQuestions.length === 0) return null;
@@ -874,9 +983,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           }
         }
 
+        const isGeneral = cur.activeWorkspaceMode === 'general';
         return {
-          mode: 'pen',
+          mode: isGeneral ? 'pen_general' : 'pen',
+          workspaceMode: cur.activeWorkspaceMode,
           questionIds: cur.sessionQuestions.map((q) => q.id),
+          ...(isGeneral
+            ? {
+                generalDocuments: cur.sessionQuestions,
+                generalTitle: cur.sessionQuestions[0]?.question,
+              }
+            : {}),
           currentIndex: cur.currentIndex,
           showSolution: cur.showSolution,
           pageCounts: { ...cur.pageCounts },
@@ -894,7 +1011,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       },
       exitNow: exitImmediately,
     });
-  }, [sessionQuestions, onActiveSessionChange, exitImmediately, saveCurrentPageSnapshot]);
+  }, [
+    sessionQuestions,
+    activeWorkspaceMode,
+    onActiveSessionChange,
+    exitImmediately,
+    saveCurrentPageSnapshot,
+  ]);
 
   useEffect(() => {
     return () => onActiveSessionChange(null);
@@ -920,16 +1043,68 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageElements(savedDraft.pageElements || {});
     setPageWordDocs(savedDraft.pageWordDocs || {});
     setSelectedElementId(null);
+    setActiveWorkspaceMode('study');
+    setSetupMode('study');
     setPaperStyle(savedDraft.paperStyle || 'paper-exam');
+    paperSizeRef.current = savedDraft.paperSize || 'screen';
     setPaperSize(savedDraft.paperSize || 'screen');
     setSessionQuestions(restored);
     setCurrentIndex(safeIdx);
     setActivePageIndex(savedDraft.activePageIndex || 0);
     setShowSolution(Boolean(savedDraft.showSolution));
+    setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ', secs);
+  };
+
+  const handleResumeGeneralDraft = () => {
+    if (!savedGeneralDraft) return;
+    const restoredDocs =
+      savedGeneralDraft.generalDocuments && savedGeneralDraft.generalDocuments.length > 0
+        ? savedGeneralDraft.generalDocuments
+        : savedGeneralDraft.questionIds.map((id, idx) =>
+            createGeneralWorkSection({
+              id,
+              title:
+                idx === 0
+                  ? savedGeneralDraft.generalTitle || 'ឯកសារការងារទូទៅ'
+                  : undefined,
+              sectionNumber: idx + 1,
+            })
+          );
+    if (restoredDocs.length === 0) {
+      onClearSavedGeneralDraft?.();
+      return;
+    }
+    const safeIdx = Math.max(
+      0,
+      Math.min(savedGeneralDraft.currentIndex, restoredDocs.length - 1)
+    );
+    onClearOverride();
+    onClearSavedGeneralDraft?.();
+    onStopAndHideTimer();
+    pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = savedGeneralDraft.pageDrawings || {};
+    loadedSheetKeyRef.current = null;
+    setPageCounts(savedGeneralDraft.pageCounts || {});
+    setPageElements(savedGeneralDraft.pageElements || {});
+    setPageWordDocs(savedGeneralDraft.pageWordDocs || {});
+    setSelectedElementId(null);
+    setActiveWorkspaceMode('general');
+    setSetupMode('general');
+    setPaperStyle(savedGeneralDraft.paperStyle || 'paper-lined');
+    paperSizeRef.current = savedGeneralDraft.paperSize || 'screen';
+    setPaperSize(savedGeneralDraft.paperSize || 'screen');
+    setSessionQuestions(restoredDocs);
+    setCurrentIndex(safeIdx);
+    setActivePageIndex(savedGeneralDraft.activePageIndex || 0);
+    setShowSolution(false);
+    setEditingGeneralTitle(false);
+    setPaperZoom(1);
+    setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
   };
 
   const handleExit = () => {
@@ -956,10 +1131,48 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       saveCurrentPageSnapshot(currentQ.id, activePageIndex);
     }
     setShowSolution(false);
+    setEditingGeneralTitle(false);
     setSelectedElementId(null);
     setShowTableMenu(false);
     setCurrentIndex(nextIdx);
     setActivePageIndex(0);
+  };
+
+  const handleAddGeneralSection = () => {
+    if (!sessionQuestions || activeWorkspaceMode !== 'general') return;
+    if (!canModifyPageStructure(pageLocked)) return;
+    const currentQ = sessionQuestions[currentIndex];
+    if (currentQ) {
+      saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+    }
+    const nextNum = sessionQuestions.length + 1;
+    const nextSection = createGeneralWorkSection({ sectionNumber: nextNum });
+    setPageCounts((prev) => ({ ...prev, [nextSection.id]: 1 }));
+    setSessionQuestions((prev) => (prev ? [...prev, nextSection] : [nextSection]));
+    setEditingGeneralTitle(false);
+    setSelectedElementId(null);
+    setShowTableMenu(false);
+    setCurrentIndex(nextNum - 1);
+    setActivePageIndex(0);
+    onNotify(`បានបន្ថែមផ្នែកការងារទី ${nextNum}`, 'success');
+  };
+
+  const handleSaveInlineGeneralTitle = () => {
+    if (!sessionQuestions || activeWorkspaceMode !== 'general') return;
+    const activeQ = sessionQuestions[currentIndex];
+    if (!activeQ) {
+      setEditingGeneralTitle(false);
+      return;
+    }
+    const trimmed = generalTitleDraft.trim();
+    if (trimmed) {
+      setSessionQuestions((prev) =>
+        prev
+          ? prev.map((q) => (q.id === activeQ.id ? { ...q, question: trimmed } : q))
+          : prev
+      );
+    }
+    setEditingGeneralTitle(false);
   };
 
   const switchPage = (nextPageIdx: number) => {
@@ -1124,8 +1337,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
   const allSessionSheets = useMemo(() => {
     if (!sessionQuestions) return [];
-    return buildSessionSheetMetas(sessionQuestions, pageCounts);
-  }, [sessionQuestions, pageCounts]);
+    return buildSessionSheetMetas(sessionQuestions, pageCounts, activeWorkspaceMode);
+  }, [sessionQuestions, pageCounts, activeWorkspaceMode]);
 
   const handleOpenExportModal = () => {
     if (!sessionQuestions) return;
@@ -1136,7 +1349,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setShowExportModal(true);
   };
 
-  const handleOpenSlideshow = async () => {
+  const handleOpenSlideshow = () => {
     if (!sessionQuestions) return;
     const currentQ = sessionQuestions[currentIndex];
     if (!currentQ) return;
@@ -1147,49 +1360,109 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       0,
       allSessionSheets.findIndex((s) => s.key === activeKey)
     );
-    setSlideshowStartIndex(startIdx);
-    setSlideshowOpen(true);
-    setSlideshowLoading(true);
-
     const { width: logicalWidth, height: logicalHeight } = logicalSizeRef.current;
-    try {
-      const rendered = await Promise.all(
-        allSessionSheets.map((meta) => {
-          const isLiveActive =
-            meta.questionId === currentQ.id && meta.pageIndex === activePageIndex;
-          const snapCanvas = isLiveActive
-            ? canvasRef.current
-            : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
-          const resumedUrl =
-            resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
-          const sheetElements =
-            pageElements[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
-          const sheetWordBlocks =
-            pageWordDocs[makePageElementsKey(meta.questionId, meta.pageIndex)] || [];
 
-          return renderPenSheetComposite({
-            meta,
-            logicalWidth,
-            logicalHeight,
-            sourceCanvas: snapCanvas,
-            sourceDataUrl: resumedUrl,
-            elements: sheetElements,
-            wordBlocks: sheetWordBlocks,
-            paperStyle,
-            includePaperBackground: true,
-            includeHeader: true,
-            forceOpaqueBackground: true,
-          });
-        })
-      );
-      setSlideshowSlides(rendered);
-    } catch {
-      onNotify('មិនអាចរៀបចំស្លាយបង្ហាញបានទេ', 'error');
-      setSlideshowOpen(false);
-    } finally {
-      setSlideshowLoading(false);
-    }
+    const entries: SlideLiveEntry[] = allSessionSheets.map((meta) => {
+      const isLiveActive =
+        meta.questionId === currentQ.id && meta.pageIndex === activePageIndex;
+      const snapCanvas = isLiveActive
+        ? canvasRef.current
+        : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
+      let drawingDataUrl =
+        resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
+      if (snapCanvas && snapCanvas.width > 0 && snapCanvas.height > 0) {
+        try {
+          drawingDataUrl = snapCanvas.toDataURL('image/png');
+        } catch {
+          // Keep existing drawing data URL if canvas export fails
+        }
+      }
+      const sheetKey = makePageElementsKey(meta.questionId, meta.pageIndex);
+      return {
+        meta,
+        paperStyle,
+        logicalWidth,
+        logicalHeight,
+        drawingDataUrl,
+        wordBlocks: pageWordDocs[sheetKey] || [],
+        elements: pageElements[sheetKey] || [],
+      };
+    });
+
+    setSlideshowStartIndex(startIdx);
+    setSlideshowSlides(entries);
+    setSlideshowLoading(false);
+    setSlideshowOpen(true);
   };
+
+  const handleSyncSlideInk = useCallback(
+    (questionId: string, pageIndex: number, drawingDataUrl: string) => {
+      if (!resumedDrawingsRef.current[questionId]) {
+        resumedDrawingsRef.current[questionId] = {};
+      }
+      resumedDrawingsRef.current[questionId][pageIndex] = drawingDataUrl;
+      if (pageSnapshotsRef.current[questionId]) {
+        delete pageSnapshotsRef.current[questionId][pageIndex];
+      }
+      const img = new Image();
+      img.onload = () => {
+        const { width: logW, height: logH } = logicalSizeRef.current;
+        const bScale = backingScaleRef.current || 2;
+        const offscreen = document.createElement('canvas');
+        offscreen.width = Math.max(1, Math.round(logW * bScale));
+        offscreen.height = Math.max(1, Math.round(logH * bScale));
+        const oCtx = offscreen.getContext('2d');
+        if (oCtx) {
+          oCtx.drawImage(img, 0, 0, offscreen.width, offscreen.height);
+          if (!pageSnapshotsRef.current[questionId]) {
+            pageSnapshotsRef.current[questionId] = {};
+          }
+          pageSnapshotsRef.current[questionId][pageIndex] = offscreen;
+        }
+        const activeQ = sessionQuestions?.[currentIndex];
+        if (activeQ && activeQ.id === questionId && activePageIndex === pageIndex) {
+          restorePageSnapshot(questionId, pageIndex);
+        }
+      };
+      img.src = drawingDataUrl;
+    },
+    [sessionQuestions, currentIndex, activePageIndex, restorePageSnapshot]
+  );
+
+  const handleSyncSlideWordBlocks = useCallback(
+    (questionId: string, pageIndex: number, blocks: WordParagraphBlock[]) => {
+      const key = makePageElementsKey(questionId, pageIndex);
+      setPageWordDocs((prev) => ({ ...prev, [key]: blocks }));
+    },
+    []
+  );
+
+  const handleSyncSlideElements = useCallback(
+    (questionId: string, pageIndex: number, nextElements: PaperElement[]) => {
+      const key = makePageElementsKey(questionId, pageIndex);
+      setPageElements((prev) => ({ ...prev, [key]: nextElements }));
+    },
+    []
+  );
+
+  const handleSyncSlideQuestionText = useCallback(
+    (questionId: string, newQuestionText: string) => {
+      setSessionQuestions((prev) =>
+        prev
+          ? prev.map((q) => (q.id === questionId ? { ...q, question: newQuestionText } : q))
+          : prev
+      );
+      if (activeWorkspaceMode === 'general') return;
+      const target = sessionQuestions?.find((q) => q.id === questionId);
+      if (target && onEditQuestion) {
+        const canonical = resolveCanonicalQuestion(target, questions);
+        if (!canEditQuestion || canEditQuestion(canonical)) {
+          onEditQuestion({ ...canonical, question: newQuestionText });
+        }
+      }
+    },
+    [sessionQuestions, questions, onEditQuestion, canEditQuestion, activeWorkspaceMode]
+  );
 
   const buildPaperSheetsPayload = useCallback(
     (targets: PenSheetMeta[]): PaperFileSheetV1[] => {
@@ -1237,13 +1510,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const content = serializePaperWorkspaceHtmlFile({
       paperStyle,
       paperSize,
+      workspaceMode: activeWorkspaceMode,
       activeQuestionIndex: currentIndex,
       activePageIndex,
       sheets,
       pageWidth,
       pageHeight,
     });
-    triggerPaperFileDownload(content, buildPaperFileFilename('all'));
+    triggerPaperFileDownload(
+      content,
+      buildPaperFileFilename('all', Date.now(), activeWorkspaceMode)
+    );
     onNotify(
       `បានទាញយក File ក្រដាស (${sheets.length} ទំព័រ) — បើកមើលក្នុង Browser ឬនាំចូលកែវិញបាន!`,
       'success'
@@ -1255,9 +1532,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const rawText = await file.text();
       const parsed = parsePaperWorkspaceFile(rawText);
       const hydrated = hydrateWorkspaceFromPaperFile(parsed, questions);
+      const nextMode: PenWorkspaceMode = hydrated.workspaceMode || setupMode;
 
       onClearOverride();
-      onClearSavedDraft();
+      if (nextMode === 'general') {
+        onClearSavedGeneralDraft?.();
+      } else {
+        onClearSavedDraft();
+      }
       pageSnapshotsRef.current = {};
       resumedDrawingsRef.current = hydrated.pageDrawings;
       loadedSheetKeyRef.current = null;
@@ -1266,6 +1548,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setPageWordDocs(hydrated.pageWordDocs);
       setSelectedElementId(null);
       setShowTableMenu(false);
+      setActiveWorkspaceMode(nextMode);
+      setSetupMode(nextMode);
       setPaperStyle(hydrated.paperStyle);
       paperSizeRef.current = hydrated.paperSize;
       setPaperSize(hydrated.paperSize);
@@ -1276,9 +1560,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setCurrentIndex(hydrated.activeQuestionIndex);
       setActivePageIndex(hydrated.activePageIndex);
       setShowSolution(false);
+      setEditingGeneralTitle(false);
 
-      const mins = clampMinutes(minutesInput, 30, 180);
-      onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
+      if (nextMode === 'study') {
+        const mins = clampMinutes(minutesInput, 30, 180);
+        onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
+      } else {
+        onStopAndHideTimer();
+      }
       onNotify(
         `បាននាំចូល File ក្រដាស (${parsed.sheets.length} ទំព័រ) ដោយជោគជ័យ — អាចកែប្រែទិន្នន័យលើក្រដាសទាំងអស់បាន!`,
         'success'
@@ -1317,13 +1606,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const content = serializePaperWorkspaceHtmlFile({
         paperStyle,
         paperSize,
+        workspaceMode: activeWorkspaceMode,
         activeQuestionIndex: currentIndex,
         activePageIndex,
         sheets,
         pageWidth,
         pageHeight,
       });
-      triggerPaperFileDownload(content, buildPaperFileFilename(req.scope));
+      triggerPaperFileDownload(
+        content,
+        buildPaperFileFilename(req.scope, Date.now(), activeWorkspaceMode)
+      );
       onNotify(
         `បានទាញយក File ក្រដាស (${sheets.length} ទំព័រ) — បើកមើលក្នុង Browser ឬនាំចូលកែវិញបាន!`,
         'success'
@@ -2571,238 +2864,494 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const resolvedDraftQuestions = savedDraft
       ? resolveSavedQuestions(savedDraft.questionIds, questions)
       : [];
+    const generalDraftSummary = savedGeneralDraft
+      ? resolveGeneralDraftSummary(savedGeneralDraft)
+      : null;
+    const clampedGeneralPages = clampGeneralInitialPages(generalPagesInput);
 
     return (
-      <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
-        {savedDraft && resolvedDraftQuestions.length > 0 && (
-          <div className="mb-6 p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-purple-600 text-white shrink-0">
-                <BookmarkCheck className="w-5 h-5" />
-              </div>
-              <div className="space-y-0.5">
-                <h3 className="font-bold text-sm text-purple-900 dark:text-purple-200">
-                  មានការហ្វឹកហាត់សរសេរដែលបានរក្សាទុក
-                </h3>
-                <p className="text-xs text-purple-700 dark:text-purple-300 flex flex-wrap items-center gap-2 tabular-nums">
-                  <span>
-                    លំហាត់ទី {Math.min(savedDraft.currentIndex + 1, resolvedDraftQuestions.length)} / {resolvedDraftQuestions.length}
-                  </span>
-                  <span>•</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5" />
-                    ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
-                  </span>
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleResumeDraft}
-                className="flex-1 sm:flex-initial px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
-              >
-                <Play className="w-3.5 h-3.5 fill-current" />
-                <span>បន្តសរសេរឡើងវិញ</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClearSavedDraft}
-                aria-label="លុបការរក្សាទុកក្តារសរសេរ"
-                title="លុបចោល"
-                className="p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 transition"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        <div className="flex items-center gap-3 mb-6">
-          <div className="p-3 rounded-2xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400">
-            <PenTool className="w-6 h-6" />
+      <div className="bg-white dark:bg-slate-800 p-5 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+        <div className="flex items-start gap-3 mb-5">
+          <div className="p-3 rounded-2xl bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 shrink-0">
+            {setupMode === 'general' ? (
+              <Briefcase className="w-6 h-6" />
+            ) : (
+              <PenTool className="w-6 h-6" />
+            )}
           </div>
           <div>
-            <h2 className="text-xl font-bold">
-              កំណត់ការហ្វឹកហាត់សរសេរតាមប៊ិក & គូសវាស
-            </h2>
+            <h2 className="text-xl font-bold">ក្តារសរសេរ & គូសវាស</h2>
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              គាំទ្រការសរសេរលើ Tablet (Stylus Pen) និងឧបករណ៍ធរណីមាត្រ
+              ចែកមុខងារចូលប្រើប្រាស់ជាពីរផ្នែក៖ សម្រាប់រៀន ឬសម្រាប់ការងារទូទៅ
             </p>
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-          <div>
-            <label htmlFor="pen-subject" className="block text-sm font-semibold mb-1.5">
-              មុខវិជ្ជា
-            </label>
-            <select
-              id="pen-subject"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+        {/* Dual-Mode Selector: Study vs General Work */}
+        <div
+          data-testid="pen-mode-selector"
+          role="tablist"
+          aria-label="ជ្រើសរើសរបៀបប្រើប្រាស់ក្តារសរសេរ"
+          className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={setupMode === 'study'}
+            data-testid="pen-mode-tab-study"
+            onClick={() => setSetupMode('study')}
+            className={`min-h-[60px] p-4 rounded-2xl border-2 text-left flex items-start gap-3 transition ${
+              setupMode === 'study'
+                ? 'border-purple-600 bg-purple-50/90 dark:bg-purple-950/50 dark:border-purple-400 shadow-sm'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/30 hover:border-purple-300 dark:hover:border-purple-700'
+            }`}
+          >
+            <div
+              className={`p-2.5 rounded-xl shrink-0 ${
+                setupMode === 'study'
+                  ? 'bg-purple-600 text-white'
+                  : 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 border border-slate-200 dark:border-slate-700'
+              }`}
             >
-              <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
-              {subjects.map((sub) => (
-                <option key={sub} value={sub}>
-                  {sub}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="pen-grade" className="block text-sm font-semibold mb-1.5">
-              កម្រិតថ្នាក់
-            </label>
-            <select
-              id="pen-grade"
-              value={gradeLevel}
-              onChange={(e) => setGradeLevel(e.target.value)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            >
-              <option value="all">គ្រប់កម្រិតថ្នាក់ទាំងអស់</option>
-              {gradeLevels.map((grade) => (
-                <option key={grade} value={grade}>
-                  {grade}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="pen-category" className="block text-sm font-semibold mb-1.5">
-              ប្រភេទវិញ្ញាសា
-            </label>
-            <select
-              id="pen-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            >
-              <option value="all">គ្រប់ប្រភេទវិញ្ញាសា</option>
-              {categories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="pen-status" className="block text-sm font-semibold mb-1.5">
-              ស្ថានភាពលំហាត់
-            </label>
-            <select
-              id="pen-status"
-              value={statusFilter}
-              onChange={(e) =>
-                setStatusFilter(e.target.value as QuestionStatus | 'all')
-              }
-              className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-            >
-              <option value="all">ទាំងអស់</option>
-              <option value="unlearned">មិនទាន់បានធ្វើ</option>
-              <option value="learned">បានធ្វើរួច</option>
-              <option value="review">ត្រូវហាត់បន្ថែម</option>
-            </select>
-          </div>
-
-          <div className="sm:col-span-2 grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="pen-count" className="block text-sm font-semibold mb-1.5">
-                ចំនួនលំហាត់
-              </label>
-              <input
-                id="pen-count"
-                type="number"
-                min={1}
-                max={50}
-                disabled={selectionMode === 'manual'}
-                value={selectionMode === 'manual' ? selectedQuestionIds.length : countInput}
-                onChange={(e) => setCountInput(e.target.value)}
-                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none disabled:opacity-60"
-              />
+              <PenTool className="w-5 h-5" />
             </div>
-            <div>
-              <label htmlFor="pen-minutes" className="block text-sm font-semibold mb-1.5">
-                កំណត់នាទី
-              </label>
-              <input
-                id="pen-minutes"
-                type="number"
-                min={1}
-                max={180}
-                value={minutesInput}
-                onChange={(e) => setMinutesInput(e.target.value)}
-                className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
-              />
+            <div className="min-w-0">
+              <div className="font-bold text-sm text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                សម្រាប់រៀន
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                ធ្វើលំហាត់ វិញ្ញាសា នាទីប្រឡង និងអត្រាកំណែគំរូ
+              </p>
             </div>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={setupMode === 'general'}
+            data-testid="pen-mode-tab-general"
+            onClick={() => setSetupMode('general')}
+            className={`min-h-[60px] p-4 rounded-2xl border-2 text-left flex items-start gap-3 transition ${
+              setupMode === 'general'
+                ? 'border-indigo-600 bg-indigo-50/90 dark:bg-indigo-950/50 dark:border-indigo-400 shadow-sm'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/30 hover:border-indigo-300 dark:hover:border-indigo-700'
+            }`}
+          >
+            <div
+              className={`p-2.5 rounded-xl shrink-0 ${
+                setupMode === 'general'
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-400 border border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              <Briefcase className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="font-bold text-sm text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                សម្រាប់ការងារទូទៅ
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                កត់ត្រា បទបង្ហាញស្លាយ គូសប្លង់ តារាង និងឯកសារប្រចាំថ្ងៃ
+              </p>
+            </div>
+          </button>
         </div>
 
-        <QuestionPickerPanel
-          mode={selectionMode}
-          onModeChange={setSelectionMode}
-          candidateQuestions={candidateQuestions}
-          selectedIds={selectedQuestionIds}
-          onChangeSelectedIds={setSelectedQuestionIds}
-          categories={categories}
-          accentColor="purple"
+        {/* Shared hidden input for importing .smartpaper files in both Study and General modes */}
+        <input
+          ref={paperFileInputRef}
+          type="file"
+          accept=".html,.htm,.json,.smartpaper.html,.smartpaper.json,text/html,application/json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) void handleImportPaperFile(file);
+            e.target.value = '';
+          }}
         />
 
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <button
-            type="button"
-            onClick={handleStart}
-            className="flex-1 py-3.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
-          >
-            <Edit3 className="w-5 h-5" />
-            <span>បើកក្តារសរសេរលំហាត់</span>
-          </button>
+        {setupMode === 'study' ? (
+          <div data-testid="pen-setup-study">
+            {savedDraft && resolvedDraftQuestions.length > 0 && (
+              <div className="mb-6 p-4 rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="p-2.5 rounded-xl bg-purple-600 text-white shrink-0">
+                    <BookmarkCheck className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <h3 className="font-bold text-sm text-purple-900 dark:text-purple-200">
+                      មានការហ្វឹកហាត់សរសេរដែលបានរក្សាទុក
+                    </h3>
+                    <p className="text-xs text-purple-700 dark:text-purple-300 flex flex-wrap items-center gap-2 tabular-nums">
+                      <span>
+                        លំហាត់ទី {Math.min(savedDraft.currentIndex + 1, resolvedDraftQuestions.length)} / {resolvedDraftQuestions.length}
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" />
+                        ម៉ោងនៅសល់ {formatClock(savedDraft.remainingSeconds)}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResumeDraft}
+                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>បន្តសរសេរឡើងវិញ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onClearSavedDraft}
+                    aria-label="លុបការរក្សាទុកក្តារសរសេរ"
+                    title="លុបចោល"
+                    className="min-h-[44px] min-w-[44px] p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 flex items-center justify-center transition"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
 
-          {onOpenPdfBookStudio && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenPdfBookStudio({
-                  layoutMode: 'exam-paper',
-                  questionType: 'essay',
-                  subjectFilter: subject,
-                  gradeFilter: gradeLevel,
-                  categoryFilter: categoryId,
-                  selectionMode: selectionMode === 'manual' ? 'manual' : 'filter',
-                  selectedIds: selectionMode === 'manual' ? selectedQuestionIds : [],
-                })
-              }
-              className="sm:w-auto px-4 py-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-200 border border-blue-200 dark:border-blue-800 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
-            >
-              <Printer className="w-4 h-4 shrink-0" />
-              <span>សៀវភៅ / ក្រដាសប្រឡង PDF</span>
-            </button>
-          )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+              <div>
+                <label htmlFor="pen-subject" className="block text-sm font-semibold mb-1.5">
+                  មុខវិជ្ជា
+                </label>
+                <select
+                  id="pen-subject"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="all">គ្រប់មុខវិជ្ជាទាំងអស់</option>
+                  {subjects.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <button
-            type="button"
-            onClick={() => paperFileInputRef.current?.click()}
-            className="sm:w-auto px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2"
-          >
-            <Upload className="w-4 h-4" />
-            <span>នាំចូល File ក្រដាស</span>
-          </button>
-          <input
-            ref={paperFileInputRef}
-            type="file"
-            accept=".html,.htm,.json,.smartpaper.html,.smartpaper.json,text/html,application/json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void handleImportPaperFile(file);
-              e.target.value = '';
-            }}
-          />
-        </div>
+              <div>
+                <label htmlFor="pen-grade" className="block text-sm font-semibold mb-1.5">
+                  កម្រិតថ្នាក់
+                </label>
+                <select
+                  id="pen-grade"
+                  value={gradeLevel}
+                  onChange={(e) => setGradeLevel(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="all">គ្រប់កម្រិតថ្នាក់ទាំងអស់</option>
+                  {gradeLevels.map((grade) => (
+                    <option key={grade} value={grade}>
+                      {grade}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="pen-category" className="block text-sm font-semibold mb-1.5">
+                  ប្រភេទវិញ្ញាសា
+                </label>
+                <select
+                  id="pen-category"
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="all">គ្រប់ប្រភេទវិញ្ញាសា</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="pen-status" className="block text-sm font-semibold mb-1.5">
+                  ស្ថានភាពលំហាត់
+                </label>
+                <select
+                  id="pen-status"
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as QuestionStatus | 'all')
+                  }
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="all">ទាំងអស់</option>
+                  <option value="unlearned">មិនទាន់បានធ្វើ</option>
+                  <option value="learned">បានធ្វើរួច</option>
+                  <option value="review">ត្រូវហាត់បន្ថែម</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2 grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="pen-count" className="block text-sm font-semibold mb-1.5">
+                    ចំនួនលំហាត់
+                  </label>
+                  <input
+                    id="pen-count"
+                    type="number"
+                    min={1}
+                    max={50}
+                    disabled={selectionMode === 'manual'}
+                    value={selectionMode === 'manual' ? selectedQuestionIds.length : countInput}
+                    onChange={(e) => setCountInput(e.target.value)}
+                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="pen-minutes" className="block text-sm font-semibold mb-1.5">
+                    កំណត់នាទី
+                  </label>
+                  <input
+                    id="pen-minutes"
+                    type="number"
+                    min={1}
+                    max={180}
+                    value={minutesInput}
+                    onChange={(e) => setMinutesInput(e.target.value)}
+                    className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <QuestionPickerPanel
+              mode={selectionMode}
+              onModeChange={setSelectionMode}
+              candidateQuestions={candidateQuestions}
+              selectedIds={selectedQuestionIds}
+              onChangeSelectedIds={setSelectedQuestionIds}
+              categories={categories}
+              accentColor="purple"
+            />
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={handleStart}
+                className="flex-1 min-h-[48px] py-3.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+              >
+                <Edit3 className="w-5 h-5" />
+                <span>បើកក្តារសរសេរលំហាត់</span>
+              </button>
+
+              {onOpenPdfBookStudio && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenPdfBookStudio({
+                      layoutMode: 'exam-paper',
+                      questionType: 'essay',
+                      subjectFilter: subject,
+                      gradeFilter: gradeLevel,
+                      categoryFilter: categoryId,
+                      selectionMode: selectionMode === 'manual' ? 'manual' : 'filter',
+                      selectedIds: selectionMode === 'manual' ? selectedQuestionIds : [],
+                    })
+                  }
+                  className="sm:w-auto min-h-[48px] px-4 py-3.5 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-200 border border-blue-200 dark:border-blue-800 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
+                >
+                  <Printer className="w-4 h-4 shrink-0" />
+                  <span>សៀវភៅ / ក្រដាសប្រឡង PDF</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => paperFileInputRef.current?.click()}
+                className="sm:w-auto min-h-[48px] px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2"
+              >
+                <Upload className="w-4 h-4" />
+                <span>នាំចូល File ក្រដាស</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div data-testid="pen-setup-general" className="space-y-5">
+            {savedGeneralDraft && generalDraftSummary && (
+              <div
+                data-testid="general-draft-banner"
+                className="p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-indigo-600 text-white shrink-0">
+                    <BookmarkCheck className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-0.5 min-w-0">
+                    <h3 className="font-bold text-sm text-indigo-950 dark:text-indigo-100">
+                      មានឯកសារការងារទូទៅដែលបានរក្សាទុក
+                    </h3>
+                    <p className="text-xs text-indigo-700 dark:text-indigo-300 flex flex-wrap items-center gap-1.5 tabular-nums">
+                      <span className="font-semibold truncate max-w-[220px]">
+                        {generalDraftSummary.title}
+                      </span>
+                      <span>·</span>
+                      <span>
+                        ផ្នែកទី {Math.min(savedGeneralDraft.currentIndex + 1, generalDraftSummary.sectionCount)} / {generalDraftSummary.sectionCount}
+                      </span>
+                      <span>·</span>
+                      <span>សរុប {generalDraftSummary.totalPages} ទំព័រ</span>
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResumeGeneralDraft}
+                    className="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>បន្តការងារឡើងវិញ</span>
+                  </button>
+                  {onClearSavedGeneralDraft && (
+                    <button
+                      type="button"
+                      onClick={onClearSavedGeneralDraft}
+                      aria-label="លុបឯកសារការងារទូទៅដែលបានរក្សាទុក"
+                      title="លុបចោល"
+                      className="min-h-[44px] min-w-[44px] p-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/30 flex items-center justify-center transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div>
+              <span className="block text-sm font-semibold mb-2">
+                គំរូការងារទូទៅរហ័ស
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {GENERAL_WORK_PRESETS.map((preset) => {
+                  const active = generalPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleApplyGeneralPreset(preset.id)}
+                      className={`min-h-[68px] p-3.5 rounded-2xl border text-left transition ${
+                        active
+                          ? 'border-indigo-600 bg-indigo-50 dark:bg-indigo-950/50 dark:border-indigo-400'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-900/30 hover:border-indigo-300 dark:hover:border-indigo-700'
+                      }`}
+                    >
+                      <div className="font-bold text-xs text-slate-900 dark:text-slate-100">
+                        {preset.label}
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                        {preset.description}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="sm:col-span-2">
+                <label htmlFor="general-title" className="block text-sm font-semibold mb-1.5">
+                  ចំណងជើងឯកសារ / ការងារ
+                </label>
+                <input
+                  id="general-title"
+                  type="text"
+                  value={generalTitleInput}
+                  onChange={(e) => setGeneralTitleInput(e.target.value)}
+                  placeholder="ឧ. កំណត់ត្រាប្រជុំ / បទបង្ហាញស្លាយ / គូសប្លង់ការងារ..."
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="general-paper-style" className="block text-sm font-semibold mb-1.5">
+                  ប្រភេទក្រដាស
+                </label>
+                <select
+                  id="general-paper-style"
+                  value={generalPaperStyle}
+                  onChange={(e) => setGeneralPaperStyle(e.target.value as PaperStyle)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="paper-lined">បន្ទាត់ផ្តេក</option>
+                  <option value="paper-blank">ក្រដាសទទេ</option>
+                  <option value="paper-grid">ក្រឡាការ៉ូ</option>
+                  <option value="paper-dotted">ក្រឡាចំណុច</option>
+                  <option value="paper-khmer-notebook">ក្រឡាសៀវភៅ (៤ ជាន់)</option>
+                  <option value="paper-exam">ក្រដាសប្រឡងស្តង់ដា</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="general-paper-size" className="block text-sm font-semibold mb-1.5">
+                  ទំហំក្រដាស
+                </label>
+                <select
+                  id="general-paper-size"
+                  value={generalPaperSize}
+                  onChange={(e) => setGeneralPaperSize(e.target.value as PaperSizeMode)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  <option value="screen">ទំហំ: ពេញអេក្រង់</option>
+                  <option value="a4-portrait">A4 បញ្ឈរ (Portrait)</option>
+                  <option value="a4-landscape">A4 ផ្តេក (Landscape)</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label htmlFor="general-pages" className="block text-sm font-semibold mb-1.5">
+                  ចំនួនទំព័រដំបូង (១ - ៣០ ទំព័រ)
+                </label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                  <input
+                    id="general-pages"
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={generalPagesInput}
+                    onChange={(e) => setGeneralPagesInput(e.target.value)}
+                    className="w-full sm:w-40 p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none tabular-nums"
+                  />
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    ទំព័រដំបូងនឹងបង្កើតចំនួន {clampedGeneralPages} ទំព័រ (អាចបន្ថែមផ្នែក និងទំព័របន្តទៀតបានគ្រប់ពេល)
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleStartGeneral}
+                data-testid="start-general-workspace-btn"
+                className="flex-1 min-h-[48px] py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+              >
+                <Briefcase className="w-5 h-5" />
+                <span>បើកក្តារសរសេរការងារទូទៅ</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => paperFileInputRef.current?.click()}
+                className="sm:w-auto min-h-[48px] px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2"
+              >
+                <Upload className="w-4 h-4" />
+                <span>នាំចូល File ក្រដាស</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
@@ -2875,98 +3424,215 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       style={pageLocked ? { touchAction: 'none', overscrollBehavior: 'none' } : undefined}
       className={`space-y-3 ${pageLocked ? 'select-none' : ''}`}
     >
-      {/* Question Header */}
+      {/* Workspace Header */}
       <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
+        <div className="flex items-start gap-3 min-w-0">
           <button
             type="button"
             onClick={handleExit}
             aria-label="ត្រឡប់ទៅផ្ទាំងកំណត់"
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 shrink-0 mt-0.5"
+            className="min-h-[40px] min-w-[40px] p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0 mt-0.5"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-purple-100 dark:bg-purple-900/40 text-purple-600 dark:text-purple-400 tabular-nums">
-                លំហាត់ទី {currentIndex + 1} / {total}
-              </span>
-              {total > 1 && (
-                <div className="inline-flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={pageLocked || currentIndex === 0}
-                    onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
-                    aria-label="ថយក្រោយទៅលំហាត់មុន"
-                    title={
-                      pageLocked
-                        ? 'សូមដោះសោរទំព័រជាមុនសិន'
-                        : 'ថយក្រោយទៅលំហាត់មុន'
-                    }
-                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
-                    <span>ថយក្រោយ</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={pageLocked || currentIndex >= total - 1}
-                    onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, 1))}
-                    aria-label="ទៅលំហាត់បន្ទាប់"
-                    title={
-                      pageLocked
-                        ? 'សូមដោះសោរទំព័រជាមុនសិន'
-                        : 'ទៅលំហាត់បន្ទាប់'
-                    }
-                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
-                  >
-                    <span>បន្ទាប់</span>
-                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                  </button>
+          <div className="min-w-0 flex-1">
+            {activeWorkspaceMode === 'general' ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+                  <span className="font-bold text-indigo-600 dark:text-indigo-300">
+                    ការងារទូទៅ
+                  </span>
+                  <span>·</span>
+                  <span className="font-semibold">
+                    ផ្នែកទី {currentIndex + 1} / {total}
+                  </span>
+                  <span>·</span>
+                  <span>
+                    ទំព័រ {activePageIndex + 1} / {totalPages}
+                  </span>
+                  {total > 1 && (
+                    <div className="inline-flex items-center gap-1 ml-1">
+                      <button
+                        type="button"
+                        disabled={pageLocked || currentIndex === 0}
+                        onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+                        aria-label="ផ្នែកមុន"
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                        <span>ផ្នែកមុន</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pageLocked || currentIndex >= total - 1}
+                        onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, 1))}
+                        aria-label="ផ្នែកបន្ទាប់"
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                      >
+                        <span>ផ្នែកបន្ទាប់</span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                {currentQ.subject}
-              </span>
-              {currentQ.gradeLevel && (
-                <span className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
-                  {currentQ.gradeLevel}
-                </span>
-              )}
-            </div>
-            <h3 className="font-bold text-base sm:text-lg mt-1 break-words">{currentQ.question}</h3>
+
+                {editingGeneralTitle ? (
+                  <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                    <input
+                      type="text"
+                      aria-label="កែចំណងជើងឯកសារ"
+                      value={generalTitleDraft}
+                      onChange={(e) => setGeneralTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleSaveInlineGeneralTitle();
+                        } else if (e.key === 'Escape') {
+                          setEditingGeneralTitle(false);
+                        }
+                      }}
+                      autoFocus
+                      className="flex-1 min-w-[180px] px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-indigo-400 text-sm font-bold outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveInlineGeneralTitle}
+                      aria-label="រក្សាទុកចំណងជើង"
+                      className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap shrink-0"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>រក្សាទុក</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGeneralTitle(false)}
+                      className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold transition whitespace-nowrap shrink-0"
+                    >
+                      បោះបង់
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 mt-1 min-w-0">
+                    <h3
+                      data-testid="general-active-title"
+                      className="font-bold text-base sm:text-lg break-words"
+                    >
+                      {currentQ.question}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGeneralTitleDraft(currentQ.question);
+                        setEditingGeneralTitle(true);
+                      }}
+                      aria-label="កែចំណងជើងឯកសារ"
+                      title="កែចំណងជើង"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 transition shrink-0"
+                    >
+                      <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-purple-600 dark:text-purple-400 tabular-nums">
+                    លំហាត់ទី {currentIndex + 1} / {total}
+                  </span>
+                  {total > 1 && (
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={pageLocked || currentIndex === 0}
+                        onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+                        aria-label="ថយក្រោយទៅលំហាត់មុន"
+                        title={
+                          pageLocked
+                            ? 'សូមដោះសោរទំព័រជាមុនសិន'
+                            : 'ថយក្រោយទៅលំហាត់មុន'
+                        }
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5 shrink-0" />
+                        <span>ថយក្រោយ</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pageLocked || currentIndex >= total - 1}
+                        onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, 1))}
+                        aria-label="ទៅលំហាត់បន្ទាប់"
+                        title={
+                          pageLocked
+                            ? 'សូមដោះសោរទំព័រជាមុនសិន'
+                            : 'ទៅលំហាត់បន្ទាប់'
+                        }
+                        className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 text-[11px] font-bold inline-flex items-center gap-0.5 transition whitespace-nowrap shrink-0"
+                      >
+                        <span>បន្ទាប់</span>
+                        <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                      </button>
+                    </div>
+                  )}
+                  <span className="text-xs text-slate-500 dark:text-slate-400">
+                    · {currentQ.subject}
+                  </span>
+                  {currentQ.gradeLevel && (
+                    <span className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                      · {currentQ.gradeLevel}
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-bold text-base sm:text-lg mt-1 break-words">{currentQ.question}</h3>
+              </>
+            )}
           </div>
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto">
-          <button
-            type="button"
-            onClick={() => setShowSolution((prev) => !prev)}
-            className="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
-          >
-            <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="truncate">អត្រាកំណែគំរូ</span>
-          </button>
-          {onEditQuestion && (
+          {activeWorkspaceMode === 'general' ? (
             <button
               type="button"
-              onClick={() => {
-                const canonical = resolveCanonicalQuestion(currentQ, questions);
-                if (canEditQuestion && !canEditQuestion(canonical)) {
-                  onNotify(
-                    'អាចកែសម្រួលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
-                    'warning'
-                  );
-                  return;
-                }
-                setEditingQuestion(canonical);
-              }}
-              aria-label="កែសម្រួលសំណួរ និងចម្លើយ"
-              className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
+              onClick={handleAddGeneralSection}
+              disabled={pageLocked}
+              data-testid="add-general-section-btn"
+              className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-40 transition whitespace-nowrap"
             >
-              <Edit2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">កែសម្រួល</span>
+              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>+ ផ្នែកថ្មី</span>
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowSolution((prev) => !prev)}
+                className="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
+              >
+                <Eye className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span className="truncate">អត្រាកំណែគំរូ</span>
+              </button>
+              {onEditQuestion && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const canonical = resolveCanonicalQuestion(currentQ, questions);
+                    if (canEditQuestion && !canEditQuestion(canonical)) {
+                      onNotify(
+                        'អាចកែសម្រួលបានតែសំណួរដែលអ្នកជាអ្នកបង្កើត ឬ Admin ប៉ុណ្ណោះ!',
+                        'warning'
+                      );
+                      return;
+                    }
+                    setEditingQuestion(canonical);
+                  }}
+                  aria-label="កែសម្រួលសំណួរ និងចម្លើយ"
+                  className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-900/40 text-slate-700 hover:text-blue-700 dark:text-slate-200 dark:hover:text-blue-300 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition"
+                >
+                  <Edit2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                  <span className="truncate">កែសម្រួល</span>
+                </button>
+              )}
+            </>
           )}
           <button
             type="button"
@@ -2989,8 +3655,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       </div>
 
-      {/* Sample Solution Drawer */}
-      {showSolution && (
+      {/* Sample Solution Drawer (Study Mode Only) */}
+      {activeWorkspaceMode === 'study' && showSolution && (
         <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 rounded-2xl">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h4 className="font-bold text-sm text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
@@ -4364,69 +5030,143 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       </div>
 
-      {/* Self-Assessment & Next Controls */}
-      <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-            វាយតម្លៃខ្លួនឯង៖
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              onPlaySound('correct');
-              onRateQuestion(currentQ.id, true);
-              onNotify('អស្ចារ្យ! បានកត់ត្រាថាធ្វើបានល្អ', 'success');
-            }}
-            className="px-4 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <ThumbsUp className="w-4 h-4" />
-            <span>ធ្វើបានល្អ</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              onPlaySound('wrong');
-              onRateQuestion(currentQ.id, false);
-              onNotify('បានកត់ត្រាទុកក្នុងបញ្ជីត្រូវហាត់បន្ថែម', 'warning');
-            }}
-            className="px-4 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <AlertTriangle className="w-4 h-4" />
-            <span>ត្រូវហាត់បន្ថែម</span>
-          </button>
-        </div>
+      {/* Footer Controls */}
+      {activeWorkspaceMode === 'general' ? (
+        <div
+          data-testid="general-workspace-footer"
+          className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={pageLocked || activePageIndex === 0}
+              onClick={() => switchPage(Math.max(0, activePageIndex - 1))}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>ទំព័រមុន</span>
+            </button>
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 px-1.5 tabular-nums">
+              ទំព័រ {activePageIndex + 1} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={pageLocked || activePageIndex >= totalPages - 1}
+              onClick={() => switchPage(Math.min(totalPages - 1, activePageIndex + 1))}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <span>ទំព័របន្ទាប់</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              disabled={pageLocked}
+              onClick={handleAddPage}
+              className="min-h-[42px] px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 disabled:opacity-40 text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+            >
+              <FilePlus2 className="w-4 h-4" />
+              <span>+ បន្ថែមទំព័រ</span>
+            </button>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={pageLocked || currentIndex === 0}
-            onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
-            aria-label="ថយក្រោយទៅលំហាត់មុន"
-            className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-            <span>ថយក្រោយ</span>
-          </button>
-          <button
-            type="button"
-            disabled={pageLocked}
-            onClick={() => {
-              if (currentIndex < total - 1) {
-                switchQuestion(stepQuestionIndex(currentIndex, total, 1));
-              } else {
-                onNotify('អ្នកបានបញ្ចប់លំហាត់ទាំងអស់ហើយ!', 'success');
-              }
-            }}
-            className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
-          >
-            <span>បន្ទាប់</span>
-            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            {total > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={pageLocked || currentIndex === 0}
+                  onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+                  className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>ផ្នែកមុន</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={pageLocked || currentIndex >= total - 1}
+                  onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, 1))}
+                  className="min-h-[42px] px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 text-xs font-bold inline-flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <span>ផ្នែកបន្ទាប់</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleExit}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
+            >
+              <BookmarkCheck className="w-4 h-4" />
+              <span>រក្សាទុក & ចាកចេញ</span>
+            </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              វាយតម្លៃខ្លួនឯង៖
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                onPlaySound('correct');
+                onRateQuestion(currentQ.id, true);
+                onNotify('អស្ចារ្យ! បានកត់ត្រាថាធ្វើបានល្អ', 'success');
+              }}
+              className="px-4 py-2 rounded-xl bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <ThumbsUp className="w-4 h-4" />
+              <span>ធ្វើបានលអ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onPlaySound('wrong');
+                onRateQuestion(currentQ.id, false);
+                onNotify('បានកត់ត្រាទុកក្នុងបញ្ជីត្រូវហាត់បន្ថែម', 'warning');
+              }}
+              className="px-4 py-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span>ត្រូវហាត់បន្ថែម</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={pageLocked || currentIndex === 0}
+              onClick={() => switchQuestion(stepQuestionIndex(currentIndex, total, -1))}
+              aria-label="ថយក្រោយទៅលំហាត់មុន"
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 disabled:opacity-40 disabled:cursor-not-allowed text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>ថយក្រោយ</span>
+            </button>
+            <button
+              type="button"
+              disabled={pageLocked}
+              onClick={() => {
+                if (currentIndex < total - 1) {
+                  switchQuestion(stepQuestionIndex(currentIndex, total, 1));
+                } else {
+                  onNotify('អ្នកបានបញ្ចប់លំហាត់ទាំងអស់ហើយ!', 'success');
+                }
+              }}
+              className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+            >
+              <span>បន្ទាប់</span>
+              <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <PenExportModal
         open={showExportModal}
+        workspaceMode={activeWorkspaceMode}
         allSheets={allSessionSheets}
         currentQuestionId={currentQ.id}
         currentPageIndex={activePageIndex}
@@ -4441,10 +5181,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         initialIndex={slideshowStartIndex}
         loading={slideshowLoading}
         onClose={() => setSlideshowOpen(false)}
+        onSyncSlideInk={handleSyncSlideInk}
+        onSyncSlideWordBlocks={handleSyncSlideWordBlocks}
+        onSyncSlideElements={handleSyncSlideElements}
+        onSyncQuestionText={handleSyncSlideQuestionText}
       />
 
       <EditQuestionModal
-        question={editingQuestion}
+        question={activeWorkspaceMode === 'study' ? editingQuestion : null}
         allQuestions={questions}
         categories={categories}
         lockType={true}

@@ -20,9 +20,15 @@ export const ExitSessionModal: React.FC<ExitSessionModalProps> = ({
   if (!open || !mode) return null;
 
   const isExam = mode === 'exam';
+  const isGeneralPen = mode === 'pen_general';
   const titleText = isExam
     ? 'តើអ្នកចង់ចាកចេញពីការប្រឡងមែនទេ?'
-    : 'តើអ្នកចង់ចាកចេញពីការរៀនមែនទេ?';
+    : isGeneralPen
+      ? 'តើអ្នកចង់ចាកចេញពីក្តារការងារទូទៅមែនទេ?'
+      : 'តើអ្នកចង់ចាកចេញពីការរៀនមែនទេ?';
+  const descText = isGeneralPen
+    ? 'អ្នកអាចរក្សាទុកឯកសារ និងគំនូសបច្ចុប្បន្នដើម្បីបន្តនៅពេលក្រោយ ឬចាកចេញដោយមិនរក្សាទុក។'
+    : 'អ្នកអាចរក្សាទុកដំណើរការបច្ចុប្បន្នដើម្បីបន្តនៅពេលក្រោយ ឬចាកចេញដោយមិនរក្សាទុក។ នាឡិកាកំណត់ម៉ោងនឹងឈប់ដើរ និងលាក់ទុក។';
 
   return (
     <div
@@ -44,7 +50,7 @@ export const ExitSessionModal: React.FC<ExitSessionModalProps> = ({
               {titleText}
             </h3>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              អ្នកអាចរក្សាទុកដំណើរការបច្ចុប្បន្នដើម្បីបន្តនៅពេលក្រោយ ឬចាកចេញដោយមិនរក្សាទុក។ នាឡិកាកំណត់ម៉ោងនឹងឈប់ដើរ និងលាក់ទុក។
+              {descText}
             </p>
           </div>
         </div>

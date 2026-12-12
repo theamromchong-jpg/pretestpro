@@ -277,45 +277,91 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       };
     }
 
-    const penRaw = parsed.pen as Partial<SavedPenSession> | undefined;
-    if (
-      penRaw &&
-      penRaw.mode === 'pen' &&
-      Array.isArray(penRaw.questionIds) &&
-      penRaw.questionIds.length > 0
-    ) {
-      out.pen = {
-        mode: 'pen',
-        questionIds: penRaw.questionIds.map((id) => String(id)),
-        currentIndex: Math.max(0, Math.floor(Number(penRaw.currentIndex) || 0)),
-        showSolution: Boolean(penRaw.showSolution),
+    const parsePenSession = (
+      rawPen: Partial<SavedPenSession> | undefined,
+      expectedMode: 'pen' | 'pen_general'
+    ): SavedPenSession | undefined => {
+      if (
+        !rawPen ||
+        (rawPen.mode !== expectedMode && !(expectedMode === 'pen' && rawPen.mode === 'pen')) ||
+        !Array.isArray(rawPen.questionIds) ||
+        rawPen.questionIds.length === 0
+      ) {
+        return undefined;
+      }
+
+      const workspaceMode =
+        rawPen.workspaceMode === 'general' || expectedMode === 'pen_general'
+          ? 'general'
+          : 'study';
+
+      const generalDocuments = Array.isArray(rawPen.generalDocuments)
+        ? rawPen.generalDocuments
+            .filter(
+              (d): d is Question =>
+                Boolean(d && typeof d === 'object' && typeof d.id === 'string' && d.id.trim())
+            )
+            .map((d) => ({
+              ...d,
+              type: 'essay' as const,
+              subject: typeof d.subject === 'string' && d.subject.trim() ? d.subject : 'ការងារទូទៅ',
+              question: typeof d.question === 'string' && d.question.trim() ? d.question : 'ឯកសារការងារទូទៅ',
+              options: Array.isArray(d.options) ? d.options : [],
+              correctIndex: -1,
+              explanation: typeof d.explanation === 'string' ? d.explanation : '',
+            }))
+        : undefined;
+
+      return {
+        mode: expectedMode,
+        workspaceMode,
+        questionIds: rawPen.questionIds.map((id) => String(id)),
+        ...(generalDocuments && generalDocuments.length > 0 ? { generalDocuments } : {}),
+        ...(typeof rawPen.generalTitle === 'string' && rawPen.generalTitle.trim()
+          ? { generalTitle: rawPen.generalTitle.trim() }
+          : {}),
+        currentIndex: Math.max(0, Math.floor(Number(rawPen.currentIndex) || 0)),
+        showSolution: Boolean(rawPen.showSolution),
         pageCounts:
-          penRaw.pageCounts && typeof penRaw.pageCounts === 'object'
-            ? penRaw.pageCounts
+          rawPen.pageCounts && typeof rawPen.pageCounts === 'object'
+            ? rawPen.pageCounts
             : {},
-        activePageIndex: Math.max(0, Math.floor(Number(penRaw.activePageIndex) || 0)),
-        paperStyle: penRaw.paperStyle || 'paper-exam',
+        activePageIndex: Math.max(0, Math.floor(Number(rawPen.activePageIndex) || 0)),
+        paperStyle: rawPen.paperStyle || (workspaceMode === 'general' ? 'paper-lined' : 'paper-exam'),
         paperSize:
-          penRaw.paperSize === 'a4-portrait' ||
-          penRaw.paperSize === 'a4-landscape' ||
-          penRaw.paperSize === 'screen'
-            ? penRaw.paperSize
+          rawPen.paperSize === 'a4-portrait' ||
+          rawPen.paperSize === 'a4-landscape' ||
+          rawPen.paperSize === 'screen'
+            ? rawPen.paperSize
             : undefined,
         pageDrawings:
-          penRaw.pageDrawings && typeof penRaw.pageDrawings === 'object'
-            ? penRaw.pageDrawings
+          rawPen.pageDrawings && typeof rawPen.pageDrawings === 'object'
+            ? rawPen.pageDrawings
             : undefined,
         pageElements:
-          penRaw.pageElements && typeof penRaw.pageElements === 'object'
-            ? penRaw.pageElements
+          rawPen.pageElements && typeof rawPen.pageElements === 'object'
+            ? rawPen.pageElements
             : undefined,
         pageWordDocs:
-          penRaw.pageWordDocs && typeof penRaw.pageWordDocs === 'object'
-            ? penRaw.pageWordDocs
+          rawPen.pageWordDocs && typeof rawPen.pageWordDocs === 'object'
+            ? rawPen.pageWordDocs
             : undefined,
-        remainingSeconds: Math.max(1, Math.floor(Number(penRaw.remainingSeconds) || 1800)),
-        savedAtMs: Number(penRaw.savedAtMs) || Date.now(),
+        remainingSeconds: Math.max(1, Math.floor(Number(rawPen.remainingSeconds) || 1800)),
+        savedAtMs: Number(rawPen.savedAtMs) || Date.now(),
       };
+    };
+
+    const parsedPen = parsePenSession(parsed.pen as Partial<SavedPenSession> | undefined, 'pen');
+    if (parsedPen) {
+      out.pen = parsedPen;
+    }
+
+    const parsedGeneralPen = parsePenSession(
+      parsed.pen_general as Partial<SavedPenSession> | undefined,
+      'pen_general'
+    );
+    if (parsedGeneralPen) {
+      out.pen_general = parsedGeneralPen;
     }
 
     const examRaw = parsed.exam as Partial<SavedExamSession> | undefined;

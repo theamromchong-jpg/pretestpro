@@ -157,6 +157,68 @@
     0 0;
 }
 
+/* Keep projected presentation slide sheets crisp white paper regardless of dark UI chrome */
+.presentation-paper-sheet.paper-blank {
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+.presentation-paper-sheet.paper-lined {
+  background-color: #ffffff;
+  background-image: linear-gradient(#e2e8f0 1px, transparent 1px);
+  background-size: 100% 32px;
+  color: #0f172a;
+}
+
+.presentation-paper-sheet.paper-grid {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, #e2e8f0 1px, transparent 1px),
+    linear-gradient(to bottom, #e2e8f0 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: #0f172a;
+}
+
+.presentation-paper-sheet.paper-dotted {
+  background-color: #ffffff;
+  background-image: radial-gradient(#cbd5e1 1.5px, transparent 1.5px);
+  background-size: 20px 20px;
+  color: #0f172a;
+}
+
+.presentation-paper-sheet.paper-exam {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, transparent 48px, #0f172a 48px, #0f172a 50px, transparent 50px),
+    linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+  background-size: 100% 100%, 100% 30px;
+  background-position: 0 0, 0 28px;
+  color: #0f172a;
+}
+
+.presentation-paper-sheet.paper-khmer-notebook {
+  background-color: #ffffff;
+  background-image:
+    linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 86.5px, transparent 86.5px),
+    linear-gradient(to bottom, #64748b 1px, transparent 1px),
+    linear-gradient(to right, #ffffff 84px, transparent 84px),
+    linear-gradient(to right, #64748b 1px, transparent 1px),
+    linear-gradient(to bottom, #cbd5e1 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 40px,
+    100% 100%,
+    40px 100%,
+    100% 10px;
+  background-position:
+    0 0,
+    0 0,
+    0 0,
+    86px 0,
+    0 0;
+  color: #0f172a;
+}
+
 /* Prevent touch scrolling on canvas */
 canvas.drawing-surface {
   touch-action: none;
@@ -286,6 +348,21 @@ canvas.drawing-surface {
 
 .slide-anim-push-prev {
   animation: slidePushPrev var(--slide-dur, 550ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes pointerRipple {
+  0% {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) scale3d(0.45, 0.45, 1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale3d(2.1, 2.1, 1);
+  }
+}
+
+.pointer-ripple-ring {
+  animation: pointerRipple 480ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

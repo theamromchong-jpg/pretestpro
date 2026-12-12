@@ -3,6 +3,7 @@ import type {
   PaperElement,
   PaperSizeMode,
   PaperStyle,
+  PenWorkspaceMode,
   Question,
   WordParagraphBlock,
 } from '../types/exam';
@@ -36,6 +37,7 @@ export interface PaperFileSheetV1 {
 export interface PaperWorkspaceFileV1 {
   format: typeof PAPER_FILE_FORMAT;
   version: typeof PAPER_FILE_VERSION;
+  workspaceMode?: PenWorkspaceMode;
   exportedAt: string;
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
@@ -197,7 +199,8 @@ function sanitizePaperElement(raw: unknown): PaperElement | null {
 
 export function buildPaperFileFilename(
   scope: PenExportScope = 'all',
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  workspaceMode: PenWorkspaceMode = 'study'
 ): string {
   const scopeTag =
     scope === 'current'
@@ -205,12 +208,14 @@ export function buildPaperFileFilename(
       : scope === 'selected'
         ? 'SelectedPages'
         : 'AllPages';
-  return `SmartExam_Paper_${scopeTag}_${nowMs}.smartpaper.html`;
+  const prefix = workspaceMode === 'general' ? 'GeneralWork_Paper' : 'SmartExam_Paper';
+  return `${prefix}_${scopeTag}_${nowMs}.smartpaper.html`;
 }
 
 export function buildPaperWorkspacePayload(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
   sheets: PaperFileSheetV1[];
@@ -230,6 +235,7 @@ export function buildPaperWorkspacePayload(params: {
   return {
     format: PAPER_FILE_FORMAT,
     version: PAPER_FILE_VERSION,
+    ...(params.workspaceMode ? { workspaceMode: params.workspaceMode } : {}),
     exportedAt: params.nowIso || new Date().toISOString(),
     paperStyle: params.paperStyle,
     paperSize: params.paperSize,
@@ -254,6 +260,7 @@ export function buildPaperWorkspacePayload(params: {
 export function serializePaperWorkspaceFile(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
   sheets: PaperFileSheetV1[];
@@ -422,6 +429,7 @@ function renderHtmlElementsLayer(elements: PaperElement[]): string {
 export function serializePaperWorkspaceHtmlFile(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
   sheets: PaperFileSheetV1[];
@@ -441,6 +449,7 @@ export function serializePaperWorkspaceHtmlFile(params: {
     params.pageWidth,
     params.pageHeight
   );
+  const isGeneralMode = payload.workspaceMode === 'general';
 
   const sheetsHtml = payload.sheets
     .map((sheet, idx) => {
@@ -457,11 +466,14 @@ export function serializePaperWorkspaceHtmlFile(params: {
       const gradeTag = sheet.gradeLevel
         ? `<span class="meta-badge">${escapeHtml(sheet.gradeLevel)}</span>`
         : '';
+      const metaLabel = isGeneralMode
+        ? `ផ្នែកទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}`
+        : `លំហាត់ទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}`;
       return `
       <section class="sheet-card">
         <header class="sheet-header">
           <div class="sheet-meta">
-            <span class="meta-title">លំហាត់ទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}</span>
+            <span class="meta-title">${metaLabel}</span>
             <span class="meta-badge">${escapeHtml(sheet.subject || 'ទូទៅ')}</span>
             ${gradeTag}
             <span class="meta-num">#${idx + 1}/${payload.sheets.length}</span>
@@ -481,13 +493,14 @@ export function serializePaperWorkspaceHtmlFile(params: {
 
   const exportedDateLabel = escapeHtml(payload.exportedAt.slice(0, 10));
   const styleLabel = escapeHtml(getPaperStyleKhmerName(payload.paperStyle));
+  const docTitleLabel = isGeneralMode ? 'ឯកសារការងារទូទៅ' : 'សន្លឹកកិច្ចការ Smart Exam';
 
   return `<!DOCTYPE html>
 <html lang="km">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>សន្លឹកកិច្ចការ Smart Exam (${payload.sheets.length} ទំព័រ)</title>
+  <title>${docTitleLabel} (${payload.sheets.length} ទំព័រ)</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Battambang:wght@400;700&family=Kantumruy+Pro:wght@400;600;700&family=Moul&family=Siemreap&display=swap" rel="stylesheet" />
@@ -720,7 +733,7 @@ export function serializePaperWorkspaceHtmlFile(params: {
 <body>
   <div class="topbar">
     <div>
-      <div class="topbar-title">សន្លឹកកិច្ចការ Smart Exam • ${payload.sheets.length} ទំព័រ</div>
+      <div class="topbar-title">${docTitleLabel} • ${payload.sheets.length} ទំព័រ</div>
       <div class="topbar-sub">${styleLabel} • កាលបរិច្ឆេទ ${exportedDateLabel} • អាចនាំចូលទៅកែប្រែក្នុងកម្មវិធីវិញបាន</div>
     </div>
     <button type="button" class="print-btn" onclick="window.print()">បោះពុម្ព / Save PDF</button>
@@ -888,9 +901,15 @@ export function parsePaperWorkspaceFile(rawText: string): PaperWorkspaceFileV1 {
     );
   }
 
+  const parsedWorkspaceMode: PenWorkspaceMode | undefined =
+    obj.workspaceMode === 'general' || obj.workspaceMode === 'study'
+      ? obj.workspaceMode
+      : undefined;
+
   return {
     format: PAPER_FILE_FORMAT,
     version: PAPER_FILE_VERSION,
+    ...(parsedWorkspaceMode ? { workspaceMode: parsedWorkspaceMode } : {}),
     exportedAt:
       typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     paperStyle,
@@ -918,6 +937,7 @@ export interface HydratedPaperWorkspace {
   pageWordDocs: Record<string, WordParagraphBlock[]>;
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
 }
@@ -944,7 +964,8 @@ export function hydrateWorkspaceFromPaperFile(
           type: 'essay',
           subject: sheet.subject || 'ទូទៅ',
           gradeLevel: sheet.gradeLevel,
-          categoryId: 'imported_paper',
+          categoryId:
+            file.workspaceMode === 'general' ? 'general_work' : 'imported_paper',
           question: sheet.questionText,
           options: [],
           correctIndex: -1,
@@ -1001,6 +1022,7 @@ export function hydrateWorkspaceFromPaperFile(
     pageWordDocs,
     paperStyle: file.paperStyle,
     paperSize: file.paperSize,
+    ...(file.workspaceMode ? { workspaceMode: file.workspaceMode } : {}),
     activeQuestionIndex: safeQIdx,
     activePageIndex: safePageIdx,
   };

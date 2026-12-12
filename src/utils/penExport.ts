@@ -18,10 +18,12 @@ import JSZip from 'jszip';
 import type {
   PaperElement,
   PaperStyle,
+  PenWorkspaceMode,
   Question,
   WordParagraphBlock,
 } from '../types/exam';
 import { getKhmerFontCss, wrapCanvasTextLines } from './paperElements';
+import { formatPenSheetHeaderLabel } from './generalWorkspace';
 import {
   buildDocxParagraphsFromWordBlocks,
   drawWordBlocksOnCtx,
@@ -51,6 +53,7 @@ export interface PenSheetMeta {
   gradeLevel?: string;
   pageIndex: number;
   totalPagesInQuestion: number;
+  workspaceMode?: PenWorkspaceMode;
 }
 
 export interface RenderedPenSheet {
@@ -69,7 +72,8 @@ export function makeSheetKey(questionId: string, pageIndex: number): string {
 
 export function buildSessionSheetMetas(
   questions: Question[],
-  pageCounts: Record<string, number>
+  pageCounts: Record<string, number>,
+  workspaceMode: PenWorkspaceMode = 'study'
 ): PenSheetMeta[] {
   const result: PenSheetMeta[] = [];
   for (let qIdx = 0; qIdx < questions.length; qIdx++) {
@@ -85,6 +89,7 @@ export function buildSessionSheetMetas(
         gradeLevel: q.gradeLevel,
         pageIndex: pIdx,
         totalPagesInQuestion: totalPages,
+        workspaceMode,
       });
     }
   }
@@ -138,11 +143,13 @@ export function buildExportFilename(
   scope: PenExportScope,
   sheetCount: number,
   nowMs: number = Date.now(),
-  imageBundleMode: ImageBundleMode = 'zip'
+  imageBundleMode: ImageBundleMode = 'zip',
+  workspaceMode: PenWorkspaceMode = 'study'
 ): string {
   const scopeTag =
     scope === 'current' ? 'CurrentPage' : scope === 'selected' ? 'SelectedPages' : 'AllPages';
-  const base = `ExamPrep_${scopeTag}_${nowMs}`;
+  const prefix = workspaceMode === 'general' ? 'GeneralWork' : 'ExamPrep';
+  const base = `${prefix}_${scopeTag}_${nowMs}`;
   if (format === 'pdf') return `${base}.pdf`;
   if (format === 'docx') return `${base}.docx`;
   if (format === 'pptx') return `${base}.pptx`;
@@ -160,7 +167,9 @@ export function buildIndividualImageFilename(
 ): string {
   const num = String(idx + 1).padStart(2, '0');
   const ext = format === 'jpg' ? 'jpg' : 'png';
-  return `ExamPrep_${num}_Q${meta.questionIndex + 1}_Page${meta.pageIndex + 1}_${nowMs}.${ext}`;
+  const prefix = meta.workspaceMode === 'general' ? 'GeneralWork' : 'ExamPrep';
+  const secTag = meta.workspaceMode === 'general' ? 'Sec' : 'Q';
+  return `${prefix}_${num}_${secTag}${meta.questionIndex + 1}_Page${meta.pageIndex + 1}_${nowMs}.${ext}`;
 }
 
 export function base64ToUint8Array(dataUrl: string): Uint8Array {
@@ -509,9 +518,7 @@ export async function renderPenSheetComposite(params: {
 
     ctx.fillStyle = '#4f46e5';
     ctx.font = 'bold 12px "Kantumruy Pro", system-ui, sans-serif';
-    const metaLabel = `លំហាត់ទី ${meta.questionIndex + 1} • ${meta.subject}${
-      meta.gradeLevel ? ` (${meta.gradeLevel})` : ''
-    } — ទំព័រ ${meta.pageIndex + 1}/${meta.totalPagesInQuestion}`;
+    const metaLabel = formatPenSheetHeaderLabel(meta);
     ctx.fillText(metaLabel, 20, 24);
 
     ctx.fillStyle = '#0f172a';
@@ -597,9 +604,7 @@ function buildEditableDocxChildren(sheets: RenderedPenSheet[]): (Paragraph | Tab
         spacing: { after: 80 },
         children: [
           new TextRun({
-            text: `លំហាត់ទី ${sheet.meta.questionIndex + 1} • ${sheet.meta.subject}${
-              sheet.meta.gradeLevel ? ` (${sheet.meta.gradeLevel})` : ''
-            } — ទំព័រ ${sheet.meta.pageIndex + 1}/${sheet.meta.totalPagesInQuestion}`,
+            text: formatPenSheetHeaderLabel(sheet.meta),
             bold: true,
             size: 20,
             color: '4F46E5',
@@ -729,7 +734,16 @@ export async function exportRenderedSheets(params: {
   }
 
   const nowMs = Date.now();
-  const filename = buildExportFilename(format, scope, sheets.length, nowMs, imageBundleMode);
+  const modeForFilename: PenWorkspaceMode =
+    sheets[0]?.meta.workspaceMode === 'general' ? 'general' : 'study';
+  const filename = buildExportFilename(
+    format,
+    scope,
+    sheets.length,
+    nowMs,
+    imageBundleMode,
+    modeForFilename
+  );
 
   if (format === 'pdf') {
     const first = sheets[0];

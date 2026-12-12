@@ -1,4 +1,10 @@
-import type { SlideshowTransition } from '../types/exam';
+import type {
+  PaperElement,
+  PaperStyle,
+  SlideshowTransition,
+  WordParagraphBlock,
+} from '../types/exam';
+import type { PenSheetMeta } from './penExport';
 
 export interface SlideshowTransitionOption {
   id: SlideshowTransition;
@@ -21,6 +27,21 @@ export const SLIDESHOW_DURATIONS = [
 ] as const;
 
 export type SlideDirection = 'next' | 'prev';
+export type PresentationViewMode = 'preview' | 'present';
+export type PresentationTool = 'pointer' | 'text' | 'pen' | 'highlighter' | 'eraser';
+export type BigPointerStyle = 'laser' | 'spotlight' | 'arrow';
+export type BigPointerSize = 'md' | 'lg' | 'xl';
+
+export interface SlideLiveEntry {
+  meta: PenSheetMeta;
+  paperStyle: PaperStyle;
+  logicalWidth: number;
+  logicalHeight: number;
+  drawingDataUrl?: string;
+  wordBlocks: WordParagraphBlock[];
+  elements: PaperElement[];
+  thumbnailUrl?: string;
+}
 
 export function stepSlideIndex(
   currentIndex: number,
@@ -61,3 +82,49 @@ export function clampSlideIntervalSec(raw: number): number {
   if (!Number.isFinite(raw)) return 5;
   return Math.max(2, Math.min(60, Math.round(raw)));
 }
+
+export function computePresentationStageScale(
+  stageWidth: number,
+  stageHeight: number,
+  slideWidth: number,
+  slideHeight: number,
+  paddingPx = 24
+): number {
+  const safeSlideW = Math.max(100, slideWidth);
+  const safeSlideH = Math.max(100, slideHeight);
+  const availW = Math.max(120, stageWidth - paddingPx * 2);
+  const availH = Math.max(120, stageHeight - paddingPx * 2);
+  const rawScale = Math.min(availW / safeSlideW, availH / safeSlideH);
+  return Math.max(0.2, Math.min(3.5, rawScale));
+}
+
+export function computeThumbnailPreviewLayout(
+  boxWidth: number,
+  boxHeight: number,
+  slideWidth: number,
+  slideHeight: number
+): { scale: number; scaledWidth: number; scaledHeight: number } {
+  const safeBoxW = Math.max(32, boxWidth);
+  const safeBoxH = Math.max(24, boxHeight);
+  const safeSlideW = Math.max(100, slideWidth);
+  const safeSlideH = Math.max(100, slideHeight);
+  const scale = Math.min(safeBoxW / safeSlideW, safeBoxH / safeSlideH);
+  return {
+    scale,
+    scaledWidth: Math.round(safeSlideW * scale),
+    scaledHeight: Math.round(safeSlideH * scale),
+  };
+}
+
+export function getBigPointerPixelSize(size: BigPointerSize): number {
+  switch (size) {
+    case 'md':
+      return 32;
+    case 'xl':
+      return 68;
+    case 'lg':
+    default:
+      return 48;
+  }
+}
+

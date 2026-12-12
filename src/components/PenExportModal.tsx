@@ -11,6 +11,8 @@ import {
   Square,
   X,
 } from 'lucide-react';
+import type { PenWorkspaceMode } from '../types/exam';
+import { formatPenSheetShortLabel } from '../utils/generalWorkspace';
 import {
   filterSheetsByScope,
   makeSheetKey,
@@ -39,6 +41,7 @@ interface PenExportModalProps {
   currentQuestionId: string;
   currentPageIndex: number;
   hasWordContent?: boolean;
+  workspaceMode?: PenWorkspaceMode;
   onClose: () => void;
   onExport: (req: PenExportRequest) => Promise<void>;
 }
@@ -114,6 +117,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
   currentQuestionId,
   currentPageIndex,
   hasWordContent = false,
+  workspaceMode = 'study',
   onClose,
   onExport,
 }) => {
@@ -343,10 +347,7 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 text-xs font-bold">
-                            <span>
-                              លំហាត់ទី {sheet.questionIndex + 1} • ទំព័រ {sheet.pageIndex + 1}/
-                              {sheet.totalPagesInQuestion}
-                            </span>
+                            <span>{formatPenSheetShortLabel(sheet)}</span>
                             {isCurrent && (
                               <span className="px-1.5 py-0.5 rounded bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300 text-[10px]">
                                 បច្ចុប្បន្ន
@@ -384,7 +385,11 @@ export const PenExportModal: React.FC<PenExportModalProps> = ({
                   onChange={(e) => setIncludeHeader(e.target.checked)}
                   className="w-4 h-4 rounded accent-purple-600"
                 />
-                <span>បង្ហាញប្រធានលំហាត់ និងលេខទំព័រនៅផ្នែកខាងលើ</span>
+                <span>
+                  {workspaceMode === 'general'
+                    ? 'បង្ហាញចំណងជើងឯកសារ និងលេខទំព័រនៅផ្នែកខាងលើ'
+                    : 'បង្ហាញប្រធានលំហាត់ និងលេខទំព័រនៅផ្នែកខាងលើ'}
+                </span>
               </label>
             </div>
 
