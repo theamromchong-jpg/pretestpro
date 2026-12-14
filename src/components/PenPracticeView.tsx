@@ -103,6 +103,7 @@ import {
 } from '../utils/examLogic';
 import {
   MAX_PAPER_ZOOM,
+  MAX_SAFE_CANVAS_DIM,
   MIN_PAPER_ZOOM,
   canChangePaperZoom,
   canModifyPageStructure,
@@ -110,11 +111,18 @@ import {
   clampPaperPan,
   clampPaperZoom,
   computeFitPageZoom,
+  computePointerMinMoveDistSq,
   computeQuadraticMidpoint,
   computeSafeBackingScale,
   computeStrokeWidth,
+  drawArrowGeometryOnCtx,
+  drawParabolaGeometryOnCtx,
+  replayVectorInkOpsOnCtx,
   resolvePaperDimensions,
   shouldFlushStrokeBatch,
+  type FreehandInkSegment,
+  type RulerClipPolygonSnapshot,
+  type VectorInkOp,
 } from '../utils/inkEngine';
 import {
   PIXELS_PER_CM,
@@ -209,7 +217,27 @@ interface PenPracticeViewProps {
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
 const HIGHLIGHTER_COLOR_PRESETS = ['#fde047', '#86efac', '#67e8f9', '#f9a8d4', '#fdba74'];
-const MAX_UNDO_STEPS = 16;
+const MAX_UNDO_STEPS = 24;
+
+type VectorUndoEntry =
+  | { kind: 'pop-op' }
+  | { kind: 'restore-sheet'; ops: VectorInkOp[]; baseDataUrl?: string };
+
+function captureOpenRulerClipSnapshots(
+  overlays: Record<GeoOverlayType, OverlayState>,
+  insetPx = 1.5
+): RulerClipPolygonSnapshot[] | undefined {
+  const types: GeoOverlayType[] = ['ruler', 'setsquare', 'protractor', 'frenchcurve'];
+  const clips: RulerClipPolygonSnapshot[] = [];
+  for (const type of types) {
+    const overlay = overlays[type];
+    if (!overlay || !overlay.open) continue;
+    const polys = getRulerClipPolygons(type, overlay, insetPx);
+    if (polys.outer.length < 3) continue;
+    clips.push({ outer: polys.outer, cutouts: polys.cutouts });
+  }
+  return clips.length > 0 ? clips : undefined;
+}
 
 function applyOpenRulersExclusionClip(
   ctx: CanvasRenderingContext2D,
@@ -284,57 +312,6 @@ function restoreCanvasFromSnapshot(
   }
   ctx.restore();
   ctx.setTransform(backingScale, 0, 0, backingScale, 0, 0);
-}
-
-function drawArrowOnCtx(
-  ctx: CanvasRenderingContext2D,
-  fromx: number,
-  fromy: number,
-  tox: number,
-  toy: number,
-  width: number
-) {
-  const headlen = 10 + width * 1.5;
-  const angle = Math.atan2(toy - fromy, tox - fromx);
-  ctx.beginPath();
-  ctx.moveTo(fromx, fromy);
-  ctx.lineTo(tox, toy);
-  ctx.lineTo(
-    tox - headlen * Math.cos(angle - Math.PI / 6),
-    toy - headlen * Math.sin(angle - Math.PI / 6)
-  );
-  ctx.moveTo(tox, toy);
-  ctx.lineTo(
-    tox - headlen * Math.cos(angle + Math.PI / 6),
-    toy - headlen * Math.sin(angle + Math.PI / 6)
-  );
-  ctx.stroke();
-}
-
-function drawParabolaOnCtx(
-  ctx: CanvasRenderingContext2D,
-  vx: number,
-  vy: number,
-  px: number,
-  py: number,
-  color: string
-) {
-  const dx = px - vx;
-  const dy = py - vy;
-  if (Math.abs(dx) < 2) return;
-  const a = dy / (dx * dx);
-  const span = Math.abs(dx) * 1.3;
-  ctx.beginPath();
-  for (let x = vx - span; x <= vx + span; x += 2) {
-    const y = vy + a * Math.pow(x - vx, 2);
-    if (x === vx - span) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(vx, vy, 3, 0, Math.PI * 2);
-  ctx.fill();
 }
 
 export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
@@ -502,9 +479,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const highlighterPtsRef = useRef<{ x: number; y: number }[][]>([]);
   const penClippedRef = useRef<boolean>(false);
   const snapshotRef = useRef<HTMLCanvasElement | null>(null);
-  const undoStackRef = useRef<HTMLCanvasElement[]>([]);
+  const undoStackRef = useRef<VectorUndoEntry[]>([]);
+  const pageInkOpsRef = useRef<Record<string, Record<number, VectorInkOp[]>>>({});
   const pageSnapshotsRef = useRef<Record<string, Record<number, HTMLCanvasElement>>>({});
   const resumedDrawingsRef = useRef<Record<string, Record<number, string>>>({});
+  const baseImageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const restoreRequestTokenRef = useRef<number>(0);
+  const activeStrokeOpRef = useRef<VectorInkOp | null>(null);
+  const activeFreehandSegRef = useRef<FreehandInkSegment | null>(null);
   const loadedSheetKeyRef = useRef<string | null>(null);
 
   // Two-finger pinch-to-zoom & pan tracking (works even in Huawei Pen / Stylus Only mode)
@@ -548,10 +530,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [questions, subject, gradeLevel, categoryId, statusFilter]
   );
 
-  const resizeCanvas = useCallback(() => {
+  const resizeCanvas = useCallback((): boolean => {
     const canvas = canvasRef.current;
     const wrapper = wrapperRef.current;
-    if (!canvas || !wrapper) return;
+    if (!canvas || !wrapper) return false;
 
     const rect = wrapper.getBoundingClientRect();
     const wrapperW = Math.max(320, Math.floor(rect.width || wrapper.clientWidth || 800));
@@ -561,11 +543,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const logicalW = dims.logicalWidth;
     const logicalH = dims.logicalHeight;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const scale = computeSafeBackingScale(logicalW, logicalH, dpr);
+    const effectiveZoom = Math.max(1, dims.baseScale * paperZoomRef.current);
+    const scale = computeSafeBackingScale(
+      logicalW,
+      logicalH,
+      dpr,
+      MAX_SAFE_CANVAS_DIM,
+      effectiveZoom
+    );
     const targetW = Math.round(logicalW * scale);
     const targetH = Math.round(logicalH * scale);
 
-    const prevLogical = logicalSizeRef.current;
     logicalSizeRef.current = { width: logicalW, height: logicalH };
     backingScaleRef.current = scale;
     paperBaseScaleRef.current = dims.baseScale;
@@ -586,7 +574,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       )
     );
 
-    if (canvas.width === targetW && canvas.height === targetH) {
+    const dimsChanged =
+      canvas.width === 0 ||
+      canvas.height === 0 ||
+      Math.abs(canvas.width - targetW) >= 16 ||
+      Math.abs(canvas.height - targetH) >= 16;
+
+    if (!dimsChanged) {
+      canvas.style.width = `${logicalW}px`;
+      canvas.style.height = `${logicalH}px`;
       if (!ctxRef.current) {
         const ctx = getFast2DContext(canvas);
         if (ctx) {
@@ -596,10 +592,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           ctxRef.current = ctx;
         }
       }
-      return;
+      return false;
     }
-
-    const tempSnap = cloneCanvasSnapshot(canvas);
 
     canvas.width = targetW;
     canvas.height = targetH;
@@ -607,21 +601,93 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     canvas.style.height = `${logicalH}px`;
 
     const ctx = getFast2DContext(canvas);
-    if (!ctx) return;
+    if (!ctx) return false;
     ctxRef.current = ctx;
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+    return true;
+  }, []);
 
-    if (tempSnap) {
-      restoreCanvasFromSnapshot(
-        canvas,
-        tempSnap,
-        scale,
-        prevLogical.width,
-        prevLogical.height
+  const restorePageSnapshot = useCallback((questionId: string, pageIdx: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    const ctx = ctxRef.current || getFast2DContext(canvas);
+    if (!ctx) return;
+    ctxRef.current = ctx;
+
+    const ops = pageInkOpsRef.current[questionId]?.[pageIdx] || [];
+    const savedDataUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
+    const logicalW = logicalSizeRef.current.width;
+    const logicalH = logicalSizeRef.current.height;
+    const bScale = backingScaleRef.current;
+
+    if (!savedDataUrl) {
+      restoreRequestTokenRef.current += 1;
+      replayVectorInkOpsOnCtx(
+        ctx,
+        canvas.width,
+        canvas.height,
+        logicalW,
+        logicalH,
+        bScale,
+        ops,
+        null
       );
+      return;
     }
+
+    const cachedImg = baseImageCacheRef.current.get(savedDataUrl);
+    if (cachedImg && cachedImg.complete && cachedImg.naturalWidth > 0) {
+      restoreRequestTokenRef.current += 1;
+      replayVectorInkOpsOnCtx(
+        ctx,
+        canvas.width,
+        canvas.height,
+        logicalW,
+        logicalH,
+        bScale,
+        ops,
+        cachedImg
+      );
+      return;
+    }
+
+    const token = ++restoreRequestTokenRef.current;
+    // Replay any vector ops immediately first while image finishes decoding
+    replayVectorInkOpsOnCtx(
+      ctx,
+      canvas.width,
+      canvas.height,
+      logicalW,
+      logicalH,
+      bScale,
+      ops,
+      null
+    );
+
+    const img = new Image();
+    img.onload = () => {
+      baseImageCacheRef.current.set(savedDataUrl, img);
+      if (restoreRequestTokenRef.current !== token) return;
+      const targetCanvas = canvasRef.current;
+      const targetCtx = targetCanvas
+        ? ctxRef.current || getFast2DContext(targetCanvas)
+        : null;
+      if (!targetCanvas || !targetCtx) return;
+      const latestOps = pageInkOpsRef.current[questionId]?.[pageIdx] || [];
+      replayVectorInkOpsOnCtx(
+        targetCtx,
+        targetCanvas.width,
+        targetCanvas.height,
+        logicalSizeRef.current.width,
+        logicalSizeRef.current.height,
+        backingScaleRef.current,
+        latestOps,
+        img
+      );
+    };
+    img.src = savedDataUrl;
   }, []);
 
   const clearCanvasSurface = useCallback((saveUndo = true) => {
@@ -629,13 +695,31 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (!canvas || canvas.width === 0 || canvas.height === 0) return;
     const ctx = ctxRef.current || getFast2DContext(canvas);
     if (!ctx) return;
-    if (saveUndo) {
-      const snap = cloneCanvasSnapshot(canvas);
-      if (snap) {
+
+    const cur = latestPenRef.current;
+    const activeQ = cur.sessionQuestions?.[cur.currentIndex];
+    if (activeQ) {
+      const prevOps = pageInkOpsRef.current[activeQ.id]?.[cur.activePageIndex] || [];
+      const prevBaseUrl = resumedDrawingsRef.current[activeQ.id]?.[cur.activePageIndex];
+      if (saveUndo && (prevOps.length > 0 || prevBaseUrl)) {
         if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
-        undoStackRef.current.push(snap);
+        undoStackRef.current.push({
+          kind: 'restore-sheet',
+          ops: [...prevOps],
+          baseDataUrl: prevBaseUrl,
+        });
+      }
+      if (pageInkOpsRef.current[activeQ.id]) {
+        pageInkOpsRef.current[activeQ.id][cur.activePageIndex] = [];
+      }
+      if (resumedDrawingsRef.current[activeQ.id]) {
+        delete resumedDrawingsRef.current[activeQ.id][cur.activePageIndex];
+      }
+      if (pageSnapshotsRef.current[activeQ.id]) {
+        delete pageSnapshotsRef.current[activeQ.id][cur.activePageIndex];
       }
     }
+
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -646,6 +730,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const saveCurrentPageSnapshot = useCallback((questionId: string, pageIdx: number) => {
     const canvas = canvasRef.current;
     if (!canvas || canvas.width === 0 || canvas.height === 0) return;
+    const hasOps = (pageInkOpsRef.current[questionId]?.[pageIdx]?.length || 0) > 0;
+    const hasBase = Boolean(resumedDrawingsRef.current[questionId]?.[pageIdx]);
+    if (!hasOps && !hasBase) {
+      if (pageSnapshotsRef.current[questionId]) {
+        delete pageSnapshotsRef.current[questionId][pageIdx];
+      }
+      return;
+    }
     const snap = cloneCanvasSnapshot(canvas);
     if (!snap) return;
     if (!pageSnapshotsRef.current[questionId]) {
@@ -654,65 +746,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageSnapshotsRef.current[questionId][pageIdx] = snap;
   }, []);
 
-  const restorePageSnapshot = useCallback(
-    (questionId: string, pageIdx: number) => {
-      const canvas = canvasRef.current;
-      if (!canvas || canvas.width === 0 || canvas.height === 0) return;
-      const ctx = ctxRef.current || getFast2DContext(canvas);
-      if (!ctx) return;
-      ctxRef.current = ctx;
-
-      const saved = pageSnapshotsRef.current[questionId]?.[pageIdx];
-      const savedDataUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (saved) {
-        ctx.drawImage(saved, 0, 0, canvas.width, canvas.height);
-      } else if (savedDataUrl) {
-        const img = new Image();
-        img.onload = () => {
-          const targetCanvas = canvasRef.current;
-          const targetCtx = targetCanvas
-            ? ctxRef.current || getFast2DContext(targetCanvas)
-            : null;
-          if (!targetCanvas || !targetCtx) return;
-          targetCtx.save();
-          targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-          targetCtx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
-          targetCtx.drawImage(img, 0, 0, targetCanvas.width, targetCanvas.height);
-          targetCtx.restore();
-          targetCtx.setTransform(
-            backingScaleRef.current,
-            0,
-            0,
-            backingScaleRef.current,
-            0,
-            0
-          );
-        };
-        img.src = savedDataUrl;
-      }
-      ctx.restore();
-      ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
-    },
-    []
-  );
-
   // Resize canvas when workspace activates, paperSize changes, or window resizes
   useEffect(() => {
     if (!sessionQuestions) return;
-    const id = window.setTimeout(() => {
+    const syncAndRestore = () => {
       resizeCanvas();
-      const q = sessionQuestions[currentIndex];
+      const q = latestPenRef.current.sessionQuestions?.[latestPenRef.current.currentIndex];
       if (q) {
-        restorePageSnapshot(q.id, activePageIndex);
+        restorePageSnapshot(q.id, latestPenRef.current.activePageIndex);
       }
-    }, 40);
-    window.addEventListener('resize', resizeCanvas);
+    };
+    const id = window.setTimeout(syncAndRestore, 40);
+    window.addEventListener('resize', syncAndRestore);
     return () => {
       window.clearTimeout(id);
-      window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('resize', syncAndRestore);
     };
   }, [sessionQuestions, paperSize, resizeCanvas, currentIndex, activePageIndex, restorePageSnapshot]);
 
@@ -722,14 +770,34 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     let rafId = 0;
     const timerId = window.setTimeout(() => {
       rafId = window.requestAnimationFrame(() => {
-        resizeCanvas();
+        if (resizeCanvas()) {
+          const activeQ = latestPenRef.current.sessionQuestions?.[latestPenRef.current.currentIndex];
+          if (activeQ) {
+            restorePageSnapshot(activeQ.id, latestPenRef.current.activePageIndex);
+          }
+        }
       });
     }, 50);
     return () => {
       window.clearTimeout(timerId);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [sessionQuestions, pageLocked, toolbarHidden, resizeCanvas]);
+  }, [sessionQuestions, pageLocked, toolbarHidden, resizeCanvas, restorePageSnapshot]);
+
+  // Upgrade backing canvas resolution after zoom settles so ink stays razor-sharp at 150%-300% zoom
+  useEffect(() => {
+    if (!sessionQuestions) return;
+    const timerId = window.setTimeout(() => {
+      if (isDrawingRef.current) return;
+      if (resizeCanvas()) {
+        const activeQ = latestPenRef.current.sessionQuestions?.[latestPenRef.current.currentIndex];
+        if (activeQ) {
+          restorePageSnapshot(activeQ.id, latestPenRef.current.activePageIndex);
+        }
+      }
+    }, 110);
+    return () => window.clearTimeout(timerId);
+  }, [sessionQuestions, paperZoom, paperBaseScale, resizeCanvas, restorePageSnapshot]);
 
   // Recover gracefully if browser resets GPU backing store on 2D canvas during prolonged zoom
   useEffect(() => {
@@ -785,8 +853,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   useEffect(() => {
     if (!overrideSession || overrideSession.questions.length === 0) return;
     const mins = clampMinutes(minutesInput, 30, 180);
+    pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = {};
+    undoStackRef.current = [];
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setPageElements({});
@@ -841,8 +911,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     onClearOverride();
     onClearSavedDraft();
+    pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = {};
+    undoStackRef.current = [];
     loadedSheetKeyRef.current = null;
     setPageCounts({});
     setPageElements({});
@@ -892,8 +964,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onClearOverride();
     onClearSavedGeneralDraft?.();
     onStopAndHideTimer();
+    pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = {};
+    undoStackRef.current = [];
     loadedSheetKeyRef.current = null;
     setPageCounts(workspace.pageCounts);
     setPageElements({});
@@ -955,7 +1029,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setShowTableMenu(false);
     setSelectedElementId(null);
     loadedSheetKeyRef.current = null;
+    pageInkOpsRef.current = {};
+    pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = {};
+    undoStackRef.current = [];
   }, [onStopAndHideTimer, onClearOverride]);
 
   // Lock outer document scrolling when Full-Page Lock is active while writing & allow Escape exit
@@ -1105,8 +1182,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const mins = Math.max(1, Math.ceil(secs / 60));
     onClearOverride();
     onClearSavedDraft();
+    pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = savedDraft.pageDrawings || {};
+    undoStackRef.current = [];
     loadedSheetKeyRef.current = null;
     setPageCounts(savedDraft.pageCounts || {});
     setPageElements(savedDraft.pageElements || {});
@@ -1156,8 +1235,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onClearOverride();
     onClearSavedGeneralDraft?.();
     onStopAndHideTimer();
+    pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
     resumedDrawingsRef.current = savedGeneralDraft.pageDrawings || {};
+    undoStackRef.current = [];
     loadedSheetKeyRef.current = null;
     setPageCounts(savedGeneralDraft.pageCounts || {});
     setPageElements(savedGeneralDraft.pageElements || {});
@@ -1314,6 +1395,28 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
     }
     pageSnapshotsRef.current[currentQ.id] = shifted;
+
+    const qOps = pageInkOpsRef.current[currentQ.id] || {};
+    const shiftedOps: Record<number, VectorInkOp[]> = {};
+    for (let i = 0; i < currentTotal; i++) {
+      if (i < activePageIndex && qOps[i]) {
+        shiftedOps[i] = qOps[i];
+      } else if (i > activePageIndex && qOps[i]) {
+        shiftedOps[i - 1] = qOps[i];
+      }
+    }
+    pageInkOpsRef.current[currentQ.id] = shiftedOps;
+
+    const qResumed = resumedDrawingsRef.current[currentQ.id] || {};
+    const shiftedResumed: Record<number, string> = {};
+    for (let i = 0; i < currentTotal; i++) {
+      if (i < activePageIndex && qResumed[i]) {
+        shiftedResumed[i] = qResumed[i];
+      } else if (i > activePageIndex && qResumed[i]) {
+        shiftedResumed[i - 1] = qResumed[i];
+      }
+    }
+    resumedDrawingsRef.current[currentQ.id] = shiftedResumed;
     setPageElements((prev) =>
       shiftPageElementsOnDelete(prev, currentQ.id, activePageIndex, currentTotal)
     );
@@ -1421,12 +1524,30 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleUndo = () => {
-    const canvas = canvasRef.current;
-    if (!canvas || undoStackRef.current.length === 0) return;
-    const snap = undoStackRef.current.pop();
-    if (snap) {
-      restoreCanvasFromSnapshot(canvas, snap, backingScaleRef.current);
+    const activeQ = sessionQuestions?.[currentIndex];
+    if (!activeQ || undoStackRef.current.length === 0) return;
+    const entry = undoStackRef.current.pop();
+    if (!entry) return;
+
+    if (entry.kind === 'pop-op') {
+      const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex];
+      if (ops && ops.length > 0) {
+        ops.pop();
+      }
+    } else if (entry.kind === 'restore-sheet') {
+      if (!pageInkOpsRef.current[activeQ.id]) {
+        pageInkOpsRef.current[activeQ.id] = {};
+      }
+      pageInkOpsRef.current[activeQ.id][activePageIndex] = [...entry.ops];
+      if (entry.baseDataUrl) {
+        if (!resumedDrawingsRef.current[activeQ.id]) {
+          resumedDrawingsRef.current[activeQ.id] = {};
+        }
+        resumedDrawingsRef.current[activeQ.id][activePageIndex] = entry.baseDataUrl;
+      }
     }
+    restorePageSnapshot(activeQ.id, activePageIndex);
+    saveCurrentPageSnapshot(activeQ.id, activePageIndex);
   };
 
   const allSessionSheets = useMemo(() => {
@@ -1495,6 +1616,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         resumedDrawingsRef.current[questionId] = {};
       }
       resumedDrawingsRef.current[questionId][pageIndex] = drawingDataUrl;
+      if (pageInkOpsRef.current[questionId]) {
+        pageInkOpsRef.current[questionId][pageIndex] = [];
+      }
       if (pageSnapshotsRef.current[questionId]) {
         delete pageSnapshotsRef.current[questionId][pageIndex];
       }
@@ -1515,6 +1639,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }
         const activeQ = sessionQuestions?.[currentIndex];
         if (activeQ && activeQ.id === questionId && activePageIndex === pageIndex) {
+          undoStackRef.current = [];
           restorePageSnapshot(questionId, pageIndex);
         }
       };
@@ -1634,8 +1759,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       } else {
         onClearSavedDraft();
       }
+      pageInkOpsRef.current = {};
       pageSnapshotsRef.current = {};
       resumedDrawingsRef.current = hydrated.pageDrawings;
+      undoStackRef.current = [];
       loadedSheetKeyRef.current = null;
       setPageCounts(hydrated.pageCounts);
       setPageElements(hydrated.pageElements);
@@ -2069,13 +2196,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (activeTouchesRef.current.size === 2) {
       if (isDrawingRef.current) {
         isDrawingRef.current = false;
+        activeStrokeOpRef.current = null;
+        activeFreehandSegRef.current = null;
+        highlighterPtsRef.current = [];
+        penClippedRef.current = false;
+        snapshotRef.current = null;
         lockedSnapRef.current = null;
         setActiveSnapOverlay(null);
         updateSnapDot(null);
-        const canvas = canvasRef.current;
-        const snap = undoStackRef.current.pop();
-        if (canvas && snap) {
-          restoreCanvasFromSnapshot(canvas, snap, backingScaleRef.current);
+        const cur = latestPenRef.current;
+        const activeQ = cur.sessionQuestions?.[cur.currentIndex];
+        if (activeQ) {
+          restorePageSnapshot(activeQ.id, cur.activePageIndex);
         }
       }
 
@@ -2286,6 +2418,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (params.pointerType === 'touch' && activeTouchesRef.current.size >= 2) return;
     if (palmRejection && params.pointerType === 'touch') return;
 
+    // Ensure backing resolution matches current zoom synchronously before starting stroke
+    if (resizeCanvas()) {
+      const activeQ = latestPenRef.current.sessionQuestions?.[latestPenRef.current.currentIndex];
+      if (activeQ) {
+        restorePageSnapshot(activeQ.id, latestPenRef.current.activePageIndex);
+      }
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = ctxRef.current || getFast2DContext(canvas);
@@ -2307,12 +2447,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const rect = canvas.getBoundingClientRect();
     canvasRectRef.current = rect;
 
-    const preStrokeSnap = cloneCanvasSnapshot(canvas);
-    if (preStrokeSnap) {
-      if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
-      undoStackRef.current.push(preStrokeSnap);
-    }
-    snapshotRef.current = preStrokeSnap;
+    const needsPreviewSnapshot =
+      tool === 'highlighter' ||
+      tool === 'line' ||
+      tool === 'dashed' ||
+      tool === 'rect' ||
+      tool === 'arrow' ||
+      tool === 'compass' ||
+      tool === 'parabola';
+    snapshotRef.current = needsPreviewSnapshot ? cloneCanvasSnapshot(canvas) : null;
 
     const rawPos = getPointerPosFromRect(
       params.clientX,
@@ -2349,11 +2492,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       !lockedSnapRef.current &&
       isPointInsideSolidRulerBody(pos, overlays, 2.5);
     penClippedRef.current = blockedStart;
+    const clipSnapshots =
+      tool !== 'eraser' ? captureOpenRulerClipSnapshots(overlays, 1.5) : undefined;
 
     if (tool === 'highlighter') {
       const initW = computeStrokeWidth('highlighter', penWidth, params.pointerType, rawPos.pressure);
       activeStrokeWidthRef.current = initW;
       highlighterPtsRef.current = blockedStart ? [] : [[pos]];
+      activeStrokeOpRef.current = {
+        kind: 'highlighter',
+        color: highlighterColor,
+        alpha: 0.65,
+        width: initW,
+        segments: highlighterPtsRef.current,
+        clips: clipSnapshots,
+      };
+      activeFreehandSegRef.current = null;
       if (!blockedStart) {
         drawHighlighterPass(ctx, canvas, highlighterPtsRef.current, highlighterColor, initW);
       }
@@ -2369,6 +2523,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const initW = computeStrokeWidth(tool, penWidth, params.pointerType, rawPos.pressure);
       activeStrokeWidthRef.current = initW;
       ctx.lineWidth = initW;
+
+      const op: VectorInkOp = {
+        kind: 'freehand',
+        tool,
+        color: penColor,
+        alpha: tool === 'pencil' ? 0.75 : 1.0,
+        baseWidth: initW,
+        segments: [],
+        clips: clipSnapshots,
+      };
+      activeStrokeOpRef.current = op;
+      if (!blockedStart) {
+        const seg: FreehandInkSegment = {
+          mode: lockedSnapRef.current ? 'linear' : 'quadratic',
+          points: [{ x: pos.x, y: pos.y, w: initW }],
+        };
+        op.segments.push(seg);
+        activeFreehandSegRef.current = seg;
+      } else {
+        activeFreehandSegRef.current = null;
+      }
 
       if (blockedStart) return;
 
@@ -2397,6 +2572,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       ctx.fill();
       ctx.restore();
     } else {
+      activeStrokeOpRef.current = null;
+      activeFreehandSegRef.current = null;
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1.0;
     }
@@ -2462,7 +2639,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
         const dx = nextPt.x - lastPtRef.current.x;
         const dy = nextPt.y - lastPtRef.current.y;
-        if (dx * dx + dy * dy < 0.25 && highlighterPtsRef.current.length > 0) continue;
+        const minDistSq = computePointerMinMoveDistSq(
+          Math.max(1, paperBaseScaleRef.current * paperZoomRef.current)
+        );
+        if (dx * dx + dy * dy < minDistSq && highlighterPtsRef.current.length > 0) continue;
 
         const insideSolid =
           !snapActive && isPointInsideSolidRulerBody(nextPt, overlays, 2.5);
@@ -2491,6 +2671,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
       if (lastSnapPt) updateSnapDot(lastSnapPt);
       if (changed) {
+        if (activeStrokeOpRef.current && activeStrokeOpRef.current.kind === 'highlighter') {
+          activeStrokeOpRef.current.segments = highlighterPtsRef.current;
+        }
         drawHighlighterPass(ctx, canvas, highlighterPtsRef.current, highlighterColor, strokeW);
       }
       return;
@@ -2504,6 +2687,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const evList = events.length > 0 ? events : [nativeEv];
       const snapActive = Boolean(
         tool !== 'eraser' && canSnapCurrentTool() && lockedSnapRef.current
+      );
+      const minDistSq = computePointerMinMoveDistSq(
+        Math.max(1, paperBaseScaleRef.current * paperZoomRef.current)
       );
 
       ctx.save();
@@ -2564,12 +2750,32 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             overlays,
             3.5
           );
+          const segW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
           if (!crossesSolid) {
-            ctx.lineWidth = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+            ctx.lineWidth = segW;
             ctx.beginPath();
             ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
             ctx.lineTo(ptX, ptY);
             ctx.stroke();
+
+            const op = activeStrokeOpRef.current;
+            if (op && op.kind === 'freehand') {
+              if (!activeFreehandSegRef.current || activeFreehandSegRef.current.mode !== 'linear') {
+                const seg: FreehandInkSegment = {
+                  mode: 'linear',
+                  points: [
+                    { x: lastPtRef.current.x, y: lastPtRef.current.y, w: segW },
+                    { x: ptX, y: ptY, w: segW },
+                  ],
+                };
+                op.segments.push(seg);
+                activeFreehandSegRef.current = seg;
+              } else {
+                activeFreehandSegRef.current.points.push({ x: ptX, y: ptY, w: segW });
+              }
+            }
+          } else {
+            activeFreehandSegRef.current = null;
           }
           lastPtRef.current = nextPt;
           batchAnchorRef.current = nextPt;
@@ -2593,7 +2799,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         );
         const dx = rawPt.x - lastPtRef.current.x;
         const dy = rawPt.y - lastPtRef.current.y;
-        if (dx * dx + dy * dy < 0.25) continue;
+        if (dx * dx + dy * dy < minDistSq) continue;
 
         if (tool !== 'eraser') {
           const insideSolid = isPointInsideSolidRulerBody(rawPt, overlays, 2.5);
@@ -2606,12 +2812,23 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               batchOpen = false;
             }
             penClippedRef.current = true;
+            activeFreehandSegRef.current = null;
             lastPtRef.current = { x: rawPt.x, y: rawPt.y };
             batchAnchorRef.current = { x: rawPt.x, y: rawPt.y };
             continue;
           }
           if (penClippedRef.current) {
             penClippedRef.current = false;
+            const resumeW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+            const op = activeStrokeOpRef.current;
+            if (op && op.kind === 'freehand') {
+              const seg: FreehandInkSegment = {
+                mode: 'quadratic',
+                points: [{ x: rawPt.x, y: rawPt.y, w: resumeW }],
+              };
+              op.segments.push(seg);
+              activeFreehandSegRef.current = seg;
+            }
             lastPtRef.current = { x: rawPt.x, y: rawPt.y };
             batchAnchorRef.current = { x: rawPt.x, y: rawPt.y };
             hasMovedRef.current = true;
@@ -2634,6 +2851,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           ctx.lineWidth = nextW;
           ctx.beginPath();
           ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
+        }
+
+        const op = activeStrokeOpRef.current;
+        if (op && op.kind === 'freehand') {
+          if (!activeFreehandSegRef.current) {
+            const seg: FreehandInkSegment = {
+              mode: 'quadratic',
+              points: [{ x: lastPtRef.current.x, y: lastPtRef.current.y, w: activeStrokeWidthRef.current }],
+            };
+            op.segments.push(seg);
+            activeFreehandSegRef.current = seg;
+          }
+          activeFreehandSegRef.current.points.push({ x: rawPt.x, y: rawPt.y, w: nextW });
         }
 
         ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, mid.x, mid.y);
@@ -2665,6 +2895,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         updateSnapDot(pos);
       }
     }
+
+    lastPtRef.current = pos;
+    hasMovedRef.current = true;
 
     if (snapshotRef.current) {
       restoreCanvasFromSnapshot(canvas, snapshotRef.current, backingScaleRef.current);
@@ -2707,7 +2940,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     } else if (tool === 'rect') {
       ctx.strokeRect(sx, sy, pos.x - sx, pos.y - sy);
     } else if (tool === 'arrow') {
-      drawArrowOnCtx(ctx, sx, sy, pos.x, pos.y, penWidth);
+      drawArrowGeometryOnCtx(ctx, sx, sy, pos.x, pos.y, penWidth);
     } else if (tool === 'compass') {
       const radius = Math.hypot(pos.x - sx, pos.y - sy);
       ctx.beginPath();
@@ -2718,7 +2951,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       ctx.arc(sx, sy, 3, 0, Math.PI * 2);
       ctx.fill();
     } else if (tool === 'parabola') {
-      drawParabolaOnCtx(ctx, sx, sy, pos.x, pos.y, penColor);
+      drawParabolaGeometryOnCtx(ctx, sx, sy, pos.x, pos.y, penColor);
     }
     ctx.restore();
   };
@@ -2729,6 +2962,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
     const canvas = canvasRef.current;
     const ctx = canvas ? ctxRef.current || getFast2DContext(canvas) : null;
+    let committedOp: VectorInkOp | null = null;
+
     if (ctx && canvas) {
       if (tool === 'highlighter') {
         if (highlighterPtsRef.current.length > 0) {
@@ -2739,6 +2974,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             highlighterColor,
             activeStrokeWidthRef.current
           );
+          if (activeStrokeOpRef.current && activeStrokeOpRef.current.kind === 'highlighter') {
+            committedOp = activeStrokeOpRef.current;
+          }
         }
         highlighterPtsRef.current = [];
       } else if (tool === 'pen' || tool === 'pencil' || tool === 'eraser') {
@@ -2769,12 +3007,60 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           ctx.stroke();
           ctx.restore();
         }
+        if (
+          activeStrokeOpRef.current &&
+          activeStrokeOpRef.current.kind === 'freehand' &&
+          activeStrokeOpRef.current.segments.length > 0
+        ) {
+          committedOp = activeStrokeOpRef.current;
+        }
+      } else if (
+        (tool === 'line' ||
+          tool === 'dashed' ||
+          tool === 'rect' ||
+          tool === 'arrow' ||
+          tool === 'compass' ||
+          tool === 'parabola') &&
+        hasMovedRef.current &&
+        Math.hypot(
+          lastPtRef.current.x - startPtRef.current.x,
+          lastPtRef.current.y - startPtRef.current.y
+        ) >= 1
+      ) {
+        committedOp = {
+          kind: 'shape',
+          tool,
+          color: penColor,
+          width: penWidth,
+          from: { ...startPtRef.current },
+          to: { ...lastPtRef.current },
+          clips: captureOpenRulerClipSnapshots(overlays, 1.5),
+        };
       }
       ctx.globalAlpha = 1.0;
       ctx.setLineDash([]);
       ctx.globalCompositeOperation = 'source-over';
     }
 
+    if (committedOp) {
+      const cur = latestPenRef.current;
+      const activeQ = cur.sessionQuestions?.[cur.currentIndex];
+      if (activeQ) {
+        if (!pageInkOpsRef.current[activeQ.id]) {
+          pageInkOpsRef.current[activeQ.id] = {};
+        }
+        if (!pageInkOpsRef.current[activeQ.id][cur.activePageIndex]) {
+          pageInkOpsRef.current[activeQ.id][cur.activePageIndex] = [];
+        }
+        pageInkOpsRef.current[activeQ.id][cur.activePageIndex].push(committedOp);
+        if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
+        undoStackRef.current.push({ kind: 'pop-op' });
+      }
+    }
+
+    activeStrokeOpRef.current = null;
+    activeFreehandSegRef.current = null;
+    snapshotRef.current = null;
     penClippedRef.current = false;
     lockedSnapRef.current = null;
     setActiveSnapOverlay(null);

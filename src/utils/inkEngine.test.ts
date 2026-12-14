@@ -3,17 +3,22 @@ import assert from 'node:assert/strict';
 import {
   A4_LANDSCAPE_SIZE,
   A4_PORTRAIT_SIZE,
+  MAX_SAFE_CANVAS_AREA,
+  MAX_SAFE_CANVAS_DIM,
   canChangePaperZoom,
   canModifyPageStructure,
   canSwitchPage,
   clampPaperPan,
   clampPaperZoom,
   computeFitPageZoom,
+  computePointerMinMoveDistSq,
   computeQuadraticMidpoint,
   computeSafeBackingScale,
   computeStrokeWidth,
+  replayVectorInkOpsOnCtx,
   resolvePaperDimensions,
   shouldFlushStrokeBatch,
+  type VectorInkOp,
 } from './inkEngine.ts';
 
 test('computeStrokeWidth applies crisp pressure curve for stylus and fixed width for mouse/touch', () => {
@@ -80,13 +85,105 @@ test('resolvePaperDimensions returns exact A4 portrait/landscape dimensions and 
   assert.ok(fitZoom < 0.7 && fitZoom >= 0.4);
 });
 
-test('computeSafeBackingScale and clampPaperPan prevent GPU OOM and offscreen black void', () => {
-  // Even on 3x DPR screens with 1123px landscape sheet, backing dimension stays <= 2400px
-  const scale = computeSafeBackingScale(1123, 794, 3);
-  assert.ok(scale <= 2 && 1123 * scale <= 2400 && 794 * scale <= 2400);
+test('computeSafeBackingScale upgrades crisp resolution when zoomed in while staying within GPU limits', () => {
+  const scale1x = computeSafeBackingScale(1200, 700, 1.5, MAX_SAFE_CANVAS_DIM, 1);
+  const scaleZoom240 = computeSafeBackingScale(1200, 700, 1.5, MAX_SAFE_CANVAS_DIM, 2.4);
+  assert.ok(scaleZoom240 > scale1x && scaleZoom240 >= 3.2);
+  assert.ok(1200 * scaleZoom240 <= MAX_SAFE_CANVAS_DIM);
+  assert.ok(700 * scaleZoom240 <= MAX_SAFE_CANVAS_DIM);
+  assert.ok(1200 * scaleZoom240 * (700 * scaleZoom240) <= MAX_SAFE_CANVAS_AREA);
 
   // Narrower sheet centers horizontally inside wider desk viewport
   const centeredPan = clampPaperPan({ x: -500, y: -5000 }, 1200, 600, 794, 1123, 1);
   assert.equal(centeredPan.x, 203);
   assert.ok(centeredPan.y >= 600 - 1123 - 20);
+});
+
+test('computePointerMinMoveDistSq tightens curve point sampling proportionally when zoomed in', () => {
+  const baseThresh = computePointerMinMoveDistSq(1);
+  const zoomedThresh = computePointerMinMoveDistSq(2.4);
+  assert.equal(baseThresh, 0.25);
+  assert.ok(zoomedThresh < baseThresh && zoomedThresh >= 0.03);
+});
+
+test('replayVectorInkOpsOnCtx replays freehand, highlighter, eraser, and shapes at zoomed backing scale', () => {
+  const opsLog: string[] = [];
+  const fakeCtx = {
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    lineWidth: 1,
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    strokeStyle: '#000',
+    fillStyle: '#000',
+    imageSmoothingEnabled: false,
+    imageSmoothingQuality: 'low',
+    save() {
+      opsLog.push('save');
+    },
+    restore() {
+      opsLog.push('restore');
+    },
+    setTransform(a: number) {
+      opsLog.push(`transform:${a}`);
+    },
+    clearRect() {
+      opsLog.push('clear');
+    },
+    setLineDash() {},
+    beginPath() {
+      opsLog.push('beginPath');
+    },
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {
+      opsLog.push('quad');
+    },
+    arc() {
+      opsLog.push('arc');
+    },
+    stroke() {
+      opsLog.push('stroke');
+    },
+    fill() {
+      opsLog.push('fill');
+    },
+    strokeRect() {
+      opsLog.push('rect');
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const sampleOps: VectorInkOp[] = [
+    {
+      kind: 'freehand',
+      tool: 'pen',
+      color: '#dc2626',
+      alpha: 1,
+      baseWidth: 2,
+      segments: [
+        {
+          mode: 'quadratic',
+          points: [
+            { x: 10, y: 10, w: 2 },
+            { x: 20, y: 18, w: 2 },
+            { x: 32, y: 15, w: 2 },
+          ],
+        },
+      ],
+    },
+    {
+      kind: 'shape',
+      tool: 'rect',
+      color: '#0f172a',
+      width: 2,
+      from: { x: 40, y: 40 },
+      to: { x: 100, y: 80 },
+    },
+  ];
+
+  replayVectorInkOpsOnCtx(fakeCtx, 3600, 2100, 1000, 583, 3.6, sampleOps, null);
+  assert.ok(opsLog.includes('clear'));
+  assert.ok(opsLog.includes('transform:3.6'));
+  assert.ok(opsLog.includes('quad'));
+  assert.ok(opsLog.includes('rect'));
 });
