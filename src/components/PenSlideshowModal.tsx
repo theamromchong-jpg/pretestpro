@@ -311,7 +311,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const [presentTool, setPresentTool] = useState<PresentationTool>('pointer');
   const [pointerStyle, setPointerStyle] = useState<BigPointerStyle>('laser');
   const [pointerSize, setPointerSize] = useState<BigPointerSize>('lg');
-  const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(null);
+  const [pointerVisible, setPointerVisible] = useState<boolean>(false);
   const [ripples, setRipples] = useState<PointerRipple[]>([]);
 
   // Pen / Highlighter / Eraser / Word options
@@ -349,6 +349,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const previewShowcaseRef = useRef<HTMLDivElement | null>(null);
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wordEditorRef = useRef<PaperWordEditorHandle | null>(null);
+  const pointerOverlayRef = useRef<HTMLDivElement | null>(null);
 
   // Fast in-memory ImageData undo stack (0ms undo, no PNG re-encoding per stroke)
   const undoStacksRef = useRef<Record<string, ImageData[]>>({});
@@ -368,7 +369,14 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     pageIndex: number;
   } | null>(null);
   const rippleIdRef = useRef<number>(1);
-  const touchStartXRef = useRef<number | null>(null);
+  const pointerCoordsRef = useRef<{ x: number; y: number } | null>(null);
+  const pointerRafRef = useRef<number | null>(null);
+  const pointerDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
 
   // Flush any debounced ink export synchronously before slide switch, preview switch, or modal close
   const flushPendingInkSync = useCallback(() => {
@@ -442,7 +450,8 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     setPresentTool('pointer');
     setSelectedElId(null);
     setEditingHeaderQId(null);
-    setPointerPos(null);
+    pointerCoordsRef.current = null;
+    setPointerVisible(false);
 
     const nextInk: Record<string, string> = {};
     const nextWords: Record<string, WordParagraphBlock[]> = {};
@@ -956,33 +965,134 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     scheduleCanvasInkSync(stroke.slideKey, stroke.questionId, stroke.pageIndex);
   };
 
-  // Big Pointer Stage Tracking
-  const updateBigPointerFromEvent = (e: React.PointerEvent<HTMLDivElement>) => {
+  // Apply direct GPU transform on pointer overlay without re-rendering React tree on every move
+  const applyPointerOverlayTransform = useCallback((x: number, y: number) => {
+    const node = pointerOverlayRef.current;
+    if (!node) return;
+    node.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    node.dataset.pointerX = String(Math.round(x));
+    node.dataset.pointerY = String(Math.round(y));
+  }, []);
+
+  const schedulePointerPosition = useCallback(
+    (rawX: number, rawY: number) => {
+      const container = stageContainerRef.current;
+      const maxW = container ? container.clientWidth : stageSize.width;
+      const maxH = container ? container.clientHeight : stageSize.height;
+      const x = Math.max(0, Math.min(maxW, rawX));
+      const y = Math.max(0, Math.min(maxH, rawY));
+      pointerCoordsRef.current = { x, y };
+      if (!pointerVisible) {
+        setPointerVisible(true);
+      }
+      if (pointerRafRef.current === null) {
+        pointerRafRef.current = window.requestAnimationFrame(() => {
+          pointerRafRef.current = null;
+          const coords = pointerCoordsRef.current;
+          if (coords) {
+            applyPointerOverlayTransform(coords.x, coords.y);
+          }
+        });
+      }
+    },
+    [pointerVisible, stageSize.width, stageSize.height, applyPointerOverlayTransform]
+  );
+
+  // Sync overlay transform immediately when pointer becomes visible or style changes
+  useEffect(() => {
+    if (viewMode !== 'present' || presentTool !== 'pointer' || !pointerVisible) return;
+    const coords = pointerCoordsRef.current;
+    if (coords) {
+      applyPointerOverlayTransform(coords.x, coords.y);
+    }
+  }, [viewMode, presentTool, pointerVisible, pointerStyle, pointerSize, applyPointerOverlayTransform]);
+
+  // Cancel any pending rAF when modal closes or unmounts
+  useEffect(() => {
+    return () => {
+      if (pointerRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const ensurePointerPreviewVisible = useCallback(() => {
+    if (!pointerCoordsRef.current) {
+      const container = stageContainerRef.current;
+      const w = container ? container.clientWidth : stageSize.width;
+      const h = container ? container.clientHeight : stageSize.height;
+      pointerCoordsRef.current = { x: Math.round(w / 2), y: Math.round(h / 2) };
+    }
+    setPointerVisible(true);
+  }, [stageSize.width, stageSize.height]);
+
+  const handlePointerSurfaceDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (presentTool !== 'pointer' || viewMode !== 'present') return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without active pointerId
+    }
+    pointerDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+    };
     const container = stageContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    setPointerPos({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-    });
+    schedulePointerPosition(e.clientX - rect.left, e.clientY - rect.top);
   };
 
-  const spawnPointerRipple = (e: React.PointerEvent<HTMLDivElement>) => {
+  const handlePointerSurfaceMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (presentTool !== 'pointer' || viewMode !== 'present') return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('button, input, select, textarea')) return;
+    const drag = pointerDragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      if (!drag.moved) {
+        const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+        if (dist > 8) drag.moved = true;
+      }
+    } else if (e.pointerType !== 'mouse') {
+      // For touch/stylus, track smoothly while pressed/captured
+      return;
+    }
+
     const container = stageContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    setPointerPos({ x, y });
-    const id = rippleIdRef.current++;
-    setRipples((prev) => [...prev.slice(-4), { id, x, y }]);
-    window.setTimeout(() => {
-      setRipples((prev) => prev.filter((r) => r.id !== id));
-    }, 520);
+    schedulePointerPosition(e.clientX - rect.left, e.clientY - rect.top);
+  };
+
+  const handlePointerSurfaceUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pointerDragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const wasTap = e.type === 'pointerup' && !drag.moved;
+      pointerDragRef.current = null;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore if pointer capture already released
+      }
+
+      if (wasTap && presentTool === 'pointer' && viewMode === 'present') {
+        const container = stageContainerRef.current;
+        if (container) {
+          const rect = container.getBoundingClientRect();
+          const x = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+          const y = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+          const id = rippleIdRef.current++;
+          setRipples((prev) => [...prev.slice(-2), { id, x, y }]);
+          window.setTimeout(() => {
+            setRipples((prev) => prev.filter((r) => r.id !== id));
+          }, 480);
+        }
+      }
+    }
   };
 
   if (!open) return null;
@@ -1457,33 +1567,27 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
           <div
             ref={stageContainerRef}
             data-testid="presentation-live-stage"
-            onPointerMove={updateBigPointerFromEvent}
-            onPointerLeave={(e) => {
-              if (e.pointerType === 'mouse') {
-                setPointerPos(null);
-              }
-            }}
-            onPointerDown={spawnPointerRipple}
-            onTouchStart={(e) => {
-              if (presentTool === 'pointer') {
-                touchStartXRef.current = e.touches[0]?.clientX ?? null;
-              }
-            }}
-            onTouchEnd={(e) => {
-              if (presentTool !== 'pointer') return;
-              const startX = touchStartXRef.current;
-              const endX = e.changedTouches[0]?.clientX;
-              touchStartXRef.current = null;
-              if (startX === null || endX === undefined) return;
-              const delta = endX - startX;
-              if (Math.abs(delta) > 85) {
-                goStep(delta < 0 ? 1 : -1);
-              }
-            }}
             className={`relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-slate-950 ${
-              presentTool === 'pointer' ? 'cursor-none' : ''
+              presentTool === 'pointer' ? 'cursor-none touch-none' : ''
             }`}
           >
+            {/* Dedicated Touch/Mouse Capture Surface for Laser, Spotlight & Big Arrow (Never jumps slides on drag) */}
+            {presentTool === 'pointer' && (
+              <div
+                data-testid="presentation-pointer-surface"
+                onPointerDown={handlePointerSurfaceDown}
+                onPointerMove={handlePointerSurfaceMove}
+                onPointerUp={handlePointerSurfaceUpOrCancel}
+                onPointerCancel={handlePointerSurfaceUpOrCancel}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === 'mouse' && !pointerDragRef.current) {
+                    setPointerVisible(false);
+                  }
+                }}
+                style={{ touchAction: 'none' }}
+                className="absolute inset-0 z-30 cursor-none select-none touch-none"
+              />
+            )}
             {/* Floating Restore HUD when Chrome is hidden */}
             {hideChrome && (
               <div className="absolute top-3 right-3 z-50 flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md border border-slate-700 p-1.5 rounded-xl shadow-lg">
@@ -1712,15 +1816,17 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               />
             ))}
 
-            {/* Big Presenter Pointer Overlay */}
-            {presentTool === 'pointer' && pointerPos && (
+            {/* Big Presenter Pointer Overlay (GPU-composited direct transform for smooth 60/120fps drag) */}
+            {presentTool === 'pointer' && pointerVisible && (
               <div
+                ref={pointerOverlayRef}
                 data-testid="big-presenter-pointer"
                 data-pointer-style={pointerStyle}
                 style={{
-                  transform: `translate3d(${pointerPos.x}px, ${pointerPos.y}px, 0)`,
+                  transform: `translate3d(${pointerCoordsRef.current?.x ?? Math.round(stageSize.width / 2)}px, ${pointerCoordsRef.current?.y ?? Math.round(stageSize.height / 2)}px, 0)`,
+                  willChange: 'transform',
                 }}
-                className="pointer-events-none absolute top-0 left-0 z-50"
+                className="pointer-events-none absolute top-0 left-0 z-[45]"
               >
                 {pointerStyle === 'laser' && (
                   <div
@@ -1729,9 +1835,9 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       height: pointerPx,
                       transform: 'translate(-50%, -50%)',
                       boxShadow:
-                        '0 0 24px 6px rgba(239, 68, 68, 0.72), 0 0 0 3px rgba(255, 255, 255, 0.92)',
+                        '0 0 26px 8px rgba(239, 68, 68, 0.78), 0 0 0 3px rgba(255, 255, 255, 0.95)',
                     }}
-                    className="rounded-full bg-rose-500/85 flex items-center justify-center"
+                    className="rounded-full bg-rose-500/90 flex items-center justify-center"
                   >
                     <div className="w-2.5 h-2.5 rounded-full bg-white shadow" />
                   </div>
@@ -1740,23 +1846,24 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                 {pointerStyle === 'spotlight' && (
                   <div
                     style={{
-                      width: pointerPx * 1.35,
-                      height: pointerPx * 1.35,
+                      width: Math.round(pointerPx * 2.2),
+                      height: Math.round(pointerPx * 2.2),
                       transform: 'translate(-50%, -50%)',
-                      boxShadow: '0 0 28px 6px rgba(245, 158, 11, 0.55)',
+                      boxShadow:
+                        '0 0 0 9999px rgba(2, 6, 23, 0.56), 0 0 28px 6px rgba(250, 204, 21, 0.55)',
                     }}
-                    className="rounded-full bg-amber-400/25 border-4 border-amber-400 ring-2 ring-slate-950/60"
+                    className="rounded-full bg-amber-300/10 border-4 border-amber-400"
                   />
                 )}
 
                 {pointerStyle === 'arrow' && (
                   <svg
-                    width={pointerPx}
-                    height={pointerPx}
+                    width={Math.round(pointerPx * 1.15)}
+                    height={Math.round(pointerPx * 1.15)}
                     viewBox="0 0 32 32"
                     style={{
                       transform: 'translate(-4px, -4px)',
-                      filter: 'drop-shadow(0 4px 10px rgba(15, 23, 42, 0.6))',
+                      filter: 'drop-shadow(0 4px 12px rgba(15, 23, 42, 0.7))',
                     }}
                   >
                     <path
@@ -1792,7 +1899,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       <button
                         key={opt.id}
                         type="button"
-                        onClick={() => setPointerStyle(opt.id)}
+                        onClick={() => {
+                          setPointerStyle(opt.id);
+                          ensurePointerPreviewVisible();
+                        }}
                         className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap shrink-0 ${
                           pointerStyle === opt.id
                             ? 'bg-rose-600 text-white'
@@ -1991,7 +2101,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               <div className="px-2 sm:px-4 py-0.5 flex items-center justify-start sm:justify-center gap-1.5 overflow-x-auto no-scrollbar">
                 <button
                   type="button"
-                  onClick={() => setPresentTool('pointer')}
+                  onClick={() => {
+                    setPresentTool('pointer');
+                    ensurePointerPreviewVisible();
+                  }}
                   aria-pressed={presentTool === 'pointer'}
                   title="ទ្រនិចធំ (P)"
                   className={`min-h-[42px] px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${

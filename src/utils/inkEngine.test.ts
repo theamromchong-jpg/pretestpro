@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   A4_LANDSCAPE_SIZE,
   A4_PORTRAIT_SIZE,
+  canChangePaperZoom,
   canModifyPageStructure,
   canSwitchPage,
   clampPaperPan,
@@ -53,6 +54,8 @@ test('page-lock guards block page switches, structure changes, and zoom changes 
   );
   assert.equal(canModifyPageStructure(true), false);
   assert.equal(canModifyPageStructure(false), true);
+  assert.equal(canChangePaperZoom(true), false);
+  assert.equal(canChangePaperZoom(false), true);
   assert.equal(clampPaperZoom(0.2), 0.4);
   assert.equal(clampPaperZoom(5.0), 3.0);
 });

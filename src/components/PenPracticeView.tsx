@@ -35,9 +35,13 @@ import {
   List,
   ListOrdered,
   Lock,
+  Maximize2,
+  Minimize2,
   Minus,
   MoreHorizontal,
   MousePointer2,
+  PanelTopClose,
+  PanelTopOpen,
   Pen,
   Pencil,
   PenTool,
@@ -100,6 +104,7 @@ import {
 import {
   MAX_PAPER_ZOOM,
   MIN_PAPER_ZOOM,
+  canChangePaperZoom,
   canModifyPageStructure,
   canSwitchPage,
   clampPaperPan,
@@ -394,6 +399,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [paperZoom, setPaperZoom] = useState<number>(1);
   const [paperPan, setPaperPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [pageLocked, setPageLocked] = useState<boolean>(false);
+  const [zoomLocked, setZoomLocked] = useState<boolean>(false);
+  const [toolbarHidden, setToolbarHidden] = useState<boolean>(false);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
   const [slideshowSlides, setSlideshowSlides] = useState<SlideLiveEntry[]>([]);
@@ -404,10 +411,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const paperBaseScaleRef = useRef<number>(1);
   const paperSizeRef = useRef<PaperSizeMode>('screen');
   const paperPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const pageLockedRef = useRef<boolean>(false);
+  const zoomLockedRef = useRef<boolean>(false);
   paperZoomRef.current = paperZoom;
   paperBaseScaleRef.current = paperBaseScale;
   paperSizeRef.current = paperSize;
   paperPanRef.current = paperPan;
+  pageLockedRef.current = pageLocked;
+  zoomLockedRef.current = zoomLocked;
 
   // Drawing tool & Keyboard Word / Table / Image element state
   const [tool, setTool] = useState<PenToolType>('pen');
@@ -705,6 +716,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     };
   }, [sessionQuestions, paperSize, resizeCanvas, currentIndex, activePageIndex, restorePageSnapshot]);
 
+  // Refit canvas dimensions cleanly when toggling Full-Page Lock or Hide/Show Toolbar
+  useEffect(() => {
+    if (!sessionQuestions) return;
+    let rafId = 0;
+    const timerId = window.setTimeout(() => {
+      rafId = window.requestAnimationFrame(() => {
+        resizeCanvas();
+      });
+    }, 50);
+    return () => {
+      window.clearTimeout(timerId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [sessionQuestions, pageLocked, toolbarHidden, resizeCanvas]);
+
   // Recover gracefully if browser resets GPU backing store on 2D canvas during prolonged zoom
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -778,6 +804,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
   }, [overrideSession]);
 
@@ -831,6 +860,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
   };
 
@@ -879,6 +911,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setEditingGeneralTitle(false);
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
   };
 
   const latestPenRef = useRef({
@@ -911,6 +946,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onClearOverride();
     setSessionQuestions(null);
     setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
     setShowExportModal(false);
     setSlideshowOpen(false);
     setEditingQuestion(null);
@@ -921,7 +958,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     resumedDrawingsRef.current = {};
   }, [onStopAndHideTimer, onClearOverride]);
 
-  // Lock outer document scrolling when pageLocked is active while writing
+  // Lock outer document scrolling when Full-Page Lock is active while writing & allow Escape exit
   useEffect(() => {
     if (!sessionQuestions || !pageLocked) return;
     const html = document.documentElement;
@@ -937,15 +974,47 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const preventWheel = (ev: WheelEvent) => {
       ev.preventDefault();
     };
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape') return;
+      if (showExportModal || slideshowOpen || editingQuestion || editingGeneralTitle) return;
+      const target = ev.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const cur = latestPenRef.current;
+      const activeQ = cur.sessionQuestions?.[cur.currentIndex];
+      if (activeQ) {
+        saveCurrentPageSnapshot(activeQ.id, cur.activePageIndex);
+      }
+      setPageLocked(false);
+      onNotify('បានដោះសោរទំព័រពេញ & ត្រឡប់មកទំហំធម្មតា', 'info');
+    };
     window.addEventListener('wheel', preventWheel, { passive: false });
+    window.addEventListener('keydown', handleKeyDown);
 
     return () => {
       html.style.overflow = prevHtmlOverflow;
       body.style.overflow = prevBodyOverflow;
       body.style.overscrollBehavior = prevOverscroll;
       window.removeEventListener('wheel', preventWheel);
+      window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [sessionQuestions, pageLocked]);
+  }, [
+    sessionQuestions,
+    pageLocked,
+    showExportModal,
+    slideshowOpen,
+    editingQuestion,
+    editingGeneralTitle,
+    saveCurrentPageSnapshot,
+    onNotify,
+  ]);
 
   useEffect(() => {
     if (!sessionQuestions) {
@@ -1056,6 +1125,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ', secs);
   };
 
@@ -1105,6 +1176,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
   };
 
   const handleExit = () => {
@@ -1112,16 +1185,37 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleTogglePageLock = () => {
-    setPageLocked((prev) => {
-      const next = !prev;
-      onNotify(
-        next
-          ? 'បានចាក់សោរទំព័រ (បិទការរំកិល និងពង្រីកបង្រួមពេលសរសេរ)'
-          : 'បានដោះសោរទំព័រ',
-        next ? 'success' : 'info'
-      );
-      return next;
-    });
+    const activeQ = sessionQuestions?.[currentIndex];
+    if (activeQ) {
+      saveCurrentPageSnapshot(activeQ.id, activePageIndex);
+    }
+    const next = !pageLockedRef.current;
+    setPageLocked(next);
+    onNotify(
+      next
+        ? 'បានចាក់សោរទំព័រ & បើកទំព័រពេញ'
+        : 'បានដោះសោរទំព័រ & ត្រឡប់មកទំហំធម្មតា',
+      next ? 'success' : 'info'
+    );
+  };
+
+  const handleToggleToolbarHidden = () => {
+    const activeQ = sessionQuestions?.[currentIndex];
+    if (activeQ) {
+      saveCurrentPageSnapshot(activeQ.id, activePageIndex);
+    }
+    setToolbarHidden((prev) => !prev);
+  };
+
+  const handleToggleZoomLock = () => {
+    const next = !zoomLockedRef.current;
+    setZoomLocked(next);
+    onNotify(
+      next
+        ? 'បានចាក់សោរការពង្រីកបង្រួមពេលសរសេរ'
+        : 'បានដោះសោរការពង្រីកបង្រួម',
+      next ? 'success' : 'info'
+    );
   };
 
   const switchQuestion = (nextIdx: number) => {
@@ -1236,7 +1330,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleAdjustPaperZoom = (delta: number) => {
-    if (!canModifyPageStructure(pageLocked)) return;
+    if (!canChangePaperZoom(zoomLockedRef.current)) return;
     const wrapper = wrapperRef.current;
     const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
     const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
@@ -1272,7 +1366,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleFitPaperPage = () => {
-    if (!canModifyPageStructure(pageLocked)) return;
+    if (!canChangePaperZoom(zoomLockedRef.current)) return;
     const wrapper = wrapperRef.current;
     const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
     const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
@@ -1291,7 +1385,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleResetPaperZoom = () => {
-    if (!canModifyPageStructure(pageLocked)) return;
+    if (!canChangePaperZoom(zoomLockedRef.current)) return;
     const wrapper = wrapperRef.current;
     const wrapperW = wrapper?.clientWidth || logicalSizeRef.current.width;
     const wrapperH = wrapper?.clientHeight || logicalSizeRef.current.height;
@@ -1556,6 +1650,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setPaperZoom(1);
       setPaperPan({ x: 0, y: 0 });
       setPageLocked(false);
+      setZoomLocked(false);
+      setToolbarHidden(false);
       setSessionQuestions(hydrated.questions);
       setCurrentIndex(hydrated.activeQuestionIndex);
       setActivePageIndex(hydrated.activePageIndex);
@@ -1983,7 +2079,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }
       }
 
-      if (pageLocked) {
+      if (!canChangePaperZoom(zoomLockedRef.current)) {
         pinchStateRef.current = null;
         return;
       }
@@ -2012,7 +2108,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (e.pointerType !== 'touch' || !activeTouchesRef.current.has(e.pointerId)) return;
     activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    if (pageLocked) return;
+    if (!canChangePaperZoom(zoomLockedRef.current)) return;
 
     if (activeTouchesRef.current.size >= 2 && pinchStateRef.current) {
       const wrapper = wrapperRef.current;
@@ -2058,57 +2154,64 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   };
 
-  const handleWrapperWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (pageLocked) return;
+  useEffect(() => {
     const wrapper = wrapperRef.current;
-    if (!wrapper) return;
-    const wRect = wrapper.getBoundingClientRect();
-    const wrapperW = wrapper.clientWidth;
-    const wrapperH = wrapper.clientHeight;
-    const logicalW = logicalSizeRef.current.width;
-    const logicalH = logicalSizeRef.current.height;
-    const baseScale = paperBaseScaleRef.current;
+    if (!wrapper || !sessionQuestions) return;
 
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      const cx = e.clientX - wRect.left;
-      const cy = e.clientY - wRect.top;
-      const prevZoom = paperZoomRef.current;
-      const nextZoom = clampPaperZoom(prevZoom + delta);
-      if (nextZoom === prevZoom) return;
-      const prevEff = baseScale * prevZoom;
-      const nextEff = baseScale * nextZoom;
-      const anchorX = (cx - paperPanRef.current.x) / prevEff;
-      const anchorY = (cy - paperPanRef.current.y) / prevEff;
-      setPaperZoom(nextZoom);
-      setPaperPan(
-        clampPaperPan(
-          { x: cx - anchorX * nextEff, y: cy - anchorY * nextEff },
-          wrapperW,
-          wrapperH,
-          logicalW,
-          logicalH,
-          nextEff
-        )
-      );
-      return;
-    }
+    const handleNativeWheel = (e: WheelEvent) => {
+      const wRect = wrapper.getBoundingClientRect();
+      const wrapperW = wrapper.clientWidth;
+      const wrapperH = wrapper.clientHeight;
+      const logicalW = logicalSizeRef.current.width;
+      const logicalH = logicalSizeRef.current.height;
+      const baseScale = paperBaseScaleRef.current;
 
-    const eff = baseScale * paperZoomRef.current;
-    if (logicalH * eff > wrapperH || logicalW * eff > wrapperW) {
-      setPaperPan((prev) =>
-        clampPaperPan(
-          { x: prev.x - e.deltaX, y: prev.y - e.deltaY },
-          wrapperW,
-          wrapperH,
-          logicalW,
-          logicalH,
-          eff
-        )
-      );
-    }
-  };
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (!canChangePaperZoom(zoomLockedRef.current)) return;
+        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+        const cx = e.clientX - wRect.left;
+        const cy = e.clientY - wRect.top;
+        const prevZoom = paperZoomRef.current;
+        const nextZoom = clampPaperZoom(prevZoom + delta);
+        if (nextZoom === prevZoom) return;
+        const prevEff = baseScale * prevZoom;
+        const nextEff = baseScale * nextZoom;
+        const anchorX = (cx - paperPanRef.current.x) / prevEff;
+        const anchorY = (cy - paperPanRef.current.y) / prevEff;
+        setPaperZoom(nextZoom);
+        setPaperPan(
+          clampPaperPan(
+            { x: cx - anchorX * nextEff, y: cy - anchorY * nextEff },
+            wrapperW,
+            wrapperH,
+            logicalW,
+            logicalH,
+            nextEff
+          )
+        );
+        return;
+      }
+
+      if (pageLockedRef.current) return;
+      const eff = baseScale * paperZoomRef.current;
+      if (logicalH * eff > wrapperH || logicalW * eff > wrapperW) {
+        setPaperPan((prev) =>
+          clampPaperPan(
+            { x: prev.x - e.deltaX, y: prev.y - e.deltaY },
+            wrapperW,
+            wrapperH,
+            logicalW,
+            logicalH,
+            eff
+          )
+        );
+      }
+    };
+
+    wrapper.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => wrapper.removeEventListener('wheel', handleNativeWheel);
+  }, [sessionQuestions]);
 
   const drawHighlighterPass = (
     ctx: CanvasRenderingContext2D,
@@ -3421,10 +3524,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
   return (
     <div
+      data-testid="pen-workspace-root"
+      data-fullpage-locked={pageLocked ? 'true' : 'false'}
       style={pageLocked ? { touchAction: 'none', overscrollBehavior: 'none' } : undefined}
-      className={`space-y-3 ${pageLocked ? 'select-none' : ''}`}
+      className={
+        pageLocked
+          ? 'fixed inset-0 z-[45] bg-slate-100 dark:bg-slate-950 p-1.5 sm:p-2.5 flex flex-col gap-1.5 overflow-hidden select-none'
+          : 'space-y-3'
+      }
     >
-      {/* Workspace Header */}
+      {/* Workspace Header (Hidden during Full-Page Lock to maximize canvas height) */}
+      {!pageLocked && (
       <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
           <button
@@ -3654,9 +3764,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </button>
         </div>
       </div>
+      )}
 
-      {/* Sample Solution Drawer (Study Mode Only) */}
-      {activeWorkspaceMode === 'study' && showSolution && (
+      {/* Sample Solution Drawer (Study Mode Only, hidden in Full-Page Lock) */}
+      {!pageLocked && activeWorkspaceMode === 'study' && showSolution && (
         <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 rounded-2xl">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h4 className="font-bold text-sm text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
@@ -3690,7 +3801,327 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
+      {/* Full-Page Lock Compact Toolbar (Shown when Full-Page Lock is active and toolbar is visible) */}
+      {pageLocked && !toolbarHidden && (
+        <div
+          data-testid="fullpage-lock-toolbar"
+          className="bg-white dark:bg-slate-800 px-2.5 py-2 rounded-2xl border border-amber-300 dark:border-amber-700/80 shadow-sm flex flex-wrap items-center justify-between gap-1.5 shrink-0"
+        >
+          <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl">
+            <span className="hidden lg:inline px-2 text-[11px] font-bold text-amber-700 dark:text-amber-300 tabular-nums whitespace-nowrap">
+              {activeWorkspaceMode === 'general'
+                ? `ផ្នែក ${currentIndex + 1}/${total}`
+                : `លំហាត់ ${currentIndex + 1}/${total}`}{' '}
+              • ទំព័រ {activePageIndex + 1}/{totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('pen');
+              }}
+              aria-pressed={tool === 'pen'}
+              className={`min-h-[36px] px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'pen'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Pen className="w-3.5 h-3.5" />
+              <span>ប៊ិក</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('pencil');
+              }}
+              aria-pressed={tool === 'pencil'}
+              className={`min-h-[36px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'pencil'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ខ្មៅដៃ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('highlighter');
+              }}
+              aria-pressed={tool === 'highlighter'}
+              className={`min-h-[36px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'highlighter'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Highlighter className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ហាយឡាយ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('eraser');
+              }}
+              aria-pressed={tool === 'eraser'}
+              className={`min-h-[36px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'eraser'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ជ័រលុប</span>
+            </button>
+            <button
+              type="button"
+              onClick={activateWordPaperMode}
+              aria-pressed={tool === 'text'}
+              className={`min-h-[36px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'text'
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <Type className="w-3.5 h-3.5" />
+              <span>Word</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTool('select')}
+              aria-pressed={tool === 'select'}
+              className={`min-h-[36px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                tool === 'select'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+              }`}
+            >
+              <MousePointer2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="hidden sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-900/60 px-1.5 py-1 rounded-xl">
+              {COLOR_PRESETS.slice(0, 4).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-label={`ពណ៌ ${c}`}
+                  onClick={() => setPenColor(c)}
+                  style={{ backgroundColor: c }}
+                  className={`w-4 h-4 rounded-full border transition ${
+                    penColor === c ? 'ring-2 ring-blue-500 border-white scale-110' : 'border-white'
+                  }`}
+                />
+              ))}
+              <select
+                aria-label="កម្រាស់ប៊ិក"
+                value={penWidth}
+                onChange={(e) => setPenWidth(parseInt(e.target.value, 10))}
+                className="ml-1 px-1.5 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold outline-none"
+              >
+                <option value={2}>2px</option>
+                <option value={4}>4px</option>
+                <option value={8}>8px</option>
+                <option value={16}>16px</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-900/60 p-0.5 rounded-xl">
+              <button
+                type="button"
+                onClick={() => handleAdjustPaperZoom(-0.25)}
+                disabled={zoomLocked || paperZoom <= MIN_PAPER_ZOOM}
+                aria-label="បង្រួមក្រដាស"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span className="px-1.5 text-[11px] font-bold tabular-nums">
+                {Math.round(paperZoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => handleAdjustPaperZoom(0.25)}
+                disabled={zoomLocked || paperZoom >= MAX_PAPER_ZOOM}
+                aria-label="ពង្រីកក្រដាស"
+                className="p-1.5 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                data-testid="toggle-zoom-lock-btn"
+                onClick={handleToggleZoomLock}
+                aria-pressed={zoomLocked}
+                aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
+                title={
+                  zoomLocked
+                    ? 'ដោះសោរពង្រីកបង្រួម'
+                    : 'ចាក់សោរពង្រីកបង្រួមពេលសរសេរ'
+                }
+                className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                  zoomLocked
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                {zoomLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                <span>{zoomLocked ? 'បានសោរពង្រីក' : 'សោរពង្រីក'}</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleUndo}
+              title="ត្រឡប់ក្រោយ (Undo)"
+              aria-label="ត្រឡប់ក្រោយ"
+              className="min-h-[36px] p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => clearCanvasSurface(true)}
+              title="លុបគំនូរប៊ិកទាំងអស់"
+              aria-label="លុបផ្ទាំងគំនូរទាំងអស់"
+              className="min-h-[36px] p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-toolbar-btn"
+              onClick={handleToggleToolbarHidden}
+              aria-pressed={toolbarHidden}
+              aria-label="លាក់របាឧបករណ៍"
+              title="លាក់របាឧបករណ៍"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <PanelTopClose className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">លាក់របា</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-page-lock-btn"
+              onClick={handleTogglePageLock}
+              aria-pressed={pageLocked}
+              aria-label="ដោះសោរទំព័រពេញ"
+              title="ដោះសោរទំព័រពេញ (Esc)"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition whitespace-nowrap"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>ដោះសោរ</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Collapsed Toolbar Strip (Normal mode when toolbar is hidden) */}
+      {!pageLocked && toolbarHidden && (
+        <div
+          data-testid="collapsed-toolbar-bar"
+          className="bg-white dark:bg-slate-800 px-2.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-wrap items-center justify-between gap-2"
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="toggle-toolbar-btn"
+              onClick={handleToggleToolbarHidden}
+              aria-pressed={!toolbarHidden}
+              aria-label="បង្ហាញរបាឧបករណ៍"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition whitespace-nowrap"
+            >
+              <PanelTopOpen className="w-4 h-4" />
+              <span>បង្ហាញរបា</span>
+            </button>
+
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900/60 p-1 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedElementId(null);
+                  setTool('pen');
+                }}
+                aria-pressed={tool === 'pen'}
+                className={`min-h-[32px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                  tool === 'pen'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+                }`}
+              >
+                <Pen className="w-3.5 h-3.5" />
+                <span>ប៊ិក</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedElementId(null);
+                  setTool('eraser');
+                }}
+                aria-pressed={tool === 'eraser'}
+                className={`min-h-[32px] px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                  tool === 'eraser'
+                    ? 'bg-blue-600 text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700'
+                }`}
+              >
+                <Eraser className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">ជ័រលុប</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleUndo}
+                aria-label="ត្រឡប់ក្រោយ"
+                className="min-h-[32px] px-2 py-1 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-700"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="toggle-zoom-lock-btn"
+              onClick={handleToggleZoomLock}
+              aria-pressed={zoomLocked}
+              aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
+              className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                zoomLocked
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {zoomLocked ? <Lock className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+              <span>{zoomLocked ? 'បានសោរពង្រីក' : 'សោរពង្រីក'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-page-lock-btn"
+              onClick={handleTogglePageLock}
+              aria-pressed={pageLocked}
+              aria-label="ចាក់សោរទំព័រពេញ"
+              className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <Maximize2 className="w-3.5 h-3.5" />
+              <span>ទំព័រពេញ</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Categorized Studio Toolbar (Mobile Tabbed + Tablet/Desktop 2x2 Sections) */}
+      {!pageLocked && !toolbarHidden && (
       <div
         data-testid="studio-toolbar"
         className="bg-white dark:bg-slate-800 p-2.5 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5 shadow-sm"
@@ -3762,23 +4193,60 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              data-testid="toggle-zoom-lock-btn"
+              onClick={handleToggleZoomLock}
+              aria-pressed={zoomLocked}
+              aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
+              title={
+                zoomLocked
+                  ? 'ដោះសោរពង្រីកបង្រួម'
+                  : 'ចាក់សោរពង្រីកបង្រួមពេលសរសេរ'
+              }
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                zoomLocked
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {zoomLocked ? <Lock className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+              <span className="hidden sm:inline">
+                {zoomLocked ? 'បានសោរពង្រីក' : 'សោរពង្រីក'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-page-lock-btn"
               onClick={handleTogglePageLock}
               aria-pressed={pageLocked}
-              aria-label={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រ'}
-              title={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រពេលសរសេរ'}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition ${
+              aria-label={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រពេញ'}
+              title={pageLocked ? 'ដោះសោរទំព័រ' : 'ចាក់សោរទំព័រ & បើកទំព័រពេញ'}
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
                 pageLocked
                   ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-xs'
                   : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
               }`}
             >
-              {pageLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+              {pageLocked ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">
-                {pageLocked ? 'បានចាក់សោរទំព័រ' : 'ចាក់សោរទំព័រ'}
+                {pageLocked ? 'ដោះសោរ' : 'ទំព័រពេញ'}
               </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-toolbar-btn"
+              onClick={handleToggleToolbarHidden}
+              aria-pressed={toolbarHidden}
+              aria-label="លាក់របាឧបករណ៍"
+              title="លាក់របាឧបករណ៍"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <PanelTopClose className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">លាក់របា</span>
             </button>
 
             <button
@@ -3786,7 +4254,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               onClick={handleUndo}
               title="ត្រឡប់ក្រោយ (Undo)"
               aria-label="ត្រឡប់ក្រោយ"
-              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+              className="min-h-[36px] p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
             >
               <Undo2 className="w-4 h-4" />
             </button>
@@ -3796,7 +4264,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               onClick={() => clearCanvasSurface(true)}
               title="លុបគំនូរប៊ិកទាំងអស់"
               aria-label="លុបផ្ទាំងគំនូរទាំងអស់"
-              className="p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
+              className="min-h-[36px] p-2 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-600 dark:text-rose-400"
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -4252,13 +4720,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               {/* Paper Zoom Controls */}
               <div
                 className={`flex items-center gap-0.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-0.5 rounded-xl ${
-                  pageLocked ? 'opacity-50' : ''
+                  zoomLocked ? 'ring-1 ring-indigo-400/70' : ''
                 }`}
               >
                 <button
                   type="button"
                   onClick={() => handleAdjustPaperZoom(-0.25)}
-                  disabled={pageLocked || paperZoom <= MIN_PAPER_ZOOM}
+                  disabled={zoomLocked || paperZoom <= MIN_PAPER_ZOOM}
                   aria-label="បង្រួមក្រដាស"
                   title="បង្រួមក្រដាស (-25%)"
                   className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
@@ -4268,17 +4736,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 <button
                   type="button"
                   onClick={handleResetPaperZoom}
-                  disabled={pageLocked}
+                  disabled={zoomLocked}
                   aria-label="កំណត់ទំហំក្រដាស 100%"
                   title="កំណត់ទំហំក្រដាសដើម (100%)"
-                  className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg disabled:pointer-events-none"
+                  className="px-2 py-1 text-xs font-bold tabular-nums hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg disabled:pointer-events-none disabled:opacity-50"
                 >
                   {Math.round(paperZoom * 100)}%
                 </button>
                 <button
                   type="button"
                   onClick={() => handleAdjustPaperZoom(0.25)}
-                  disabled={pageLocked || paperZoom >= MAX_PAPER_ZOOM}
+                  disabled={zoomLocked || paperZoom >= MAX_PAPER_ZOOM}
                   aria-label="ពង្រីកក្រដាស"
                   title="ពង្រីកក្រដាស (+25%)"
                   className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-40"
@@ -4289,7 +4757,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   <button
                     type="button"
                     onClick={handleFitPaperPage}
-                    disabled={pageLocked}
+                    disabled={zoomLocked}
                     aria-label="សមល្មមទំព័រ A4"
                     title="បង្ហាញពេញទំព័រ A4"
                     className="px-2 py-1 text-[11px] font-bold hover:bg-slate-100 dark:hover:bg-slate-700 rounded-lg text-indigo-600 dark:text-indigo-300 disabled:opacity-40"
@@ -4301,7 +4769,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   <button
                     type="button"
                     onClick={handleResetPaperZoom}
-                    disabled={pageLocked}
+                    disabled={zoomLocked}
                     aria-label="កំណត់ទីតាំងក្រដាសឡើងវិញ"
                     title="កំណត់ទីតាំងក្រដាសឡើងវិញ"
                     className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-blue-600 dark:text-blue-400 disabled:opacity-40"
@@ -4309,6 +4777,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={handleToggleZoomLock}
+                  aria-pressed={zoomLocked}
+                  aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
+                  title="ចាក់សោរពង្រីកបង្រួមពេលសរសេរ"
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                    zoomLocked
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {zoomLocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                  <span>{zoomLocked ? 'បានសោរ' : 'សោរពង្រីក'}</span>
+                </button>
               </div>
 
               {/* Multi-Page Controls */}
@@ -4429,9 +4912,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Word Document / Element Formatting Ribbon */}
-      {(tool === 'text' || tool === 'select' || selectedElement !== null) && (
+      {!toolbarHidden && (tool === 'text' || tool === 'select' || selectedElement !== null) && (
         <div
           data-testid="word-formatting-ribbon"
           className="bg-indigo-50/90 dark:bg-slate-800/95 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-1.5 sm:gap-2 shadow-xs"
@@ -4931,25 +5415,97 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerMove={handleWrapperPointerMove}
         onPointerUp={handleWrapperPointerUpOrCancel}
         onPointerCancel={handleWrapperPointerUpOrCancel}
-        onWheel={handleWrapperWheel}
         style={{ touchAction: 'none' }}
-        className={`relative w-full h-[500px] sm:h-[600px] rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/80 dark:bg-slate-900/90 transition-colors ${
+        className={`relative rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/80 dark:bg-slate-900/90 transition-colors ${
           pageLocked
-            ? 'border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
-            : 'border-slate-200 dark:border-slate-700'
+            ? 'flex-1 min-h-0 w-full border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
+            : toolbarHidden
+              ? 'w-full h-[calc(100dvh-210px)] min-h-[520px] sm:h-[680px] border-slate-200 dark:border-slate-700'
+              : 'w-full h-[500px] sm:h-[600px] border-slate-200 dark:border-slate-700'
         }`}
       >
-        {pageLocked && (
-          <button
-            type="button"
-            onClick={handleTogglePageLock}
-            aria-label="ចុចដើម្បីដោះសោរទំព័រ"
-            title="ចុចដើម្បីដោះសោរទំព័រ"
-            className="absolute top-2.5 right-2.5 z-40 px-2.5 py-1 rounded-full bg-amber-500/95 hover:bg-amber-600 text-white text-[11px] font-bold flex items-center gap-1 shadow-md transition"
+        {pageLocked && toolbarHidden && (
+          <div
+            data-testid="fullpage-floating-controls"
+            className="absolute top-2.5 right-2.5 z-40 flex flex-wrap items-center justify-end gap-1.5 bg-white/95 dark:bg-slate-800/95 backdrop-blur-sm p-1.5 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-lg"
           >
-            <Lock className="w-3 h-3" />
-            <span>បានចាក់សោរទំព័រ</span>
-          </button>
+            <button
+              type="button"
+              data-testid="toggle-toolbar-btn"
+              onClick={handleToggleToolbarHidden}
+              aria-label="បង្ហាញរបាឧបករណ៍"
+              title="បង្ហាញរបាឧបករណ៍"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <PanelTopOpen className="w-3.5 h-3.5" />
+              <span>បង្ហាញរបា</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('pen');
+              }}
+              aria-pressed={tool === 'pen'}
+              aria-label="ប៊ិក"
+              className={`min-h-[36px] p-2 rounded-xl text-xs font-bold transition ${
+                tool === 'pen'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Pen className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedElementId(null);
+                setTool('eraser');
+              }}
+              aria-pressed={tool === 'eraser'}
+              aria-label="ជ័រលុប"
+              className={`min-h-[36px] p-2 rounded-xl text-xs font-bold transition ${
+                tool === 'eraser'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Eraser className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleUndo}
+              aria-label="ត្រឡប់ក្រោយ"
+              className="min-h-[36px] p-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-zoom-lock-btn"
+              onClick={handleToggleZoomLock}
+              aria-pressed={zoomLocked}
+              aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
+              className={`min-h-[36px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                zoomLocked
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              {zoomLocked ? <Lock className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              data-testid="toggle-page-lock-btn"
+              onClick={handleTogglePageLock}
+              aria-label="ដោះសោរទំព័រពេញ"
+              title="ដោះសោរទំព័រពេញ (Esc)"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition whitespace-nowrap"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>ដោះសោរ</span>
+            </button>
+          </div>
         )}
 
         <div
@@ -5030,8 +5586,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       </div>
 
-      {/* Footer Controls */}
-      {activeWorkspaceMode === 'general' ? (
+      {/* Footer Controls (Hidden during Full-Page Lock so canvas fills screen height) */}
+      {!pageLocked && (activeWorkspaceMode === 'general' ? (
         <div
           data-testid="general-workspace-footer"
           className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3"
@@ -5162,7 +5718,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           </div>
         </div>
-      )}
+      ))}
 
       <PenExportModal
         open={showExportModal}

@@ -162,3 +162,8 @@ export function canSwitchPage(state: PageLockGuardState, nextPageIndex: number):
 export function canModifyPageStructure(pageLocked: boolean): boolean {
   return !pageLocked;
 }
+
+export function canChangePaperZoom(zoomLocked: boolean): boolean {
+  return !zoomLocked;
+}
+
