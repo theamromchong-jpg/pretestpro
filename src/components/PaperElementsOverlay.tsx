@@ -1,5 +1,15 @@
-import React, { useEffect, useRef } from 'react';
-import { Crop, GripVertical, Minus, Plus, RotateCw, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import {
+  Check,
+  Copy,
+  Crop,
+  GripVertical,
+  Minus,
+  Paintbrush,
+  Plus,
+  RotateCw,
+  Trash2,
+} from 'lucide-react';
 import type { PaperElement, PaperTableElement } from '../types/exam';
 import {
   clampImageBorderWidth,
@@ -12,18 +22,28 @@ import {
   sanitizeImageBorderStyle,
   updateTableCellText,
 } from '../utils/paperElements';
+import { moveSelectedElements, toggleElementSelection } from '../utils/paperClipboard';
 
 interface PaperElementsOverlayProps {
   elements: PaperElement[];
   interactive: boolean;
   addTextOnClick: boolean;
   passthroughBackground?: boolean;
-  selectedId: string | null;
+  selectedId?: string | null;
+  selectedIds?: string[];
+  multiSelectMode?: boolean;
+  formatPainterActive?: boolean;
   paperZoom: number;
-  onSelect: (id: string | null) => void;
+  onSelect?: (id: string | null) => void;
+  onSelectIds?: (ids: string[]) => void;
+  onTapElementWithFormatPainter?: (id: string) => void;
   onAddTextBoxAt: (x: number, y: number) => void;
   onChangeElement: (updated: PaperElement) => void;
+  onChangeElements?: (nextAll: PaperElement[]) => void;
   onDeleteElement: (id: string) => void;
+  onDeleteSelected?: () => void;
+  onCopySelected?: () => void;
+  onCopyFormatSelected?: () => void;
   onEditImage?: (id: string) => void;
 }
 
@@ -32,12 +52,21 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
   interactive,
   addTextOnClick,
   passthroughBackground = false,
-  selectedId,
+  selectedId = null,
+  selectedIds,
+  multiSelectMode = false,
+  formatPainterActive = false,
   paperZoom,
   onSelect,
+  onSelectIds,
+  onTapElementWithFormatPainter,
   onAddTextBoxAt,
   onChangeElement,
+  onChangeElements,
   onDeleteElement,
+  onDeleteSelected,
+  onCopySelected,
+  onCopyFormatSelected,
   onEditImage,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -45,8 +74,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
     id: string;
     startClientX: number;
     startClientY: number;
-    origX: number;
-    origY: number;
+    origins: Record<string, { x: number; y: number }>;
   } | null>(null);
   const resizeRef = useRef<{
     element: PaperElement;
@@ -57,13 +85,54 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
   } | null>(null);
   const textRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
+  const activeSelectedIds = useMemo(() => {
+    if (selectedIds) return selectedIds;
+    return selectedId ? [selectedId] : [];
+  }, [selectedIds, selectedId]);
+
+  const activeSelectedSet = useMemo(
+    () => new Set(activeSelectedIds),
+    [activeSelectedIds]
+  );
+
+  const primarySelectedId =
+    activeSelectedIds.length > 0
+      ? activeSelectedIds[activeSelectedIds.length - 1]
+      : null;
+
+  const updateSelectionIds = (nextIds: string[]) => {
+    if (onSelectIds) {
+      onSelectIds(nextIds);
+    } else if (onSelect) {
+      onSelect(nextIds.length > 0 ? nextIds[nextIds.length - 1] : null);
+    }
+  };
+
   useEffect(() => {
-    if (!selectedId) return;
-    const target = textRefs.current[selectedId];
+    if (!interactive || multiSelectMode || formatPainterActive) return;
+    if (activeSelectedIds.length !== 1) return;
+    const onlyId = activeSelectedIds[0];
+    const target = textRefs.current[onlyId];
     if (target && document.activeElement !== target) {
       target.focus();
     }
-  }, [selectedId, elements.length]);
+  }, [activeSelectedIds, elements.length, interactive, multiSelectMode, formatPainterActive]);
+
+  const handleElementPointerSelect = (
+    elId: string,
+    e: React.PointerEvent<HTMLElement>
+  ) => {
+    if (!interactive) return;
+    e.stopPropagation();
+    if (formatPainterActive && onTapElementWithFormatPainter) {
+      e.preventDefault();
+      onTapElementWithFormatPainter(elId);
+      return;
+    }
+    const isMulti = multiSelectMode || e.shiftKey || e.ctrlKey || e.metaKey;
+    const nextIds = toggleElementSelection(activeSelectedIds, elId, isMulti);
+    updateSelectionIds(nextIds);
+  };
 
   const handleBackgroundPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!interactive) return;
@@ -75,21 +144,33 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
     if (addTextOnClick) {
       onAddTextBoxAt(x, y);
     } else {
-      onSelect(null);
+      updateSelectionIds([]);
     }
   };
 
   const startDrag = (el: PaperElement, e: React.PointerEvent<HTMLElement>) => {
     if (!interactive) return;
     e.stopPropagation();
-    onSelect(el.id);
+    let groupIds = activeSelectedIds;
+    if (!activeSelectedSet.has(el.id)) {
+      groupIds = [el.id];
+      updateSelectionIds(groupIds);
+    }
+    const origins: Record<string, { x: number; y: number }> = {};
+    for (const item of elements) {
+      if (groupIds.includes(item.id)) {
+        origins[item.id] = { x: item.x, y: item.y };
+      }
+    }
+    if (!origins[el.id]) {
+      origins[el.id] = { x: el.x, y: el.y };
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = {
       id: el.id,
       startClientX: e.clientX,
       startClientY: e.clientY,
-      origX: el.x,
-      origY: el.y,
+      origins,
     };
   };
 
@@ -98,10 +179,18 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
     const zoom = paperZoom || 1;
     const dx = (e.clientX - dragRef.current.startClientX) / zoom;
     const dy = (e.clientY - dragRef.current.startClientY) / zoom;
+    const originIds = Object.keys(dragRef.current.origins);
+    if (originIds.length > 1 && onChangeElements) {
+      onChangeElements(
+        moveSelectedElements(elements, dragRef.current.origins, dx, dy)
+      );
+      return;
+    }
+    const orig = dragRef.current.origins[el.id] ?? { x: el.x, y: el.y };
     onChangeElement({
       ...el,
-      x: Math.max(4, Math.round(dragRef.current.origX + dx)),
-      y: Math.max(4, Math.round(dragRef.current.origY + dy)),
+      x: Math.max(4, Math.round(orig.x + dx)),
+      y: Math.max(4, Math.round(orig.y + dy)),
     });
   };
 
@@ -112,7 +201,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
   const startResize = (el: PaperElement, e: React.PointerEvent<HTMLButtonElement>) => {
     if (!interactive) return;
     e.stopPropagation();
-    onSelect(el.id);
+    updateSelectionIds([el.id]);
     e.currentTarget.setPointerCapture(e.pointerId);
     resizeRef.current = {
       element: el,
@@ -156,6 +245,8 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
     onChangeElement(resizeTableGrid(table, nextRows, nextCols));
   };
 
+  const multiCount = interactive ? activeSelectedIds.length : 0;
+
   return (
     <div
       ref={containerRef}
@@ -164,13 +255,74 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
       className={`absolute inset-0 overflow-hidden ${
         interactive
           ? `z-25 ${passthroughBackground ? 'pointer-events-none' : 'pointer-events-auto'} ${
-              addTextOnClick ? 'cursor-text' : 'cursor-default'
+              formatPainterActive
+                ? 'cursor-copy'
+                : addTextOnClick
+                  ? 'cursor-text'
+                  : 'cursor-default'
             }`
           : 'z-10 pointer-events-none'
       }`}
     >
+      {/* Floating Multi-Select Group Action Bar */}
+      {interactive && multiCount >= 2 && (
+        <div
+          data-testid="multi-select-floating-bar"
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-2.5 left-1/2 -translate-x-1/2 z-40 pointer-events-auto flex items-center gap-1.5 bg-slate-900/95 text-white px-2.5 py-1.5 rounded-2xl shadow-xl border border-indigo-400/50 text-xs font-bold whitespace-nowrap"
+        >
+          <span className="text-indigo-300 tabular-nums px-1">
+            បានជ្រើស {multiCount} ធាតុ
+          </span>
+          {onCopySelected && (
+            <button
+              type="button"
+              data-testid="floating-multi-copy-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopySelected();
+              }}
+              className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-indigo-600 text-white flex items-center gap-1 transition"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>ចម្លង</span>
+            </button>
+          )}
+          {onCopyFormatSelected && (
+            <button
+              type="button"
+              data-testid="floating-multi-format-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopyFormatSelected();
+              }}
+              className="min-h-[30px] px-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white flex items-center gap-1 transition"
+            >
+              <Paintbrush className="w-3.5 h-3.5" />
+              <span>ទម្រង់</span>
+            </button>
+          )}
+          {onDeleteSelected && (
+            <button
+              type="button"
+              data-testid="floating-multi-delete-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteSelected();
+              }}
+              className="min-h-[30px] px-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white flex items-center gap-1 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>លុប</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {elements.map((el) => {
-        const isSelected = interactive && selectedId === el.id;
+        const isSelected = interactive && activeSelectedSet.has(el.id);
+        const isPrimarySelected = interactive && primarySelectedId === el.id;
+        const showSingleBar = isPrimarySelected && multiCount === 1;
 
         if (el.type === 'image') {
           const rotation = clampImageRotation(el.rotation);
@@ -184,11 +336,8 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
             <div
               key={el.id}
               data-testid={`paper-image-el-${el.id}`}
-              onPointerDown={(e) => {
-                if (!interactive) return;
-                e.stopPropagation();
-                onSelect(el.id);
-              }}
+              data-selected={isSelected ? 'true' : 'false'}
+              onPointerDown={(e) => handleElementPointerSelect(el.id, e)}
               style={{
                 left: el.x,
                 top: el.y,
@@ -198,13 +347,19 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                 transformOrigin: 'center center',
               }}
               className={`absolute group select-none ${
-                interactive ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
+                interactive
+                  ? formatPainterActive
+                    ? 'pointer-events-auto cursor-copy'
+                    : 'pointer-events-auto cursor-pointer'
+                  : 'pointer-events-none'
               } ${
                 isSelected
                   ? 'ring-2 ring-purple-600 shadow-lg'
-                  : interactive
-                    ? 'hover:ring-2 hover:ring-purple-400/70'
-                    : ''
+                  : interactive && formatPainterActive
+                    ? 'hover:ring-2 hover:ring-amber-400'
+                    : interactive
+                      ? 'hover:ring-2 hover:ring-purple-400/70'
+                      : ''
               }`}
             >
               <div
@@ -225,7 +380,22 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                 />
               </div>
 
-              {isSelected && (
+              {isSelected && multiCount > 1 && (
+                <button
+                  type="button"
+                  aria-label="រំកិលរូបភាពជាក្រុម"
+                  style={{ touchAction: 'none' }}
+                  onPointerDown={(e) => startDrag(el, e)}
+                  onPointerMove={(e) => moveDrag(el, e)}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-indigo-600 text-white border-2 border-white shadow flex items-center justify-center cursor-grab active:cursor-grabbing z-20"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {showSingleBar && (
                 <>
                   <div className="absolute -top-10 left-0 flex items-center gap-1 bg-slate-900/95 text-white px-2 py-1 rounded-xl shadow-lg text-[11px] font-bold whitespace-nowrap z-20">
                     <button
@@ -306,11 +476,9 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
           return (
             <div
               key={el.id}
-              onPointerDown={(e) => {
-                if (!interactive) return;
-                e.stopPropagation();
-                onSelect(el.id);
-              }}
+              data-testid={`paper-textbox-el-${el.id}`}
+              data-selected={isSelected ? 'true' : 'false'}
+              onPointerDown={(e) => handleElementPointerSelect(el.id, e)}
               style={{
                 left: el.x,
                 top: el.y,
@@ -326,16 +494,34 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
               } ${
                 isSelected
                   ? 'ring-2 ring-purple-600 border-purple-500 shadow-md'
-                  : interactive
-                    ? 'hover:border-purple-400/70'
-                    : ''
+                  : interactive && formatPainterActive
+                    ? 'hover:ring-2 hover:ring-amber-400'
+                    : interactive
+                      ? 'hover:border-purple-400/70'
+                      : ''
               }`}
             >
-              {isSelected && (
+              {isSelected && multiCount > 1 && (
+                <button
+                  type="button"
+                  aria-label="រំកិលប្រអប់អក្សរជាក្រុម"
+                  style={{ touchAction: 'none' }}
+                  onPointerDown={(e) => startDrag(el, e)}
+                  onPointerMove={(e) => moveDrag(el, e)}
+                  onPointerUp={endDrag}
+                  onPointerCancel={endDrag}
+                  className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-indigo-600 text-white border-2 border-white shadow flex items-center justify-center cursor-grab active:cursor-grabbing z-20"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              {showSingleBar && (
                 <div className="absolute -top-7 left-0 flex items-center gap-1 bg-purple-600 text-white px-2 py-0.5 rounded-t-lg shadow text-[11px] font-bold">
                   <button
                     type="button"
                     aria-label="រំកិលប្រអប់អក្សរ"
+                    style={{ touchAction: 'none' }}
                     onPointerDown={(e) => startDrag(el, e)}
                     onPointerMove={(e) => moveDrag(el, e)}
                     onPointerUp={endDrag}
@@ -366,8 +552,12 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                 aria-label="ប្រអប់សរសេរអក្សរ"
                 value={el.text}
                 placeholder={interactive ? 'សរសេរអក្សរនៅទីនេះ...' : ''}
-                readOnly={!interactive}
-                onFocus={() => onSelect(el.id)}
+                readOnly={!interactive || multiSelectMode || formatPainterActive}
+                onFocus={() => {
+                  if (!multiSelectMode && !formatPainterActive && !activeSelectedSet.has(el.id)) {
+                    updateSelectionIds([el.id]);
+                  }
+                }}
                 onChange={(e) => {
                   const nextText = e.target.value;
                   const neededH = Math.max(el.height, e.target.scrollHeight + 4);
@@ -387,13 +577,20 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                   textAlign: el.align,
                   lineHeight: 1.45,
                 }}
-                className="w-full h-full bg-transparent resize-none overflow-hidden outline-none px-2 py-1.5 rounded-lg placeholder:text-slate-400/70"
+                className={`w-full h-full bg-transparent resize-none overflow-hidden outline-none px-2 py-1.5 rounded-lg placeholder:text-slate-400/70 ${
+                  formatPainterActive
+                    ? 'cursor-copy pointer-events-none select-none'
+                    : multiSelectMode
+                      ? 'cursor-pointer pointer-events-none select-none'
+                      : ''
+                }`}
               />
 
-              {isSelected && (
+              {showSingleBar && (
                 <button
                   type="button"
                   aria-label="ពង្រីក ឬបង្រួមប្រអប់អក្សរ"
+                  style={{ touchAction: 'none' }}
                   onPointerDown={(e) => startResize(el, e)}
                   onPointerMove={(e) => moveResize(el, e)}
                   onPointerUp={endResize}
@@ -410,11 +607,9 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
         return (
           <div
             key={el.id}
-            onPointerDown={(e) => {
-              if (!interactive) return;
-              e.stopPropagation();
-              onSelect(el.id);
-            }}
+            data-testid={`paper-table-el-${el.id}`}
+            data-selected={isSelected ? 'true' : 'false'}
+            onPointerDown={(e) => handleElementPointerSelect(el.id, e)}
             style={{
               left: el.x,
               top: el.y,
@@ -425,16 +620,34 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
             } ${
               isSelected
                 ? 'ring-2 ring-purple-600 shadow-md'
-                : interactive
-                  ? 'hover:ring-1 hover:ring-purple-400'
-                  : ''
+                : interactive && formatPainterActive
+                  ? 'hover:ring-2 hover:ring-amber-400'
+                  : interactive
+                    ? 'hover:ring-1 hover:ring-purple-400'
+                    : ''
             }`}
           >
-            {isSelected && (
+            {isSelected && multiCount > 1 && (
+              <button
+                type="button"
+                aria-label="រំកិលតារាងជាក្រុម"
+                style={{ touchAction: 'none' }}
+                onPointerDown={(e) => startDrag(el, e)}
+                onPointerMove={(e) => moveDrag(el, e)}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                className="absolute -top-3 -left-3 w-6 h-6 rounded-full bg-indigo-600 text-white border-2 border-white shadow flex items-center justify-center cursor-grab active:cursor-grabbing z-20"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            {showSingleBar && (
               <div className="absolute -top-8 left-0 flex items-center gap-1.5 bg-slate-900/90 text-white px-2 py-1 rounded-lg shadow text-[11px] font-bold whitespace-nowrap">
                 <button
                   type="button"
                   aria-label="រំកិលតារាង"
+                  style={{ touchAction: 'none' }}
                   onPointerDown={(e) => startDrag(el, e)}
                   onPointerMove={(e) => moveDrag(el, e)}
                   onPointerUp={endDrag}
@@ -514,8 +727,12 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                           type="text"
                           aria-label={`ក្រឡាតារាង ជួរទី ${rIdx + 1} ជួរឈរទី ${cIdx + 1}`}
                           value={cell}
-                          readOnly={!interactive}
-                          onFocus={() => onSelect(el.id)}
+                          readOnly={!interactive || multiSelectMode || formatPainterActive}
+                          onFocus={() => {
+                            if (!multiSelectMode && !formatPainterActive && !activeSelectedSet.has(el.id)) {
+                              updateSelectionIds([el.id]);
+                            }
+                          }}
                           onChange={(e) =>
                             onChangeElement(
                               updateTableCellText(el, rIdx, cIdx, e.target.value)
@@ -528,7 +745,11 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                             fontWeight: el.headerRow && rIdx === 0 ? 700 : 400,
                             lineHeight: 1.35,
                           }}
-                          className="w-full bg-transparent outline-none px-2 py-1.5"
+                          className={`w-full bg-transparent outline-none px-2 py-1.5 ${
+                            formatPainterActive || multiSelectMode
+                              ? 'pointer-events-none select-none'
+                              : ''
+                          }`}
                         />
                       </td>
                     ))}
@@ -537,10 +758,11 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
               </tbody>
             </table>
 
-            {isSelected && (
+            {showSingleBar && (
               <button
                 type="button"
                 aria-label="កែទទឹងតារាង"
+                style={{ touchAction: 'none' }}
                 onPointerDown={(e) => startResize(el, e)}
                 onPointerMove={(e) => moveResize(el, e)}
                 onPointerUp={endResize}

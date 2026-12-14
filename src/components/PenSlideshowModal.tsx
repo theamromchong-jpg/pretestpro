@@ -2,8 +2,11 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from '
 import {
   Bold,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   Crop,
   Edit3,
   Eraser,
@@ -15,6 +18,7 @@ import {
   Maximize2,
   Minimize2,
   MousePointer2,
+  Paintbrush,
   Pause,
   Pen,
   Play,
@@ -67,12 +71,27 @@ import {
   sanitizeImageBorderStyle,
 } from '../utils/paperElements';
 import {
+  INITIAL_PAPER_CLIPBOARD,
+  applyFormatToElements,
+  copySelectedElements,
+  describeCopiedFormatLabel,
+  extractFormatFromElement,
+  extractFormatFromWordState,
+  formatHasTextStyling,
+  pasteCopiedElements,
+  type PaperClipboardState,
+} from '../utils/paperClipboard';
+import {
   createEmptyWordBlock,
   getPaperGridMetrics,
   getRuledRowHeightPx,
   wordBlocksHaveContent,
 } from '../utils/wordDocument';
-import { PaperWordEditor, type PaperWordEditorHandle } from './PaperWordEditor';
+import {
+  PaperWordEditor,
+  type PaperWordEditorHandle,
+  type WordSelectionState,
+} from './PaperWordEditor';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
 import { ImageEditorModal } from './ImageEditorModal';
 
@@ -100,6 +119,8 @@ interface PenSlideshowModalProps {
   slides: SlideLiveEntry[];
   initialIndex: number;
   loading?: boolean;
+  clipboard?: PaperClipboardState;
+  onClipboardChange?: (next: PaperClipboardState) => void;
   onClose: () => void;
   onSyncSlideInk?: (questionId: string, pageIndex: number, drawingDataUrl: string) => void;
   onSyncSlideWordBlocks?: (
@@ -305,6 +326,8 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   slides,
   initialIndex,
   loading = false,
+  clipboard,
+  onClipboardChange,
   onClose,
   onSyncSlideInk,
   onSyncSlideWordBlocks,
@@ -330,14 +353,32 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const [pointerVisible, setPointerVisible] = useState<boolean>(false);
   const [ripples, setRipples] = useState<PointerRipple[]>([]);
 
-  // Pen / Highlighter / Eraser / Word options
+  // Pen / Highlighter / Eraser / Word / Multi-Select & Clipboard options
   const [inkColor, setInkColor] = useState<string>('#dc2626');
   const [highlightColor, setHighlightColor] = useState<string>('#fde047');
   const [inkWidth, setInkWidth] = useState<number>(4);
   const [eraserWidth, setEraserWidth] = useState<number>(26);
   const [wordFontSize, setWordFontSize] = useState<number>(18);
   const [wordColor, setWordColor] = useState<string>('#0f172a');
-  const [selectedElId, setSelectedElId] = useState<string | null>(null);
+  const [selectedElIds, setSelectedElIds] = useState<string[]>([]);
+  const [multiSelectMode, setMultiSelectMode] = useState<boolean>(false);
+  const [formatPainterActive, setFormatPainterActive] = useState<boolean>(false);
+  const [slideToast, setSlideToast] = useState<string | null>(null);
+  const [wordSelectionState, setWordSelectionState] = useState<WordSelectionState>({
+    fontFamily: 'khmer-battambang',
+    fontSize: 18,
+    color: '#0f172a',
+    bold: false,
+    italic: false,
+    underline: false,
+    align: 'left',
+    lineHeight: 1.5,
+    listType: 'none',
+    indent: 0,
+  });
+  const [internalClipboard, setInternalClipboard] = useState<PaperClipboardState>(
+    INITIAL_PAPER_CLIPBOARD
+  );
   const [editingSlideImageId, setEditingSlideImageId] = useState<string | null>(null);
 
   // Inline slide question-title editing
@@ -368,6 +409,35 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const wordEditorRef = useRef<PaperWordEditorHandle | null>(null);
   const pointerOverlayRef = useRef<HTMLDivElement | null>(null);
   const slideImageInputRef = useRef<HTMLInputElement | null>(null);
+  const slideToastTimerRef = useRef<number | null>(null);
+
+  const activeClipboard = clipboard ?? internalClipboard;
+  const activeClipboardRef = useRef<PaperClipboardState>(activeClipboard);
+  activeClipboardRef.current = activeClipboard;
+
+  const updateClipboard = useCallback(
+    (updater: (prev: PaperClipboardState) => PaperClipboardState) => {
+      const next = updater(activeClipboardRef.current);
+      activeClipboardRef.current = next;
+      if (onClipboardChange) {
+        onClipboardChange(next);
+      } else {
+        setInternalClipboard(next);
+      }
+    },
+    [onClipboardChange]
+  );
+
+  const showSlideToast = useCallback((msg: string) => {
+    setSlideToast(msg);
+    if (slideToastTimerRef.current !== null) {
+      window.clearTimeout(slideToastTimerRef.current);
+    }
+    slideToastTimerRef.current = window.setTimeout(() => {
+      slideToastTimerRef.current = null;
+      setSlideToast(null);
+    }, 2600);
+  }, []);
 
   // Fast in-memory ImageData undo stack (0ms undo, no PNG re-encoding per stroke)
   const undoStacksRef = useRef<Record<string, ImageData[]>>({});
@@ -445,11 +515,14 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     }
   }, [open]);
 
-  // Cleanup debounce timer on unmount
+  // Cleanup debounce & toast timers on unmount
   useEffect(() => {
     return () => {
       if (inkSyncTimerRef.current !== null) {
         window.clearTimeout(inkSyncTimerRef.current);
+      }
+      if (slideToastTimerRef.current !== null) {
+        window.clearTimeout(slideToastTimerRef.current);
       }
     };
   }, []);
@@ -466,7 +539,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     setAutoPlay(false);
     setHideChrome(false);
     setPresentTool('pointer');
-    setSelectedElId(null);
+    setSelectedElIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
+    setSlideToast(null);
     setEditingSlideImageId(null);
     setEditingHeaderQId(null);
     pointerCoordsRef.current = null;
@@ -506,10 +582,18 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     return elementsMap[activeSlide.meta.key] ?? activeSlide.elements;
   }, [activeSlide, elementsMap]);
 
-  const selectedSlideElement = useMemo(
-    () => activeElements.find((el) => el.id === selectedElId) || null,
-    [activeElements, selectedElId]
+  const selectedElSet = useMemo(() => new Set(selectedElIds), [selectedElIds]);
+
+  const selectedSlideElements = useMemo(
+    () => activeElements.filter((el) => selectedElSet.has(el.id)),
+    [activeElements, selectedElSet]
   );
+
+  const selectedSlideElement = useMemo(() => {
+    if (selectedElIds.length === 0) return null;
+    const primaryId = selectedElIds[selectedElIds.length - 1];
+    return activeElements.find((el) => el.id === primaryId) || null;
+  }, [activeElements, selectedElIds]);
 
   const editingSlideImageElement = useMemo(() => {
     if (!editingSlideImageId) return null;
@@ -628,7 +712,9 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     (delta: number) => {
       if (slides.length <= 1) return;
       flushPendingInkSync();
-      setSelectedElId(null);
+      setSelectedElIds([]);
+      setMultiSelectMode(false);
+      setFormatPainterActive(false);
       setEditingSlideImageId(null);
       setEditingHeaderQId(null);
       setDirection(delta >= 0 ? 'next' : 'prev');
@@ -642,7 +728,9 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     if (targetIdx < 0 || targetIdx >= slides.length) return;
     if (targetIdx === slideIdx) return;
     flushPendingInkSync();
-    setSelectedElId(null);
+    setSelectedElIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
     setEditingSlideImageId(null);
     setEditingHeaderQId(null);
     setDirection(targetIdx > slideIdx ? 'next' : 'prev');
@@ -718,61 +806,6 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     }, ms);
     return () => window.clearInterval(timer);
   }, [open, autoPlay, intervalSec, slides.length, goStep]);
-
-  // Keyboard shortcuts
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (editingSlideImageId) {
-        if (e.key === 'Escape') {
-          setEditingSlideImageId(null);
-        }
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (editingHeaderQId) {
-          setEditingHeaderQId(null);
-          return;
-        }
-        if (isEditableElementFocused()) {
-          (document.activeElement as HTMLElement | null)?.blur();
-          return;
-        }
-        void handleCloseModal();
-        return;
-      }
-
-      if (isEditableElementFocused()) return;
-
-      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
-        e.preventDefault();
-        goStep(1);
-      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        e.preventDefault();
-        goStep(-1);
-      } else if (viewMode === 'present') {
-        const lower = e.key.toLowerCase();
-        if (lower === 'p') setPresentTool('pointer');
-        else if (lower === 't') setPresentTool('text');
-        else if (lower === 'b') setPresentTool('pen');
-        else if (lower === 'e') setPresentTool('eraser');
-        else if (lower === 'h') setHideChrome((prev) => !prev);
-        else if (lower === 'n') setShowNextPreview((prev) => !prev);
-        else if (lower === 'f') void handleToggleFullscreen();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [
-    open,
-    viewMode,
-    editingSlideImageId,
-    editingHeaderQId,
-    goStep,
-    handleCloseModal,
-    handleToggleFullscreen,
-  ]);
 
   // Capture synchronous ImageData snapshot before modifying ink
   const pushUndoSnapshot = useCallback((slideKey: string) => {
@@ -852,6 +885,29 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     [activeSlide, elementsMap, onSyncSlideElements]
   );
 
+  const handleReplaceSlideElements = useCallback(
+    (nextList: PaperElement[]) => {
+      if (!activeSlide) return;
+      const key = activeSlide.meta.key;
+      setElementsMap((prev) => ({ ...prev, [key]: nextList }));
+      onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
+    },
+    [activeSlide, onSyncSlideElements]
+  );
+
+  const handleBatchUpdateSlideElements = useCallback(
+    (updater: (el: PaperElement) => PaperElement) => {
+      if (!activeSlide || selectedElIds.length === 0) return;
+      const key = activeSlide.meta.key;
+      const currentList = elementsMap[key] ?? activeSlide.elements;
+      const idSet = new Set(selectedElIds);
+      const nextList = currentList.map((el) => (idSet.has(el.id) ? updater(el) : el));
+      setElementsMap((prev) => ({ ...prev, [key]: nextList }));
+      onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
+    },
+    [activeSlide, elementsMap, selectedElIds, onSyncSlideElements]
+  );
+
   const handleDeleteSlideElement = useCallback(
     (elId: string) => {
       if (!activeSlide) return;
@@ -859,26 +915,181 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       const currentList = elementsMap[key] ?? activeSlide.elements;
       const nextList = currentList.filter((el) => el.id !== elId);
       setElementsMap((prev) => ({ ...prev, [key]: nextList }));
-      if (selectedElId === elId) setSelectedElId(null);
+      setSelectedElIds((prev) => prev.filter((id) => id !== elId));
       onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
     },
-    [activeSlide, elementsMap, selectedElId, onSyncSlideElements]
+    [activeSlide, elementsMap, onSyncSlideElements]
+  );
+
+  const handleDeleteSelectedSlideElements = useCallback(() => {
+    if (!activeSlide || selectedElIds.length === 0) return;
+    const key = activeSlide.meta.key;
+    const currentList = elementsMap[key] ?? activeSlide.elements;
+    const idSet = new Set(selectedElIds);
+    const nextList = currentList.filter((el) => !idSet.has(el.id));
+    setElementsMap((prev) => ({ ...prev, [key]: nextList }));
+    setSelectedElIds([]);
+    onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
+    showSlideToast(`បានលុបធាតុ ${idSet.size} ចេញពីស្លាយ`);
+  }, [activeSlide, elementsMap, selectedElIds, onSyncSlideElements, showSlideToast]);
+
+  const handleCopySlideElements = useCallback(() => {
+    if (selectedElIds.length === 0) {
+      showSlideToast('សូមជ្រើសរើសធាតុ (TextBox / តារាង / រូបភាព) ១ ឬច្រើន មុននឹងចម្លង');
+      return;
+    }
+    const copied = copySelectedElements(activeElements, selectedElIds);
+    if (copied.length === 0) return;
+    updateClipboard((prev) => ({
+      ...prev,
+      elements: copied,
+      pasteGeneration: 0,
+    }));
+    showSlideToast(`បានចម្លងធាតុ ${copied.length} — អាចបិទភ្ជាប់លើស្លាយ ឬក្រដាសសរសេរ!`);
+  }, [activeElements, selectedElIds, updateClipboard, showSlideToast]);
+
+  const handlePasteSlideElements = useCallback(() => {
+    if (!activeSlide || activeClipboard.elements.length === 0) {
+      showSlideToast('មិនទាន់មានធាតុដែលបានចម្លងទុកទេ');
+      return;
+    }
+    const nextStep = activeClipboard.pasteGeneration + 1;
+    const { pasted, selectedIds: newIds } = pasteCopiedElements(
+      activeClipboard.elements,
+      {
+        pasteStep: nextStep,
+        maxWidth: activeSlide.logicalWidth,
+        maxHeight: activeSlide.logicalHeight,
+      }
+    );
+    if (pasted.length === 0) return;
+    const key = activeSlide.meta.key;
+    const currentList = elementsMap[key] ?? activeSlide.elements;
+    const nextList = [...currentList, ...pasted];
+    setElementsMap((prev) => ({ ...prev, [key]: nextList }));
+    updateClipboard((prev) => ({ ...prev, pasteGeneration: nextStep }));
+    setSelectedElIds(newIds);
+    setPresentTool('text');
+    onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
+    showSlideToast(`បានបិទភ្ជាប់ធាតុ ${pasted.length} លើស្លាយ!`);
+  }, [
+    activeSlide,
+    activeClipboard.elements,
+    activeClipboard.pasteGeneration,
+    elementsMap,
+    updateClipboard,
+    onSyncSlideElements,
+    showSlideToast,
+  ]);
+
+  const handleCopySlideFormat = useCallback(() => {
+    if (selectedSlideElement) {
+      const fmt = extractFormatFromElement(selectedSlideElement);
+      updateClipboard((prev) => ({ ...prev, copiedFormat: fmt }));
+      setFormatPainterActive(true);
+      showSlideToast(
+        `បានចម្លង${describeCopiedFormatLabel(fmt)} — ចុចលើធាតុ ១ ឬច្រើនដើម្បីដាក់ទម្រង់!`
+      );
+      return;
+    }
+    if (presentTool === 'text') {
+      const fmt = extractFormatFromWordState(wordSelectionState);
+      updateClipboard((prev) => ({ ...prev, copiedFormat: fmt }));
+      setFormatPainterActive(true);
+      showSlideToast(
+        'បានចម្លងទម្រង់អក្សរ Word — ចុចលើអក្សរ Word ឬ TextBox/តារាង ដើម្បីដាក់ទម្រង់!'
+      );
+      return;
+    }
+    showSlideToast('សូមចូល "កែអក្សរ" ឬជ្រើសរើសធាតុ ១ មុននឹងចម្លងទម្រង់');
+  }, [selectedSlideElement, presentTool, wordSelectionState, updateClipboard, showSlideToast]);
+
+  const handleApplySlideFormat = useCallback(() => {
+    const fmt = activeClipboard.copiedFormat;
+    if (!fmt) {
+      showSlideToast('សូមចុច "ចម្លងទម្រង់" ជាមុនសិន');
+      return;
+    }
+    if (selectedElIds.length > 0 && activeSlide) {
+      const { nextElements, updatedCount } = applyFormatToElements(
+        activeElements,
+        selectedElIds,
+        fmt,
+        activeSlide.logicalWidth
+      );
+      if (updatedCount === 0) {
+        showSlideToast('ទម្រង់ដែលបានចម្លងមិនត្រូវគ្នានឹងធាតុដែលបានជ្រើសទេ');
+        return;
+      }
+      const key = activeSlide.meta.key;
+      setElementsMap((prev) => ({ ...prev, [key]: nextElements }));
+      onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextElements);
+      setFormatPainterActive(false);
+      showSlideToast(`បានដាក់ទម្រង់លើធាតុ ${updatedCount} ដោយជោគជ័យ!`);
+      return;
+    }
+    if (presentTool === 'text') {
+      const applied = wordEditorRef.current?.applyCopiedFormat(fmt) ?? false;
+      if (applied) {
+        setFormatPainterActive(false);
+        showSlideToast('បានដាក់ទម្រង់អក្សរលើ Word ដោយជោគជ័យ!');
+      } else {
+        showSlideToast('ទម្រង់រូបភាពមិនអាចដាក់លើអត្ថបទ Word បានទេ');
+      }
+      return;
+    }
+    showSlideToast('សូមជ្រើសរើសធាតុ ១ ឬច្រើន ឬចុចលើអត្ថបទ Word');
+  }, [
+    activeClipboard.copiedFormat,
+    selectedElIds,
+    activeSlide,
+    activeElements,
+    presentTool,
+    onSyncSlideElements,
+    showSlideToast,
+  ]);
+
+  const handleTapSlideElementWithPainter = useCallback(
+    (targetId: string) => {
+      const fmt = activeClipboard.copiedFormat;
+      if (!fmt || !activeSlide) {
+        setFormatPainterActive(false);
+        return;
+      }
+      const { nextElements, updatedCount } = applyFormatToElements(
+        activeElements,
+        [targetId],
+        fmt,
+        activeSlide.logicalWidth
+      );
+      if (updatedCount > 0) {
+        const key = activeSlide.meta.key;
+        setElementsMap((prev) => ({ ...prev, [key]: nextElements }));
+        onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextElements);
+        setSelectedElIds([targetId]);
+        showSlideToast('បានដាក់ទម្រង់លើធាតុ!');
+      } else {
+        showSlideToast('ទម្រង់ដែលបានចម្លងមិនត្រូវគ្នានឹងប្រភេទធាតុនេះទេ');
+      }
+    },
+    [activeClipboard.copiedFormat, activeSlide, activeElements, onSyncSlideElements, showSlideToast]
   );
 
   const handleAddSlideTextBox = () => {
     if (!activeSlide) return;
     const key = activeSlide.meta.key;
     const currentList = elementsMap[key] ?? activeSlide.elements;
+    const offset = (currentList.length % 4) * 18;
     const nextBox: PaperTextBoxElement = createTextBoxElement({
-      x: Math.round(activeSlide.logicalWidth * 0.16),
-      y: Math.round(activeSlide.logicalHeight * 0.2),
+      x: Math.round(activeSlide.logicalWidth * 0.16) + offset,
+      y: Math.round(activeSlide.logicalHeight * 0.2) + offset,
       fontSize: wordFontSize,
       color: wordColor,
       text: 'សរសេរអក្សរទីនេះ...',
     });
     const nextList = [...currentList, nextBox];
     setElementsMap((prev) => ({ ...prev, [key]: nextList }));
-    setSelectedElId(nextBox.id);
+    setSelectedElIds([nextBox.id]);
     setPresentTool('text');
     onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
   };
@@ -922,7 +1133,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         });
         const nextList = [...currentList, imgEl];
         setElementsMap((prev) => ({ ...prev, [targetKey]: nextList }));
-        setSelectedElId(imgEl.id);
+        setSelectedElIds([imgEl.id]);
         setPresentTool('text');
         onSyncSlideElements?.(targetQId, targetPageIdx, nextList);
       };
@@ -930,6 +1141,121 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     };
     reader.readAsDataURL(file);
   };
+
+  // Keyboard shortcuts (navigation, presenter tools, Copy/Paste/Delete elements)
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (editingSlideImageId) {
+        if (e.key === 'Escape') {
+          setEditingSlideImageId(null);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (editingHeaderQId) {
+          setEditingHeaderQId(null);
+          return;
+        }
+        if (formatPainterActive) {
+          setFormatPainterActive(false);
+          return;
+        }
+        if (selectedElIds.length > 0) {
+          setSelectedElIds([]);
+          return;
+        }
+        if (isEditableElementFocused()) {
+          (document.activeElement as HTMLElement | null)?.blur();
+          return;
+        }
+        void handleCloseModal();
+        return;
+      }
+
+      if (isEditableElementFocused()) return;
+
+      if (viewMode === 'present' && (e.ctrlKey || e.metaKey)) {
+        const lower = e.key.toLowerCase();
+        if (lower === 'c' && selectedElIds.length > 0) {
+          e.preventDefault();
+          handleCopySlideElements();
+          return;
+        }
+        if (lower === 'v' && activeClipboard.elements.length > 0) {
+          e.preventDefault();
+          handlePasteSlideElements();
+          return;
+        }
+        if (lower === 'd' && selectedElIds.length > 0 && activeSlide) {
+          e.preventDefault();
+          const copied = copySelectedElements(activeElements, selectedElIds);
+          const { pasted, selectedIds: newIds } = pasteCopiedElements(copied, {
+            pasteStep: 1,
+            maxWidth: activeSlide.logicalWidth,
+            maxHeight: activeSlide.logicalHeight,
+          });
+          if (pasted.length > 0) {
+            const nextList = [...activeElements, ...pasted];
+            handleReplaceSlideElements(nextList);
+            setSelectedElIds(newIds);
+            showSlideToast(`បានចម្លងស្ទួនធាតុ ${pasted.length}!`);
+          }
+          return;
+        }
+      }
+
+      if (
+        viewMode === 'present' &&
+        presentTool === 'text' &&
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedElIds.length > 0
+      ) {
+        e.preventDefault();
+        handleDeleteSelectedSlideElements();
+        return;
+      }
+
+      if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') {
+        e.preventDefault();
+        goStep(1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        goStep(-1);
+      } else if (viewMode === 'present') {
+        const lower = e.key.toLowerCase();
+        if (lower === 'p') setPresentTool('pointer');
+        else if (lower === 't') setPresentTool('text');
+        else if (lower === 'b') setPresentTool('pen');
+        else if (lower === 'e') setPresentTool('eraser');
+        else if (lower === 'h') setHideChrome((prev) => !prev);
+        else if (lower === 'n') setShowNextPreview((prev) => !prev);
+        else if (lower === 'f') void handleToggleFullscreen();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    open,
+    viewMode,
+    presentTool,
+    editingSlideImageId,
+    editingHeaderQId,
+    formatPainterActive,
+    selectedElIds,
+    activeClipboard.elements.length,
+    activeSlide,
+    activeElements,
+    goStep,
+    handleCloseModal,
+    handleToggleFullscreen,
+    handleCopySlideElements,
+    handlePasteSlideElements,
+    handleReplaceSlideElements,
+    handleDeleteSelectedSlideElements,
+    showSlideToast,
+  ]);
 
   const handleSaveHeaderQuestionText = () => {
     if (!activeSlide) return;
@@ -1706,6 +2032,30 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               </div>
             )}
 
+            {/* Format Painter Active Banner or Live Status Feedback */}
+            {(formatPainterActive || slideToast) && (
+              <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 max-w-[92%] px-3 py-1.5 rounded-xl bg-slate-900/95 border border-amber-400/60 text-white text-xs font-semibold shadow-xl backdrop-blur-md">
+                {formatPainterActive && activeClipboard.copiedFormat ? (
+                  <>
+                    <Paintbrush className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span className="truncate">
+                      កំពុងចម្លង{describeCopiedFormatLabel(activeClipboard.copiedFormat)} — ចុចលើធាតុ ឬអក្សរ Word ដើម្បីដាក់ទម្រង់
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setFormatPainterActive(false)}
+                      aria-label="បោះបង់ការចម្លងទម្រង់"
+                      className="p-0.5 rounded hover:bg-slate-700 text-slate-300 shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                ) : (
+                  <span className="truncate">{slideToast}</span>
+                )}
+              </div>
+            )}
+
             {loading ? (
               <div className="text-sm font-semibold text-slate-300">កំពុងរៀបចំស្លាយ...</div>
             ) : !activeSlide ? (
@@ -1810,8 +2160,21 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                         fontSize: wordFontSize,
                         color: wordColor,
                       }}
+                      formatPainterActive={
+                        formatPainterActive &&
+                        formatHasTextStyling(activeClipboard.copiedFormat) &&
+                        selectedElIds.length === 0
+                      }
+                      onPainterApply={() => {
+                        const fmt = activeClipboard.copiedFormat;
+                        if (fmt && wordEditorRef.current?.applyCopiedFormat(fmt)) {
+                          setFormatPainterActive(false);
+                          showSlideToast('បានដាក់ទម្រង់អក្សរលើ Word!');
+                        }
+                      }}
+                      onSelectionStateChange={setWordSelectionState}
                       onChangeBlocks={handleWordBlocksChange}
-                      onEditorFocus={() => setSelectedElId(null)}
+                      onEditorFocus={() => setSelectedElIds([])}
                     />
 
                     <PaperElementsOverlay
@@ -1819,12 +2182,19 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       interactive={presentTool === 'text'}
                       addTextOnClick={false}
                       passthroughBackground={true}
-                      selectedId={selectedElId}
+                      selectedIds={selectedElIds}
+                      multiSelectMode={multiSelectMode}
+                      formatPainterActive={formatPainterActive}
                       paperZoom={stageScale}
-                      onSelect={setSelectedElId}
+                      onSelectIds={setSelectedElIds}
+                      onTapElementWithFormatPainter={handleTapSlideElementWithPainter}
                       onAddTextBoxAt={() => undefined}
                       onChangeElement={handleElementsChange}
+                      onChangeElements={handleReplaceSlideElements}
                       onDeleteElement={handleDeleteSlideElement}
+                      onDeleteSelected={handleDeleteSelectedSlideElements}
+                      onCopySelected={handleCopySlideElements}
+                      onCopyFormatSelected={handleCopySlideFormat}
                       onEditImage={(id) => setEditingSlideImageId(id)}
                     />
 
@@ -2049,7 +2419,57 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       }}
                     />
 
-                    {selectedSlideElement?.type === 'image' ? (
+                    {selectedSlideElements.length > 1 ? (
+                      <>
+                        <span className="px-2 py-1 rounded-lg bg-indigo-600/30 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold whitespace-nowrap tabular-nums shrink-0">
+                          បានជ្រើស {selectedSlideElements.length} ធាតុ
+                        </span>
+                        {selectedSlideElements.some(
+                          (el) => el.type === 'textbox' || el.type === 'table'
+                        ) && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBatchUpdateSlideElements((el) =>
+                                  el.type === 'textbox' || el.type === 'table'
+                                    ? { ...el, fontSize: clampFontSize(el.fontSize - 2) }
+                                    : el
+                                )
+                              }
+                              className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
+                            >
+                              A-
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBatchUpdateSlideElements((el) =>
+                                  el.type === 'textbox' || el.type === 'table'
+                                    ? { ...el, fontSize: clampFontSize(el.fontSize + 2) }
+                                    : el
+                                )
+                              }
+                              className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
+                            >
+                              A+
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleBatchUpdateSlideElements((el) =>
+                                  el.type === 'textbox' ? { ...el, bold: !el.bold } : el
+                                )
+                              }
+                              aria-label="ដិតអក្សរទាំងអស់"
+                              className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 shrink-0"
+                            >
+                              <Bold className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </>
+                    ) : selectedSlideElement?.type === 'image' ? (
                       <>
                         <button
                           type="button"
@@ -2167,22 +2587,6 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                             }`}
                           />
                         ))}
-                        <button
-                          type="button"
-                          onClick={() => slideImageInputRef.current?.click()}
-                          className="min-h-[30px] px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-                        >
-                          <ImagePlus className="w-3 h-3" />
-                          <span>+ រូបភាព</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSlideElement(selectedSlideElement.id)}
-                          className="min-h-[30px] px-2 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>លុប</span>
-                        </button>
                       </>
                     ) : (
                       <>
@@ -2190,6 +2594,20 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
+                            if (selectedSlideElement?.type === 'textbox') {
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                fontSize: clampFontSize(selectedSlideElement.fontSize - 2),
+                              });
+                              return;
+                            }
+                            if (selectedSlideElement?.type === 'table') {
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                fontSize: clampFontSize(selectedSlideElement.fontSize - 2),
+                              });
+                              return;
+                            }
                             const next = clampFontSize(wordFontSize - 2);
                             setWordFontSize(next);
                             wordEditorRef.current?.applyInlineStyle({ fontSize: next });
@@ -2199,12 +2617,31 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                           A-
                         </button>
                         <span className="text-xs font-bold tabular-nums px-0.5 shrink-0">
-                          {wordFontSize}px
+                          {selectedSlideElement &&
+                          (selectedSlideElement.type === 'textbox' ||
+                            selectedSlideElement.type === 'table')
+                            ? selectedSlideElement.fontSize
+                            : wordFontSize}
+                          px
                         </span>
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() => {
+                            if (selectedSlideElement?.type === 'textbox') {
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                fontSize: clampFontSize(selectedSlideElement.fontSize + 2),
+                              });
+                              return;
+                            }
+                            if (selectedSlideElement?.type === 'table') {
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                fontSize: clampFontSize(selectedSlideElement.fontSize + 2),
+                              });
+                              return;
+                            }
                             const next = clampFontSize(wordFontSize + 2);
                             setWordFontSize(next);
                             wordEditorRef.current?.applyInlineStyle({ fontSize: next });
@@ -2216,7 +2653,16 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                         <button
                           type="button"
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => wordEditorRef.current?.applyInlineStyle({ bold: true })}
+                          onClick={() => {
+                            if (selectedSlideElement?.type === 'textbox') {
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                bold: !selectedSlideElement.bold,
+                              });
+                              return;
+                            }
+                            wordEditorRef.current?.applyInlineStyle({ bold: true });
+                          }}
                           aria-label="អក្សរដិត"
                           className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 shrink-0"
                         >
@@ -2228,13 +2674,29 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                             type="button"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={() => {
+                              if (
+                                selectedSlideElement?.type === 'textbox' ||
+                                selectedSlideElement?.type === 'table'
+                              ) {
+                                handleElementsChange({
+                                  ...selectedSlideElement,
+                                  color: c,
+                                });
+                                return;
+                              }
                               setWordColor(c);
                               wordEditorRef.current?.applyInlineStyle({ color: c });
                             }}
                             aria-label={`ពណ៌អក្សរ ${c}`}
                             style={{ backgroundColor: c }}
                             className={`w-5 h-5 rounded-full border-2 shrink-0 ${
-                              wordColor === c ? 'border-white scale-110' : 'border-slate-500'
+                              (selectedSlideElement &&
+                              (selectedSlideElement.type === 'textbox' ||
+                                selectedSlideElement.type === 'table')
+                                ? selectedSlideElement.color
+                                : wordColor) === c
+                                ? 'border-white scale-110'
+                                : 'border-slate-500'
                             }`}
                           />
                         ))}
@@ -2246,34 +2708,138 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                           <Plus className="w-3 h-3" />
                           <span>ប្រអប់អក្សរ</span>
                         </button>
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      data-testid="slide-insert-image-btn"
+                      onClick={() => slideImageInputRef.current?.click()}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <ImagePlus className="w-3 h-3" />
+                      <span>+ រូបភាព</span>
+                    </button>
+
+                    <span className="text-slate-700">|</span>
+
+                    {/* Multi-Select, Copy, Paste, Copy Format, Apply Format */}
+                    <button
+                      type="button"
+                      data-testid="slide-multi-select-btn"
+                      onClick={() => setMultiSelectMode((prev) => !prev)}
+                      aria-pressed={multiSelectMode}
+                      title="ជ្រើសធាតុច្រើន"
+                      className={`min-h-[30px] px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        multiSelectMode
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                      }`}
+                    >
+                      <CheckSquare className="w-3 h-3" />
+                      <span>ជ្រើសច្រើន</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="slide-copy-btn"
+                      onClick={handleCopySlideElements}
+                      disabled={selectedElIds.length === 0}
+                      title="ចម្លងធាតុ (Ctrl+C)"
+                      className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>
+                        ចម្លង{selectedElIds.length > 1 ? ` (${selectedElIds.length})` : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="slide-paste-btn"
+                      onClick={handlePasteSlideElements}
+                      disabled={activeClipboard.elements.length === 0}
+                      title="បិទភ្ជាប់ធាតុ (Ctrl+V)"
+                      className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <ClipboardPaste className="w-3 h-3" />
+                      <span>
+                        បិទភ្ជាប់
+                        {activeClipboard.elements.length > 0
+                          ? ` (${activeClipboard.elements.length})`
+                          : ''}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="slide-copy-format-btn"
+                      onClick={handleCopySlideFormat}
+                      title="ចម្លងទម្រង់ (Copy Format)"
+                      className={`min-h-[30px] px-2 rounded-lg text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                        formatPainterActive
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-800 hover:bg-slate-700 text-amber-300'
+                      }`}
+                    >
+                      <Paintbrush className="w-3 h-3" />
+                      <span>ចម្លងទម្រង់</span>
+                    </button>
+
+                    {activeClipboard.copiedFormat && (
+                      <button
+                        type="button"
+                        data-testid="slide-apply-format-btn"
+                        onClick={handleApplySlideFormat}
+                        title={`ដាក់${describeCopiedFormatLabel(activeClipboard.copiedFormat)}`}
+                        className="min-h-[30px] px-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>ដាក់ទម្រង់</span>
+                      </button>
+                    )}
+
+                    {selectedElIds.length > 0 ? (
+                      <>
                         <button
                           type="button"
-                          data-testid="slide-insert-image-btn"
-                          onClick={() => slideImageInputRef.current?.click()}
-                          className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                          onClick={handleDeleteSelectedSlideElements}
+                          className="min-h-[30px] px-2 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
                         >
-                          <ImagePlus className="w-3 h-3" />
-                          <span>+ រូបភាព</span>
+                          <Trash2 className="w-3 h-3" />
+                          <span>
+                            លុប{selectedElIds.length > 1 ? ` (${selectedElIds.length})` : ''}
+                          </span>
                         </button>
-                        {wordBlocksHaveContent(activeWordBlocks) && (
+                        {selectedElIds.length > 1 && (
                           <button
                             type="button"
-                            onClick={() =>
-                              handleWordBlocksChange([
-                                createEmptyWordBlock({
-                                  fontFamily: 'khmer-battambang',
-                                  fontSize: wordFontSize,
-                                  color: wordColor,
-                                }),
-                              ])
-                            }
-                            className="min-h-[30px] px-2.5 rounded-lg bg-rose-600/85 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                            onClick={() => setSelectedElIds([])}
+                            className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold whitespace-nowrap shrink-0"
                           >
-                            <Trash2 className="w-3 h-3" />
-                            <span>សម្អាតអក្សរ</span>
+                            បោះបង់
                           </button>
                         )}
                       </>
+                    ) : (
+                      wordBlocksHaveContent(activeWordBlocks) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleWordBlocksChange([
+                              createEmptyWordBlock({
+                                fontFamily: 'khmer-battambang',
+                                fontSize: wordFontSize,
+                                color: wordColor,
+                              }),
+                            ])
+                          }
+                          className="min-h-[30px] px-2.5 rounded-lg bg-rose-600/85 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>សម្អាតអក្សរ</span>
+                        </button>
+                      )
                     )}
                   </div>
                 )}
@@ -2499,7 +3065,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         onClose={() => setEditingSlideImageId(null)}
         onApply={(updatedImg) => {
           handleElementsChange(updatedImg);
-          setSelectedElId(updatedImg.id);
+          setSelectedElIds([updatedImg.id]);
         }}
       />
     </div>

@@ -25,6 +25,10 @@ import {
   wordBlocksHaveContent,
   type WordStyleDefaults,
 } from '../utils/wordDocument';
+import {
+  formatHasTextStyling,
+  type CopiedElementFormat,
+} from '../utils/paperClipboard';
 
 export interface WordSelectionState {
   fontFamily: KhmerFontId;
@@ -58,6 +62,7 @@ export interface PaperWordEditorHandle {
     listType?: WordListType;
     indentDelta?: number;
   }) => void;
+  applyCopiedFormat: (fmt: CopiedElementFormat) => boolean;
 }
 
 interface PaperWordEditorProps {
@@ -67,6 +72,8 @@ interface PaperWordEditorProps {
   paperWidth: number;
   active: boolean;
   defaults: WordStyleDefaults;
+  formatPainterActive?: boolean;
+  onPainterApply?: () => void;
   onChangeBlocks: (next: WordParagraphBlock[]) => void;
   onSelectionStateChange?: (state: WordSelectionState) => void;
   onEditorFocus?: () => void;
@@ -81,6 +88,8 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
       paperWidth,
       active,
       defaults,
+      formatPainterActive = false,
+      onPainterApply,
       onChangeBlocks,
       onSelectionStateChange,
       onEditorFocus,
@@ -511,6 +520,105 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
           syncFromDom();
           inspectSelectionState();
         },
+        applyCopiedFormat: (fmt) => {
+          if (!formatHasTextStyling(fmt)) return false;
+          const root = editorRef.current;
+          if (!root) return false;
+          const sel = restoreSelection(true);
+          if (!sel) return false;
+
+          const inlinePatch: {
+            fontFamily?: KhmerFontId;
+            fontSize?: number;
+            color?: string;
+            bold?: boolean;
+            italic?: boolean;
+            underline?: boolean;
+          } = {};
+          if (fmt.fontFamily) inlinePatch.fontFamily = fmt.fontFamily;
+          if (fmt.fontSize !== undefined) inlinePatch.fontSize = clampFontSize(fmt.fontSize);
+          if (fmt.color) inlinePatch.color = fmt.color;
+          if (fmt.bold !== undefined) inlinePatch.bold = fmt.bold;
+          if (fmt.italic !== undefined) inlinePatch.italic = fmt.italic;
+          if (fmt.underline !== undefined) inlinePatch.underline = fmt.underline;
+
+          const range =
+            sel.rangeCount > 0 && root.contains(sel.anchorNode)
+              ? sel.getRangeAt(0)
+              : null;
+
+          // If caret is collapsed inside an existing block with text, apply inline format to that whole paragraph/run if no range is highlighted
+          if (range && range.collapsed) {
+            const targetBlocks = getBlockElementsInSelection(root, sel);
+            if (targetBlocks.length > 0) {
+              const bRange = document.createRange();
+              bRange.selectNodeContents(targetBlocks[0]);
+              sel.removeAllRanges();
+              sel.addRange(bRange);
+              savedRangeRef.current = bRange.cloneRange();
+            }
+          }
+
+          if (Object.keys(inlinePatch).length > 0) {
+            const r = sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+            if (r && !r.collapsed) {
+              const span = document.createElement('span');
+              if (inlinePatch.fontFamily) {
+                span.dataset.fontId = inlinePatch.fontFamily;
+                span.style.fontFamily = getKhmerFontCss(inlinePatch.fontFamily);
+              }
+              if (inlinePatch.fontSize !== undefined) {
+                span.style.fontSize = `${inlinePatch.fontSize}px`;
+              }
+              if (inlinePatch.color) span.style.color = inlinePatch.color;
+              if (inlinePatch.bold !== undefined) {
+                span.style.fontWeight = inlinePatch.bold ? '700' : '400';
+              }
+              if (inlinePatch.italic !== undefined) {
+                span.style.fontStyle = inlinePatch.italic ? 'italic' : 'normal';
+              }
+              if (inlinePatch.underline !== undefined) {
+                span.style.textDecoration = inlinePatch.underline ? 'underline' : 'none';
+              }
+              const extracted = r.extractContents();
+              extracted.querySelectorAll('span, b, strong, i, em, u').forEach((child) => {
+                const c = child as HTMLElement;
+                if (inlinePatch.fontFamily) {
+                  delete c.dataset.fontId;
+                  c.style.fontFamily = '';
+                }
+                if (inlinePatch.fontSize !== undefined) c.style.fontSize = '';
+                if (inlinePatch.color) c.style.color = '';
+                if (inlinePatch.bold !== undefined) c.style.fontWeight = '';
+                if (inlinePatch.italic !== undefined) c.style.fontStyle = '';
+                if (inlinePatch.underline !== undefined) c.style.textDecoration = '';
+              });
+              span.appendChild(extracted);
+              r.insertNode(span);
+              const nextRange = document.createRange();
+              nextRange.selectNodeContents(span);
+              sel.removeAllRanges();
+              sel.addRange(nextRange);
+              savedRangeRef.current = nextRange.cloneRange();
+            }
+          }
+
+          const targetBlocks = getBlockElementsInSelection(root, sel);
+          if (fmt.align) {
+            for (const blk of targetBlocks) {
+              blk.style.textAlign = fmt.align;
+            }
+          }
+          if (fmt.lineHeight !== undefined || fmt.fontSize !== undefined) {
+            for (const blk of targetBlocks) {
+              syncBlockLineHeight(blk, fmt.lineHeight);
+            }
+          }
+
+          syncFromDom();
+          inspectSelectionState();
+          return true;
+        },
       }),
       [
         defaults,
@@ -667,6 +775,11 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
           }}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
+          onPointerUp={() => {
+            if (active && formatPainterActive && onPainterApply) {
+              window.setTimeout(() => onPainterApply(), 0);
+            }
+          }}
           style={{
             fontFamily: getKhmerFontCss(defaults.fontFamily),
             fontSize: `${clampFontSize(defaults.fontSize)}px`,
@@ -677,7 +790,13 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
             gridMetrics.isRuled
               ? '[&_p]:m-0 [&_div]:m-0 [&_ul]:m-0 [&_ol]:m-0 [&_li]:m-0'
               : '[&_p]:mt-0 [&_p]:mb-1.5 [&_ul]:mt-0 [&_ul]:mb-1.5 [&_ol]:mt-0 [&_ol]:mb-1.5'
-          } ${active ? 'cursor-text' : 'select-none'}`}
+          } ${
+            active
+              ? formatPainterActive
+                ? 'cursor-copy'
+                : 'cursor-text'
+              : 'select-none'
+          }`}
         />
       </div>
     );

@@ -13,10 +13,13 @@ import {
   BookOpenCheck,
   Briefcase,
   Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   Clock,
   Compass,
+  Copy,
   Crop,
   Download,
   Edit2,
@@ -26,6 +29,9 @@ import {
   FileCode2,
   FilePlus2,
   FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Gauge,
   Highlighter,
   ImagePlus,
@@ -41,6 +47,7 @@ import {
   Minus,
   MoreHorizontal,
   MousePointer2,
+  Paintbrush,
   PanelTopClose,
   PanelTopOpen,
   Pen,
@@ -53,6 +60,7 @@ import {
   RotateCcw,
   RotateCw,
   Ruler,
+  Save,
   Sparkles,
   Spline,
   Square,
@@ -70,6 +78,9 @@ import {
 } from 'lucide-react';
 import type {
   Category,
+  GeneralWorkDocument,
+  GeneralWorkFolder,
+  GeneralWorkLibraryState,
   GeoOverlayType,
   ImageBorderStyle,
   KhmerFontId,
@@ -87,11 +98,23 @@ import type {
   WordParagraphBlock,
 } from '../types/exam';
 import {
+  DEFAULT_GENERAL_FOLDER_ID,
+  GENERAL_FOLDER_COLORS,
   GENERAL_WORK_PRESETS,
   clampGeneralInitialPages,
+  createGeneralFolder,
   createGeneralWorkSection,
   createGeneralWorkWorkspace,
+  deleteGeneralDocument,
+  deleteGeneralFolder,
+  duplicateGeneralDocument,
+  getFolderDocumentCounts,
+  loadGeneralLibrary,
+  moveGeneralDocument,
+  persistGeneralLibrary,
+  renameGeneralFolder,
   resolveGeneralDraftSummary,
+  saveDocumentToGeneralLibrary,
 } from '../utils/generalWorkspace';
 import {
   clampMinutes,
@@ -194,6 +217,17 @@ import {
   shiftPageWordDocsOnDelete,
   wordBlocksHaveContent,
 } from '../utils/wordDocument';
+import {
+  INITIAL_PAPER_CLIPBOARD,
+  applyFormatToElements,
+  copySelectedElements,
+  describeCopiedFormatLabel,
+  extractFormatFromElement,
+  extractFormatFromWordState,
+  formatHasTextStyling,
+  pasteCopiedElements,
+  type PaperClipboardState,
+} from '../utils/paperClipboard';
 import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 
 export interface ActivePenSessionHandle {
@@ -358,7 +392,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [selectionMode, setSelectionMode] = useState<QuestionSelectionMode>('auto');
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>([]);
 
-  // General Work setup state
+  // General Work setup & Folder Library state
+  const [generalLibrary, setGeneralLibrary] = useState<GeneralWorkLibraryState>(() =>
+    loadGeneralLibrary()
+  );
+  const [selectedFolderFilterId, setSelectedFolderFilterId] = useState<string>('all');
+  const [generalTargetFolderId, setGeneralTargetFolderId] = useState<string>(
+    DEFAULT_GENERAL_FOLDER_ID
+  );
+  const [activeGeneralDocId, setActiveGeneralDocId] = useState<string | null>(null);
+  const [showNewFolderForm, setShowNewFolderForm] = useState<boolean>(false);
+  const [newFolderNameInput, setNewFolderNameInput] = useState<string>('');
+  const [newFolderColor, setNewFolderColor] =
+    useState<GeneralWorkFolder['color']>('indigo');
+  const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
+  const [renameFolderInput, setRenameFolderInput] = useState<string>('');
+  const [confirmDeleteFolderId, setConfirmDeleteFolderId] = useState<string | null>(null);
+  const [confirmDeleteDocId, setConfirmDeleteDocId] = useState<string | null>(null);
+  const [generalDocSearch, setGeneralDocSearch] = useState<string>('');
+
   const [generalPresetId, setGeneralPresetId] = useState<'notes' | 'presentation' | 'sketch'>(
     'notes'
   );
@@ -421,7 +473,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
   const [pageElements, setPageElements] = useState<Record<string, PaperElement[]>>({});
   const [pageWordDocs, setPageWordDocs] = useState<Record<string, WordParagraphBlock[]>>({});
-  const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [selectedElementIds, setSelectedElementIds] = useState<string[]>([]);
+  const selectedElementId =
+    selectedElementIds.length > 0
+      ? selectedElementIds[selectedElementIds.length - 1]
+      : null;
+  const setSelectedElementId = useCallback(
+    (updater: string | null | ((prev: string | null) => string | null)) => {
+      setSelectedElementIds((prevIds) => {
+        const prevSingle =
+          prevIds.length > 0 ? prevIds[prevIds.length - 1] : null;
+        const next =
+          typeof updater === 'function' ? updater(prevSingle) : updater;
+        if (next === null) return [];
+        return [next];
+      });
+    },
+    []
+  );
+  const [multiSelectMode, setMultiSelectMode] = useState<boolean>(false);
+  const [clipboardState, setClipboardState] = useState<PaperClipboardState>(
+    INITIAL_PAPER_CLIPBOARD
+  );
+  const [formatPainterActive, setFormatPainterActive] = useState<boolean>(false);
   const [editingImageElementId, setEditingImageElementId] = useState<string | null>(null);
   const [textFont, setTextFont] = useState<KhmerFontId>('khmer-battambang');
   const [textSize, setTextSize] = useState<number>(16);
@@ -961,6 +1035,150 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   };
 
+  const commitGeneralLibrary = useCallback(
+    (nextLib: GeneralWorkLibraryState): boolean => {
+      setGeneralLibrary(nextLib);
+      const res = persistGeneralLibrary(nextLib);
+      if (!res.ok) {
+        onNotify(
+          res.quotaExceeded
+            ? 'ទំហំផ្ទុក Browser ពេញហើយ — សូមលុបឯកសារចាស់ៗខ្លះ ឬនាំចេញជា File ក្រដាស!'
+            : 'មិនអាចរក្សាទុកថតឯកសារបានទេ',
+          'warning'
+        );
+        return false;
+      }
+      return true;
+    },
+    [onNotify]
+  );
+
+  const handleCreateFolder = () => {
+    const clean = newFolderNameInput.trim();
+    if (!clean) {
+      onNotify('សូមបញ្ចូលឈ្មោះ Folder ថ្មីជាមុនសិន', 'warning');
+      return;
+    }
+    const { nextState, created } = createGeneralFolder(generalLibrary, {
+      name: clean,
+      color: newFolderColor,
+    });
+    if (commitGeneralLibrary(nextState)) {
+      setSelectedFolderFilterId(created.id);
+      setGeneralTargetFolderId(created.id);
+      setNewFolderNameInput('');
+      setShowNewFolderForm(false);
+      onNotify(`បានបង្កើត Folder "${created.name}" ដោយជោគជ័យ!`, 'success');
+    }
+  };
+
+  const handleConfirmRenameFolder = (folderId: string) => {
+    const clean = renameFolderInput.trim();
+    if (!clean) return;
+    const nextState = renameGeneralFolder(generalLibrary, folderId, clean);
+    if (commitGeneralLibrary(nextState)) {
+      setRenamingFolderId(null);
+      setRenameFolderInput('');
+      onNotify(`បានប្តូរឈ្មោះ Folder ទៅជា "${clean}"`, 'success');
+    }
+  };
+
+  const handleConfirmDeleteFolder = (folderId: string) => {
+    const nextState = deleteGeneralFolder(generalLibrary, folderId);
+    if (commitGeneralLibrary(nextState)) {
+      if (selectedFolderFilterId === folderId) {
+        setSelectedFolderFilterId('all');
+      }
+      if (generalTargetFolderId === folderId) {
+        setGeneralTargetFolderId(DEFAULT_GENERAL_FOLDER_ID);
+      }
+      setConfirmDeleteFolderId(null);
+      onNotify('បានលុប Folder ហើយផ្លាស់ទីឯកសារទៅថត "ទូទៅ" រួចរាល់', 'info');
+    }
+  };
+
+  const handleMoveDocToFolder = (docId: string, nextFolderId: string) => {
+    const nextState = moveGeneralDocument(generalLibrary, docId, nextFolderId);
+    if (commitGeneralLibrary(nextState)) {
+      const folderName =
+        nextState.folders.find((f) => f.id === nextFolderId)?.name || 'ទូទៅ';
+      onNotify(`បានផ្លាស់ទីឯកសារទៅ Folder "${folderName}"`, 'success');
+    }
+  };
+
+  const handleDuplicateGeneralDoc = (docId: string) => {
+    const { nextState, duplicated } = duplicateGeneralDocument(generalLibrary, docId);
+    if (!duplicated) return;
+    if (commitGeneralLibrary(nextState)) {
+      onNotify(`បានចម្លងឯកសារ "${duplicated.title}"`, 'success');
+    }
+  };
+
+  const handleConfirmDeleteGeneralDoc = (docId: string) => {
+    const nextState = deleteGeneralDocument(generalLibrary, docId);
+    if (commitGeneralLibrary(nextState)) {
+      if (activeGeneralDocId === docId) setActiveGeneralDocId(null);
+      setConfirmDeleteDocId(null);
+      onNotify('បានលុបឯកសារចេញពី Folder រួចរាល់', 'info');
+    }
+  };
+
+  const handleOpenSavedGeneralDoc = (doc: GeneralWorkDocument) => {
+    const draft = doc.session;
+    const restoredDocs =
+      draft.generalDocuments && draft.generalDocuments.length > 0
+        ? draft.generalDocuments
+        : draft.questionIds.map((id, idx) =>
+            createGeneralWorkSection({
+              id,
+              title: idx === 0 ? doc.title : undefined,
+              sectionNumber: idx + 1,
+            })
+          );
+    if (restoredDocs.length === 0) return;
+
+    const safeIdx = Math.max(
+      0,
+      Math.min(draft.currentIndex ?? 0, restoredDocs.length - 1)
+    );
+    onClearOverride();
+    onStopAndHideTimer();
+    pageInkOpsRef.current = {};
+    pageSnapshotsRef.current = {};
+    resumedDrawingsRef.current = draft.pageDrawings
+      ? JSON.parse(JSON.stringify(draft.pageDrawings))
+      : {};
+    undoStackRef.current = [];
+    loadedSheetKeyRef.current = null;
+    setPageCounts(draft.pageCounts ? { ...draft.pageCounts } : {});
+    setPageElements(
+      draft.pageElements ? JSON.parse(JSON.stringify(draft.pageElements)) : {}
+    );
+    setPageWordDocs(
+      draft.pageWordDocs ? JSON.parse(JSON.stringify(draft.pageWordDocs)) : {}
+    );
+    setSelectedElementIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
+    setActiveGeneralDocId(doc.id);
+    setGeneralTargetFolderId(doc.folderId || DEFAULT_GENERAL_FOLDER_ID);
+    setActiveWorkspaceMode('general');
+    setSetupMode('general');
+    setPaperStyle(draft.paperStyle || 'paper-lined');
+    paperSizeRef.current = draft.paperSize || 'screen';
+    setPaperSize(draft.paperSize || 'screen');
+    setSessionQuestions(restoredDocs);
+    setCurrentIndex(safeIdx);
+    setActivePageIndex(draft.activePageIndex || 0);
+    setShowSolution(false);
+    setEditingGeneralTitle(false);
+    setPaperZoom(1);
+    setPaperPan({ x: 0, y: 0 });
+    setPageLocked(false);
+    setZoomLocked(false);
+    setToolbarHidden(false);
+  };
+
   const handleStartGeneral = () => {
     const preset = GENERAL_WORK_PRESETS.find((p) => p.id === generalPresetId);
     const chosenTitle =
@@ -971,6 +1189,32 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       paperStyle: generalPaperStyle,
       paperSize: generalPaperSize,
     });
+
+    const initialSession: SavedPenSession = {
+      mode: 'pen_general',
+      workspaceMode: 'general',
+      folderId: generalTargetFolderId,
+      questionIds: workspace.documents.map((q) => q.id),
+      generalDocuments: workspace.documents,
+      generalTitle: chosenTitle,
+      currentIndex: 0,
+      showSolution: false,
+      pageCounts: { ...workspace.pageCounts },
+      activePageIndex: 0,
+      paperStyle: workspace.paperStyle,
+      paperSize: workspace.paperSize,
+      remainingSeconds: 1800,
+      savedAtMs: Date.now(),
+    };
+
+    const { nextState, savedDoc } = saveDocumentToGeneralLibrary(generalLibrary, {
+      folderId: generalTargetFolderId,
+      title: chosenTitle,
+      presetId: generalPresetId,
+      session: initialSession,
+    });
+    commitGeneralLibrary(nextState);
+    setActiveGeneralDocId(savedDoc.id);
 
     onClearOverride();
     onClearSavedGeneralDraft?.();
@@ -983,7 +1227,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageCounts(workspace.pageCounts);
     setPageElements({});
     setPageWordDocs({});
-    setSelectedElementId(null);
+    setSelectedElementIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
     setActiveWorkspaceMode('general');
     setSetupMode('general');
     setPaperStyle(workspace.paperStyle);
@@ -1012,6 +1258,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageElements,
     pageWordDocs,
     activeWorkspaceMode,
+    generalTargetFolderId,
+    activeGeneralDocId,
   });
   latestPenRef.current = {
     sessionQuestions,
@@ -1024,6 +1272,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageElements,
     pageWordDocs,
     activeWorkspaceMode,
+    generalTargetFolderId,
+    activeGeneralDocId,
   };
 
   const exitImmediately = useCallback(() => {
@@ -1038,7 +1288,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setEditingQuestion(null);
     setEditingGeneralTitle(false);
     setShowTableMenu(false);
-    setSelectedElementId(null);
+    setSelectedElementIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
+    setActiveGeneralDocId(null);
+    setGeneralLibrary(loadGeneralLibrary());
     loadedSheetKeyRef.current = null;
     pageInkOpsRef.current = {};
     pageSnapshotsRef.current = {};
@@ -1149,6 +1403,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             ? {
                 generalDocuments: cur.sessionQuestions,
                 generalTitle: cur.sessionQuestions[0]?.question,
+                folderId: cur.generalTargetFolderId,
+                generalDocId: cur.activeGeneralDocId || undefined,
               }
             : {}),
           currentIndex: cur.currentIndex,
@@ -1175,6 +1431,83 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     exitImmediately,
     saveCurrentPageSnapshot,
   ]);
+
+  const handleSaveCurrentGeneralDocToFolder = useCallback(
+    (asNewCopy = false) => {
+      const cur = latestPenRef.current;
+      if (
+        !cur.sessionQuestions ||
+        cur.sessionQuestions.length === 0 ||
+        cur.activeWorkspaceMode !== 'general'
+      ) {
+        return;
+      }
+      const activeQ = cur.sessionQuestions[cur.currentIndex];
+      if (activeQ) {
+        saveCurrentPageSnapshot(activeQ.id, cur.activePageIndex);
+      }
+
+      const pageDrawings: Record<string, Record<number, string>> = {};
+      for (const [qId, pages] of Object.entries(resumedDrawingsRef.current)) {
+        pageDrawings[qId] = { ...pages };
+      }
+      for (const [qId, pages] of Object.entries(pageSnapshotsRef.current)) {
+        if (!pageDrawings[qId]) pageDrawings[qId] = {};
+        for (const [pIdxStr, snapCanvas] of Object.entries(pages)) {
+          if (!snapCanvas) continue;
+          try {
+            pageDrawings[qId][Number(pIdxStr)] = snapCanvas.toDataURL('image/png');
+          } catch {
+            // Ignore canvas export errors
+          }
+        }
+      }
+
+      const baseTitle = cur.sessionQuestions[0]?.question || 'ឯកសារការងារទូទៅ';
+      const targetTitle = asNewCopy ? `${baseTitle} (ច្បាប់ថ្មី)` : baseTitle;
+      const snapshotSession: SavedPenSession = {
+        mode: 'pen_general',
+        workspaceMode: 'general',
+        folderId: cur.generalTargetFolderId,
+        generalDocId: asNewCopy ? undefined : cur.activeGeneralDocId || undefined,
+        questionIds: cur.sessionQuestions.map((q) => q.id),
+        generalDocuments: cur.sessionQuestions,
+        generalTitle: targetTitle,
+        currentIndex: cur.currentIndex,
+        showSolution: cur.showSolution,
+        pageCounts: { ...cur.pageCounts },
+        activePageIndex: cur.activePageIndex,
+        paperStyle: cur.paperStyle,
+        paperSize: cur.paperSize,
+        pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
+        pageElements:
+          Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
+        pageWordDocs:
+          Object.keys(cur.pageWordDocs).length > 0 ? cur.pageWordDocs : undefined,
+        remainingSeconds: 1800,
+        savedAtMs: Date.now(),
+      };
+
+      const latestLib = loadGeneralLibrary();
+      const { nextState, savedDoc } = saveDocumentToGeneralLibrary(latestLib, {
+        docId: asNewCopy ? undefined : cur.activeGeneralDocId,
+        folderId: cur.generalTargetFolderId,
+        title: targetTitle,
+        session: snapshotSession,
+      });
+
+      if (commitGeneralLibrary(nextState)) {
+        setActiveGeneralDocId(savedDoc.id);
+        const folderName =
+          nextState.folders.find((f) => f.id === savedDoc.folderId)?.name || 'ទូទៅ';
+        onNotify(
+          `បានរក្សាទុក "${savedDoc.title}" ក្នុង Folder "${folderName}" រួចរាល់!`,
+          'success'
+        );
+      }
+    },
+    [saveCurrentPageSnapshot, commitGeneralLibrary, onNotify]
+  );
 
   useEffect(() => {
     return () => onActiveSessionChange(null);
@@ -1255,6 +1588,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageElements(savedGeneralDraft.pageElements || {});
     setPageWordDocs(savedGeneralDraft.pageWordDocs || {});
     setSelectedElementId(null);
+    setGeneralTargetFolderId(
+      savedGeneralDraft.folderId || DEFAULT_GENERAL_FOLDER_ID
+    );
+    setActiveGeneralDocId(savedGeneralDraft.generalDocId || null);
     setActiveWorkspaceMode('general');
     setSetupMode('general');
     setPaperStyle(savedGeneralDraft.paperStyle || 'paper-lined');
@@ -1967,10 +2304,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [activeSheetKey]
   );
 
-  const selectedElement = useMemo(
-    () => currentSheetElements.find((el) => el.id === selectedElementId) || null,
-    [currentSheetElements, selectedElementId]
-  );
+  const selectedElements = useMemo(() => {
+    if (selectedElementIds.length === 0) return [];
+    const set = new Set(selectedElementIds);
+    return currentSheetElements.filter((el) => set.has(el.id));
+  }, [currentSheetElements, selectedElementIds]);
+
+  const selectedElement = useMemo(() => {
+    if (selectedElementIds.length === 0) return null;
+    const primaryId = selectedElementIds[selectedElementIds.length - 1];
+    return currentSheetElements.find((el) => el.id === primaryId) || null;
+  }, [currentSheetElements, selectedElementIds]);
 
   const editingImageElement = useMemo(() => {
     if (!editingImageElementId) return null;
@@ -1987,7 +2331,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         ...prev,
         [activeSheetKey]: [...(prev[activeSheetKey] || []), element],
       }));
-      setSelectedElementId(element.id);
+      setSelectedElementIds([element.id]);
     },
     [activeSheetKey]
   );
@@ -2005,6 +2349,31 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [activeSheetKey]
   );
 
+  const handleReplaceSheetElements = useCallback(
+    (nextAll: PaperElement[]) => {
+      if (!activeSheetKey) return;
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: nextAll,
+      }));
+    },
+    [activeSheetKey]
+  );
+
+  const handleBatchUpdateSelectedElements = useCallback(
+    (updater: (el: PaperElement) => PaperElement) => {
+      if (!activeSheetKey || selectedElementIds.length === 0) return;
+      const set = new Set(selectedElementIds);
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: (prev[activeSheetKey] || []).map((el) =>
+          set.has(el.id) ? updater(el) : el
+        ),
+      }));
+    },
+    [activeSheetKey, selectedElementIds]
+  );
+
   const handleDeleteElement = useCallback(
     (id: string) => {
       if (!activeSheetKey) return;
@@ -2012,9 +2381,167 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         ...prev,
         [activeSheetKey]: (prev[activeSheetKey] || []).filter((el) => el.id !== id),
       }));
-      setSelectedElementId((prev) => (prev === id ? null : prev));
+      setSelectedElementIds((prev) => prev.filter((itemId) => itemId !== id));
     },
     [activeSheetKey]
+  );
+
+  const handleDeleteSelectedElements = useCallback(() => {
+    if (!activeSheetKey || selectedElementIds.length === 0) return;
+    const set = new Set(selectedElementIds);
+    const count = selectedElementIds.length;
+    setPageElements((prev) => ({
+      ...prev,
+      [activeSheetKey]: (prev[activeSheetKey] || []).filter((el) => !set.has(el.id)),
+    }));
+    setSelectedElementIds([]);
+    onNotify(`បានលុបធាតុ ${count}`, 'info');
+  }, [activeSheetKey, selectedElementIds, onNotify]);
+
+  const handleCopySelectedElements = useCallback(() => {
+    if (selectedElementIds.length === 0) {
+      onNotify('សូមជ្រើសរើសធាតុ (TextBox / តារាង / រូបភាព) យ៉ាងតិច ១ មុននឹងចម្លង', 'warning');
+      return;
+    }
+    const copied = copySelectedElements(currentSheetElements, selectedElementIds);
+    if (copied.length === 0) return;
+    setClipboardState((prev) => ({
+      ...prev,
+      elements: copied,
+      pasteGeneration: 0,
+    }));
+    onNotify(
+      `បានចម្លងធាតុ ${copied.length} — អាចបិទភ្ជាប់លើទំព័រនេះ ទំព័រផ្សេង ឬ Slide បាន!`,
+      'success'
+    );
+  }, [currentSheetElements, selectedElementIds, onNotify]);
+
+  const handlePasteCopiedElements = useCallback(() => {
+    if (!activeSheetKey || clipboardState.elements.length === 0) {
+      onNotify('មិនទាន់មានធាតុដែលបានចម្លងទុកទេ', 'warning');
+      return;
+    }
+    const nextStep = clipboardState.pasteGeneration + 1;
+    const { pasted, selectedIds: newIds } = pasteCopiedElements(
+      clipboardState.elements,
+      {
+        pasteStep: nextStep,
+        maxWidth: logicalSizeRef.current.width,
+        maxHeight: logicalSizeRef.current.height,
+      }
+    );
+    if (pasted.length === 0) return;
+    setPageElements((prev) => ({
+      ...prev,
+      [activeSheetKey]: [...(prev[activeSheetKey] || []), ...pasted],
+    }));
+    setClipboardState((prev) => ({
+      ...prev,
+      pasteGeneration: nextStep,
+    }));
+    setSelectedElementIds(newIds);
+    setTool((prev) => (prev === 'text' ? 'text' : 'select'));
+    setMobileToolbarSection('word');
+    onNotify(`បានបិទភ្ជាប់ធាតុ ${pasted.length} ទៅលើក្រដាស!`, 'success');
+  }, [activeSheetKey, clipboardState.elements, clipboardState.pasteGeneration, onNotify]);
+
+  const handleCopyFormat = useCallback(() => {
+    if (selectedElement) {
+      const fmt = extractFormatFromElement(selectedElement);
+      setClipboardState((prev) => ({ ...prev, copiedFormat: fmt }));
+      setFormatPainterActive(true);
+      onNotify(
+        `បានចម្លង${describeCopiedFormatLabel(fmt)} — ចុចលើធាតុ ១ ឬច្រើនដើម្បីដាក់ទម្រង់!`,
+        'success'
+      );
+      return;
+    }
+    if (tool === 'text') {
+      const fmt = extractFormatFromWordState(wordSelection);
+      setClipboardState((prev) => ({ ...prev, copiedFormat: fmt }));
+      setFormatPainterActive(true);
+      onNotify(
+        'បានចម្លងទម្រង់អក្សរ Word — ចុចលើអក្សរ Word ឬ TextBox/តារាង ដើម្បីដាក់ទម្រង់!',
+        'success'
+      );
+      return;
+    }
+    onNotify('សូមជ្រើសរើសធាតុ ១ ឬចូលសរសេរ Word មុននឹងចម្លងទម្រង់', 'warning');
+  }, [selectedElement, tool, wordSelection, onNotify]);
+
+  const handleApplyCopiedFormat = useCallback(() => {
+    const fmt = clipboardState.copiedFormat;
+    if (!fmt) {
+      onNotify('សូមចុច "ចម្លងទម្រង់" ជាមុនសិន', 'warning');
+      return;
+    }
+    if (selectedElementIds.length > 0 && activeSheetKey) {
+      const { nextElements, updatedCount } = applyFormatToElements(
+        currentSheetElements,
+        selectedElementIds,
+        fmt,
+        logicalSizeRef.current.width
+      );
+      if (updatedCount === 0) {
+        onNotify(
+          'ទម្រង់ដែលបានចម្លងមិនត្រូវគ្នានឹងធាតុដែលបានជ្រើសទេ',
+          'warning'
+        );
+        return;
+      }
+      setPageElements((prev) => ({
+        ...prev,
+        [activeSheetKey]: nextElements,
+      }));
+      setFormatPainterActive(false);
+      onNotify(`បានដាក់ទម្រង់លើធាតុ ${updatedCount} ដោយជោគជ័យ!`, 'success');
+      return;
+    }
+    if (tool === 'text') {
+      const applied = wordEditorRef.current?.applyCopiedFormat(fmt) ?? false;
+      if (applied) {
+        setFormatPainterActive(false);
+        onNotify('បានដាក់ទម្រង់អក្សរលើ Word ដោយជោគជ័យ!', 'success');
+      } else {
+        onNotify('ទម្រង់រូបភាពមិនអាចដាក់លើអត្ថបទ Word បានទេ', 'warning');
+      }
+      return;
+    }
+    onNotify('សូមជ្រើសរើសធាតុ ១ ឬច្រើន ឬចុចលើអត្ថបទ Word ដើម្បីដាក់ទម្រង់', 'info');
+  }, [
+    clipboardState.copiedFormat,
+    selectedElementIds,
+    activeSheetKey,
+    currentSheetElements,
+    tool,
+    onNotify,
+  ]);
+
+  const handleTapElementWithFormatPainter = useCallback(
+    (targetId: string) => {
+      const fmt = clipboardState.copiedFormat;
+      if (!fmt || !activeSheetKey) {
+        setFormatPainterActive(false);
+        return;
+      }
+      const { nextElements, updatedCount } = applyFormatToElements(
+        currentSheetElements,
+        [targetId],
+        fmt,
+        logicalSizeRef.current.width
+      );
+      if (updatedCount > 0) {
+        setPageElements((prev) => ({
+          ...prev,
+          [activeSheetKey]: nextElements,
+        }));
+        setSelectedElementIds([targetId]);
+        onNotify('បានដាក់ទម្រង់លើធាតុ!', 'success');
+      } else {
+        onNotify('ទម្រង់ដែលបានចម្លងមិនត្រូវគ្នានឹងប្រភេទធាតុនេះទេ', 'warning');
+      }
+    },
+    [clipboardState.copiedFormat, activeSheetKey, currentSheetElements, onNotify]
   );
 
   const applyFontSizeToSelectionOrDefault = useCallback(
@@ -2022,7 +2549,28 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const nextSize = clampFontSize(rawSize);
       setTextSize(nextSize);
       setFontSizeInput(String(nextSize));
-      if (selectedElement?.type === 'textbox') {
+      if (selectedElementIds.length > 1) {
+        handleBatchUpdateSelectedElements((el) => {
+          if (el.type === 'textbox') {
+            const { width: nextWidth, height: nextHeight } =
+              computeScaledTextBoxDimensions(
+                el,
+                nextSize,
+                logicalSizeRef.current.width
+              );
+            return {
+              ...el,
+              fontSize: nextSize,
+              width: nextWidth,
+              height: nextHeight,
+            };
+          }
+          if (el.type === 'table') {
+            return { ...el, fontSize: Math.min(72, nextSize) };
+          }
+          return el;
+        });
+      } else if (selectedElement?.type === 'textbox') {
         const { width: nextWidth, height: nextHeight } = computeScaledTextBoxDimensions(
           selectedElement,
           nextSize,
@@ -2046,7 +2594,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         );
       }
     },
-    [selectedElement, handleChangeElement, tool]
+    [
+      selectedElementIds.length,
+      selectedElement,
+      handleBatchUpdateSelectedElements,
+      handleChangeElement,
+      tool,
+    ]
   );
 
   useEffect(() => {
@@ -2148,26 +2702,121 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [appendElementToCurrentSheet, currentSheetElements.length, onNotify]
   );
 
-  // Support Ctrl+V image paste directly onto the active writing sheet
+  // Support Ctrl+V image paste OR internal element paste directly onto the active writing sheet
   useEffect(() => {
-    if (!sessionQuestions) return;
+    if (!sessionQuestions || slideshowOpen || editingImageElementId) return;
     const handlePaste = (e: ClipboardEvent) => {
       const items = e.clipboardData?.items;
-      if (!items) return;
-      for (const item of Array.from(items)) {
-        if (item.type.startsWith('image/')) {
-          const blob = item.getAsFile();
-          if (blob) {
-            e.preventDefault();
-            insertImageFile(blob);
-            return;
+      if (items) {
+        for (const item of Array.from(items)) {
+          if (item.type.startsWith('image/')) {
+            const blob = item.getAsFile();
+            if (blob) {
+              e.preventDefault();
+              insertImageFile(blob);
+              return;
+            }
           }
         }
+      }
+      const active = document.activeElement as HTMLElement | null;
+      const inEditable =
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable);
+      if (!inEditable && clipboardState.elements.length > 0) {
+        e.preventDefault();
+        handlePasteCopiedElements();
       }
     };
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [sessionQuestions, insertImageFile]);
+  }, [
+    sessionQuestions,
+    slideshowOpen,
+    editingImageElementId,
+    insertImageFile,
+    clipboardState.elements.length,
+    handlePasteCopiedElements,
+  ]);
+
+  // Keyboard shortcuts for element Copy (Ctrl+C), Duplicate (Ctrl+D), Paste (Ctrl+V), Delete, Escape
+  useEffect(() => {
+    if (!sessionQuestions || slideshowOpen || editingImageElementId || showExportModal) {
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const inEditable =
+        active &&
+        (active.tagName === 'INPUT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.tagName === 'SELECT' ||
+          active.isContentEditable);
+
+      if (e.key === 'Escape') {
+        if (formatPainterActive) {
+          setFormatPainterActive(false);
+          return;
+        }
+        if (selectedElementIds.length > 0 && !inEditable) {
+          setSelectedElementIds([]);
+        }
+        return;
+      }
+
+      if (inEditable) return;
+
+      const isMod = e.ctrlKey || e.metaKey;
+      if (isMod && e.key.toLowerCase() === 'c' && selectedElementIds.length > 0) {
+        e.preventDefault();
+        handleCopySelectedElements();
+      } else if (isMod && e.key.toLowerCase() === 'v' && clipboardState.elements.length > 0) {
+        e.preventDefault();
+        handlePasteCopiedElements();
+      } else if (isMod && e.key.toLowerCase() === 'd' && selectedElementIds.length > 0) {
+        e.preventDefault();
+        const copied = copySelectedElements(currentSheetElements, selectedElementIds);
+        if (copied.length > 0 && activeSheetKey) {
+          const { pasted, selectedIds: newIds } = pasteCopiedElements(copied, {
+            pasteStep: 1,
+            maxWidth: logicalSizeRef.current.width,
+            maxHeight: logicalSizeRef.current.height,
+          });
+          setPageElements((prev) => ({
+            ...prev,
+            [activeSheetKey]: [...(prev[activeSheetKey] || []), ...pasted],
+          }));
+          setSelectedElementIds(newIds);
+          onNotify(`បានចម្លងស្ទួនធាតុ ${pasted.length}`, 'success');
+        }
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        selectedElementIds.length > 0
+      ) {
+        e.preventDefault();
+        handleDeleteSelectedElements();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    sessionQuestions,
+    slideshowOpen,
+    editingImageElementId,
+    showExportModal,
+    formatPainterActive,
+    selectedElementIds,
+    clipboardState.elements.length,
+    currentSheetElements,
+    activeSheetKey,
+    handleCopySelectedElements,
+    handlePasteCopiedElements,
+    handleDeleteSelectedElements,
+    onNotify,
+  ]);
 
   const getPointerPosFromRect = (
     clientX: number,
@@ -3637,9 +4286,376 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </div>
             )}
 
+            {/* General Work Folders & Saved Documents Library */}
+            <div
+              data-testid="general-folder-library"
+              className="p-3.5 sm:p-4 rounded-2xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200 dark:border-slate-700 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <FolderOpen className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    ថតឯកសារ & ឯកសារដែលបានរក្សាទុក
+                  </h3>
+                  <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    · {generalLibrary.documents.length} ឯកសារ
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="toggle-new-folder-btn"
+                  onClick={() => setShowNewFolderForm((prev) => !prev)}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>+ បង្កើត Folder ថ្មី</span>
+                </button>
+              </div>
+
+              {showNewFolderForm && (
+                <div
+                  data-testid="new-folder-form"
+                  className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-700/60 flex flex-col sm:flex-row sm:items-center gap-2"
+                >
+                  <input
+                    type="text"
+                    data-testid="new-folder-name-input"
+                    aria-label="ឈ្មោះ Folder ថ្មី"
+                    value={newFolderNameInput}
+                    onChange={(e) => setNewFolderNameInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleCreateFolder();
+                      }
+                    }}
+                    placeholder="ឈ្មោះ Folder ថ្មី (ឧ. កំណត់ហេតុប្រជុំ, ផែនការបង្រៀន...)"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs sm:text-sm outline-none focus:border-indigo-500"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {GENERAL_FOLDER_COLORS.map((col) => {
+                      const dotBg =
+                        col === 'indigo'
+                          ? 'bg-indigo-500'
+                          : col === 'emerald'
+                            ? 'bg-emerald-500'
+                            : col === 'amber'
+                              ? 'bg-amber-500'
+                              : col === 'rose'
+                                ? 'bg-rose-500'
+                                : 'bg-sky-500';
+                      return (
+                        <button
+                          key={col}
+                          type="button"
+                          aria-label={`ពណ៌ Folder ${col}`}
+                          onClick={() => setNewFolderColor(col)}
+                          className={`w-6 h-6 rounded-full ${dotBg} border-2 transition ${
+                            newFolderColor === col
+                              ? 'border-slate-900 dark:border-white scale-110'
+                              : 'border-transparent opacity-75'
+                          }`}
+                        />
+                      );
+                    })}
+                    <button
+                      type="button"
+                      data-testid="create-folder-submit-btn"
+                      onClick={handleCreateFolder}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold whitespace-nowrap"
+                    >
+                      បង្កើត
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowNewFolderForm(false);
+                        setNewFolderNameInput('');
+                      }}
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold whitespace-nowrap"
+                    >
+                      បោះបង់
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Folder Filter Tabs + Inline Rename / Delete */}
+              {(() => {
+                const counts = getFolderDocumentCounts(generalLibrary);
+                const selectedFolder = generalLibrary.folders.find(
+                  (f) => f.id === selectedFolderFilterId
+                );
+                const query = generalDocSearch.trim().toLowerCase();
+                const visibleDocs = generalLibrary.documents.filter((d) => {
+                  if (
+                    selectedFolderFilterId !== 'all' &&
+                    d.folderId !== selectedFolderFilterId
+                  ) {
+                    return false;
+                  }
+                  if (query && !d.title.toLowerCase().includes(query)) {
+                    return false;
+                  }
+                  return true;
+                });
+
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="folder-tab-all"
+                        onClick={() => setSelectedFolderFilterId('all')}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                          selectedFolderFilterId === 'all'
+                            ? 'bg-indigo-600 text-white shadow-xs'
+                            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                        }`}
+                      >
+                        <Layers className="w-3.5 h-3.5 shrink-0" />
+                        <span>ទាំងអស់ ({generalLibrary.documents.length})</span>
+                      </button>
+
+                      {generalLibrary.folders.map((folder) => {
+                        const active = selectedFolderFilterId === folder.id;
+                        const docCount = counts[folder.id] ?? 0;
+                        return (
+                          <button
+                            key={folder.id}
+                            type="button"
+                            data-testid={`folder-tab-${folder.id}`}
+                            onClick={() => {
+                              setSelectedFolderFilterId(folder.id);
+                              setGeneralTargetFolderId(folder.id);
+                            }}
+                            className={`min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            <Folder className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {folder.name} ({docCount})
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedFolder && selectedFolder.id !== DEFAULT_GENERAL_FOLDER_ID && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs">
+                        {renamingFolderId === selectedFolder.id ? (
+                          <div className="flex flex-wrap items-center gap-2 flex-1">
+                            <input
+                              type="text"
+                              aria-label="ប្តូរឈ្មោះ Folder"
+                              value={renameFolderInput}
+                              onChange={(e) => setRenameFolderInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleConfirmRenameFolder(selectedFolder.id);
+                                }
+                              }}
+                              className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-700 border border-indigo-400 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmRenameFolder(selectedFolder.id)}
+                              className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-bold whitespace-nowrap"
+                            >
+                              រក្សាទុក
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRenamingFolderId(null)}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 font-bold whitespace-nowrap"
+                            >
+                              បោះបង់
+                            </button>
+                          </div>
+                        ) : confirmDeleteFolderId === selectedFolder.id ? (
+                          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+                            <span className="font-semibold text-rose-600 dark:text-rose-400">
+                              លុប Folder &quot;{selectedFolder.name}&quot;? (ឯកសារនឹងផ្លាស់ទីទៅ &quot;ទូទៅ&quot;)
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmDeleteFolder(selectedFolder.id)}
+                                className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-bold whitespace-nowrap"
+                              >
+                                បញ្ជាក់លុប
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteFolderId(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-700 font-bold whitespace-nowrap"
+                              >
+                                បោះបង់
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-slate-600 dark:text-slate-300">
+                              Folder កំពុងមើល៖ <strong className="text-slate-900 dark:text-white">{selectedFolder.name}</strong>
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRenamingFolderId(selectedFolder.id);
+                                  setRenameFolderInput(selectedFolder.name);
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Edit2 className="w-3 h-3" />
+                                <span>ប្តូរឈ្មោះ</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteFolderId(selectedFolder.id)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-300 font-bold inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>លុប Folder</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Search & Saved Document Cards */}
+                    {generalLibrary.documents.length > 0 && (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label="ស្វែងរកឯកសារក្នុង Folder"
+                          value={generalDocSearch}
+                          onChange={(e) => setGeneralDocSearch(e.target.value)}
+                          placeholder="ស្វែងរកតាមចំណងជើងឯកសារ..."
+                          className="w-full px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs outline-none focus:border-indigo-500"
+                        />
+                      </div>
+                    )}
+
+                    {visibleDocs.length === 0 ? (
+                      <div className="p-4 rounded-xl bg-white dark:bg-slate-800/80 border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {generalLibrary.documents.length === 0
+                          ? 'មិនទាន់មានឯកសារដែលបានរក្សាទុកក្នុង Folder ទេ — បង្កើតឯកសារថ្មីខាងក្រោមដើម្បីចាប់ផ្តើម!'
+                          : 'រកមិនឃើញឯកសារនៅក្នុង Folder ឬលក្ខខណ្ឌស្វែងរកនេះទេ'}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-2 max-h-[280px] overflow-y-auto pr-0.5">
+                        {visibleDocs.map((doc) => {
+                          const docFolder = generalLibrary.folders.find(
+                            (f) => f.id === doc.folderId
+                          );
+                          return (
+                            <div
+                              key={doc.id}
+                              data-testid={`general-doc-card-${doc.id}`}
+                              className="p-3 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <div className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
+                                  {doc.title}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 tabular-nums">
+                                  <span>{docFolder?.name || 'ទូទៅ'}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{doc.sectionCount} ផ្នែក</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>{doc.pageCount} ទំព័រ</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {new Date(doc.updatedAtMs).toLocaleDateString('km-KH')}
+                                  </span>
+                                </div>
+                              </div>
+
+                              {confirmDeleteDocId === doc.id ? (
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConfirmDeleteGeneralDoc(doc.id)}
+                                    className="min-h-[36px] px-3 rounded-lg bg-rose-600 text-white text-xs font-bold whitespace-nowrap"
+                                  >
+                                    បញ្ជាក់លុប
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteDocId(null)}
+                                    className="min-h-[36px] px-2.5 rounded-lg bg-slate-100 dark:bg-slate-700 text-xs font-bold whitespace-nowrap"
+                                  >
+                                    បោះបង់
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    data-testid={`open-general-doc-${doc.id}`}
+                                    onClick={() => handleOpenSavedGeneralDoc(doc)}
+                                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+                                  >
+                                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                                    <span>បើកកែ</span>
+                                  </button>
+
+                                  <select
+                                    aria-label={`ផ្លាស់ទី ${doc.title} ទៅ Folder`}
+                                    value={doc.folderId}
+                                    onChange={(e) =>
+                                      handleMoveDocToFolder(doc.id, e.target.value)
+                                    }
+                                    className="min-h-[36px] px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-semibold outline-none"
+                                  >
+                                    {generalLibrary.folders.map((f) => (
+                                      <option key={f.id} value={f.id}>
+                                        {f.name}
+                                      </option>
+                                    ))}
+                                  </select>
+
+                                  <button
+                                    type="button"
+                                    aria-label={`ចម្លងឯកសារ ${doc.title}`}
+                                    title="ចម្លងឯកសារថ្មី"
+                                    onClick={() => handleDuplicateGeneralDoc(doc.id)}
+                                    className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    aria-label={`លុបឯកសារ ${doc.title}`}
+                                    title="លុបឯកសារ"
+                                    onClick={() => setConfirmDeleteDocId(doc.id)}
+                                    className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-300 flex items-center justify-center transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
             <div>
               <span className="block text-sm font-semibold mb-2">
-                គំរូការងារទូទៅរហ័ស
+                គំរូការងារទូទៅរហ័ស (បង្កើតឯកសារថ្មី)
               </span>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {GENERAL_WORK_PRESETS.map((preset) => {
@@ -3668,7 +4684,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="sm:col-span-2">
+              <div>
                 <label htmlFor="general-title" className="block text-sm font-semibold mb-1.5">
                   ចំណងជើងឯកសារ / ការងារ
                 </label>
@@ -3680,6 +4696,28 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   placeholder="ឧ. កំណត់ត្រាប្រជុំ / បទបង្ហាញស្លាយ / គូសប្លង់ការងារ..."
                   className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none focus:border-indigo-500"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="general-target-folder"
+                  className="block text-sm font-semibold mb-1.5"
+                >
+                  រក្សាទុកក្នុង Folder
+                </label>
+                <select
+                  id="general-target-folder"
+                  data-testid="general-target-folder-select"
+                  value={generalTargetFolderId}
+                  onChange={(e) => setGeneralTargetFolderId(e.target.value)}
+                  className="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+                >
+                  {generalLibrary.folders.map((folder) => (
+                    <option key={folder.id} value={folder.id}>
+                      {folder.name}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div>
@@ -3743,18 +4781,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 type="button"
                 onClick={handleStartGeneral}
                 data-testid="start-general-workspace-btn"
-                className="flex-1 min-h-[48px] py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2"
+                className="flex-1 min-h-[48px] py-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold shadow-md transition flex items-center justify-center gap-2 whitespace-nowrap"
               >
-                <Briefcase className="w-5 h-5" />
-                <span>បើកក្តារសរសេរការងារទូទៅ</span>
+                <Briefcase className="w-5 h-5 shrink-0" />
+                <span>+ បង្កើត & បើកឯកសារថ្មី</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => paperFileInputRef.current?.click()}
-                className="sm:w-auto min-h-[48px] px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2"
+                className="sm:w-auto min-h-[48px] px-4 py-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 font-bold transition flex items-center justify-center gap-2 whitespace-nowrap"
               >
-                <Upload className="w-4 h-4" />
+                <Upload className="w-4 h-4 shrink-0" />
                 <span>នាំចូល File ក្រដាស</span>
               </button>
             </div>
@@ -4006,16 +5044,40 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 w-full lg:w-auto">
           {activeWorkspaceMode === 'general' ? (
-            <button
-              type="button"
-              onClick={handleAddGeneralSection}
-              disabled={pageLocked}
-              data-testid="add-general-section-btn"
-              className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-40 transition whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>+ ផ្នែកថ្មី</span>
-            </button>
+            <>
+              <select
+                aria-label="Folder សម្រាប់រក្សាទុកឯកសារ"
+                data-testid="active-general-folder-select"
+                value={generalTargetFolderId}
+                onChange={(e) => setGeneralTargetFolderId(e.target.value)}
+                className="px-2.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-[11px] sm:text-xs font-bold outline-none"
+              >
+                {generalLibrary.folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => handleSaveCurrentGeneralDocToFolder(false)}
+                data-testid="save-general-doc-btn"
+                className="px-2.5 sm:px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>រក្សាទុកក្នុង Folder</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAddGeneralSection}
+                disabled={pageLocked}
+                data-testid="add-general-section-btn"
+                className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 disabled:opacity-40 transition whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+                <span>+ ផ្នែកថ្មី</span>
+              </button>
+            </>
           ) : (
             <>
               <button
@@ -4897,9 +5959,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 type="button"
                 onClick={() => imageInputRef.current?.click()}
                 title="បញ្ចូលរូបភាពពីឧបករណ៍ (ឬ Paste Ctrl+V)"
-                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 transition"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/40 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-200 transition whitespace-nowrap shrink-0"
               >
-                <ImagePlus className="w-3.5 h-3.5" />
+                <ImagePlus className="w-3.5 h-3.5 shrink-0" />
                 <span>+ រូបភាព</span>
               </button>
               <input
@@ -4913,6 +5975,91 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   e.target.value = '';
                 }}
               />
+
+              <button
+                type="button"
+                data-testid="toggle-multiselect-btn"
+                onClick={() => {
+                  setMultiSelectMode((prev) => {
+                    const next = !prev;
+                    if (next) setTool('select');
+                    return next;
+                  });
+                }}
+                aria-pressed={multiSelectMode}
+                title="បិទ/បើក ជ្រើសធាតុច្រើន (ឬប្រើ Shift+Click)"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
+                  multiSelectMode
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-purple-50 dark:hover:bg-slate-700'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                <span>ជ្រើសច្រើន</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="copy-elements-btn"
+                onClick={handleCopySelectedElements}
+                disabled={selectedElementIds.length === 0}
+                title="ចម្លងធាតុ ១ ឬច្រើន (Ctrl+C)"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 transition whitespace-nowrap shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {selectedElementIds.length > 1
+                    ? `ចម្លង (${selectedElementIds.length})`
+                    : 'ចម្លង'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="paste-elements-btn"
+                onClick={handlePasteCopiedElements}
+                disabled={clipboardState.elements.length === 0}
+                title="បិទភ្ជាប់ធាតុដែលបានចម្លង (Ctrl+V)"
+                className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-emerald-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 disabled:opacity-40 transition whitespace-nowrap shrink-0"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  បិទភ្ជាប់
+                  {clipboardState.elements.length > 0
+                    ? ` (${clipboardState.elements.length})`
+                    : ''}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="copy-format-btn"
+                onClick={handleCopyFormat}
+                aria-pressed={formatPainterActive}
+                title="ចម្លងទម្រង់ពីធាតុ ឬ Word"
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap shrink-0 ${
+                  formatPainterActive
+                    ? 'bg-amber-500 text-slate-950 shadow-xs'
+                    : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/30 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700/60'
+                }`}
+              >
+                <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+                <span>ចម្លងទម្រង់</span>
+              </button>
+
+              {clipboardState.copiedFormat && (
+                <button
+                  type="button"
+                  data-testid="paste-format-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleApplyCopiedFormat}
+                  title="ដាក់ទម្រង់ដែលបានចម្លងលើធាតុ ឬ Word"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>ដាក់ទម្រង់</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -5220,7 +6367,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       )}
 
       {/* Word Document / Element Formatting Ribbon */}
-      {!toolbarHidden && (tool === 'text' || tool === 'select' || selectedElement !== null) && (
+      {!toolbarHidden &&
+        (tool === 'text' ||
+          tool === 'select' ||
+          selectedElement !== null ||
+          formatPainterActive ||
+          selectedElementIds.length > 0) && (
         <div
           data-testid={
             selectedElement?.type === 'image'
@@ -5229,6 +6381,76 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           }
           className="bg-indigo-50/90 dark:bg-slate-800/95 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-1.5 sm:gap-2 shadow-xs"
         >
+          {formatPainterActive && clipboardState.copiedFormat && (
+            <div
+              data-testid="format-painter-banner"
+              className="w-full flex flex-wrap items-center justify-between gap-2 pb-1.5 mb-0.5 border-b border-amber-300/60 dark:border-amber-700/60 text-xs"
+            >
+              <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                <Paintbrush className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  កំពុងបើក Format Painter ({describeCopiedFormatLabel(clipboardState.copiedFormat)}) — ចុចលើធាតុ ១ ឬច្រើន ឬអត្ថបទ Word ដើម្បីដាក់ទម្រង់
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleApplyCopiedFormat}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold whitespace-nowrap"
+                >
+                  ដាក់ទម្រង់ឥឡូវ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFormatPainterActive(false)}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 font-bold whitespace-nowrap"
+                >
+                  បិទ
+                </button>
+              </div>
+            </div>
+          )}
+
+          {selectedElementIds.length >= 2 && (
+            <div
+              data-testid="ribbon-multiselect-bar"
+              className="w-full flex flex-wrap items-center justify-between gap-2 pb-1.5 mb-0.5 border-b border-indigo-200/80 dark:border-indigo-700/60 text-xs"
+            >
+              <span className="font-bold text-indigo-800 dark:text-indigo-200 tabular-nums">
+                បានជ្រើស {selectedElementIds.length} ធាតុ (រួមគ្នា)
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleCopySelectedElements}
+                  className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 font-bold flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>ចម្លងទាំងអស់</span>
+                </button>
+                {clipboardState.copiedFormat && (
+                  <button
+                    type="button"
+                    onClick={handleApplyCopiedFormat}
+                    className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>ដាក់ទម្រង់លើទាំង {selectedElementIds.length}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleDeleteSelectedElements}
+                  className="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 font-bold flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>លុបទាំងអស់</span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {selectedElement?.type === 'image' ? (
             <>
               <span className="hidden sm:inline text-xs font-bold text-indigo-700 dark:text-indigo-300">
@@ -5252,10 +6474,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   aria-label="បង្វិលឆ្វេង 90 ដឺក្រេ"
                   title="បង្វិលឆ្វេង -90°"
                   onClick={() =>
-                    handleChangeElement({
-                      ...selectedElement,
-                      rotation: rotateImageAngle(selectedElement.rotation, -90),
-                    })
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'image'
+                        ? { ...el, rotation: rotateImageAngle(el.rotation, -90) }
+                        : el
+                    )
                   }
                   className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
                 >
@@ -5269,10 +6492,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   aria-label="បង្វិលស្តាំ 90 ដឺក្រេ"
                   title="បង្វិលស្តាំ +90°"
                   onClick={() =>
-                    handleChangeElement({
-                      ...selectedElement,
-                      rotation: rotateImageAngle(selectedElement.rotation, 90),
-                    })
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'image'
+                        ? { ...el, rotation: rotateImageAngle(el.rotation, 90) }
+                        : el
+                    )
                   }
                   className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
                 >
@@ -5292,12 +6516,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   max={100}
                   step={4}
                   value={Math.min(100, clampImageBorderRadius(selectedElement.borderRadius))}
-                  onChange={(e) =>
-                    handleChangeElement({
-                      ...selectedElement,
-                      borderRadius: clampImageBorderRadius(parseInt(e.target.value, 10)),
-                    })
-                  }
+                  onChange={(e) => {
+                    const nextR = clampImageBorderRadius(parseInt(e.target.value, 10));
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'image' ? { ...el, borderRadius: nextR } : el
+                    );
+                  }}
                   className="w-16 accent-indigo-600 cursor-pointer"
                 />
                 <span className="tabular-nums text-indigo-600 dark:text-indigo-300 w-8 text-right">
@@ -5313,12 +6537,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 <select
                   aria-label="កម្រាស់ស៊ុមរូបភាព"
                   value={clampImageBorderWidth(selectedElement.borderWidth)}
-                  onChange={(e) =>
-                    handleChangeElement({
-                      ...selectedElement,
-                      borderWidth: clampImageBorderWidth(parseInt(e.target.value, 10)),
-                    })
-                  }
+                  onChange={(e) => {
+                    const nextBw = clampImageBorderWidth(parseInt(e.target.value, 10));
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'image' ? { ...el, borderWidth: nextBw } : el
+                    );
+                  }}
                   className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none tabular-nums"
                 >
                   <option value={0}>គ្មាន</option>
@@ -5333,18 +6557,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   value={sanitizeImageBorderStyle(selectedElement.borderStyle)}
                   onChange={(e) => {
                     const nextStyle = e.target.value as ImageBorderStyle;
-                    const curBw = clampImageBorderWidth(selectedElement.borderWidth);
-                    handleChangeElement({
-                      ...selectedElement,
-                      borderStyle: nextStyle,
-                      borderWidth:
-                        curBw === 0
-                          ? nextStyle === 'double'
-                            ? 6
-                            : 4
-                          : nextStyle === 'double' && curBw < 4
-                            ? 6
-                            : curBw,
+                    handleBatchUpdateSelectedElements((el) => {
+                      if (el.type !== 'image') return el;
+                      const curBw = clampImageBorderWidth(el.borderWidth);
+                      return {
+                        ...el,
+                        borderStyle: nextStyle,
+                        borderWidth:
+                          curBw === 0
+                            ? nextStyle === 'double'
+                              ? 6
+                              : 4
+                            : nextStyle === 'double' && curBw < 4
+                              ? 6
+                              : curBw,
+                      };
                     });
                   }}
                   className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none"
@@ -5359,11 +6586,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     type="button"
                     aria-label={`ពណ៌ស៊ុម ${c}`}
                     onClick={() => {
-                      const curBw = clampImageBorderWidth(selectedElement.borderWidth);
-                      handleChangeElement({
-                        ...selectedElement,
-                        borderColor: c,
-                        borderWidth: curBw === 0 ? 4 : curBw,
+                      handleBatchUpdateSelectedElements((el) => {
+                        if (el.type !== 'image') return el;
+                        const curBw = clampImageBorderWidth(el.borderWidth);
+                        return {
+                          ...el,
+                          borderColor: c,
+                          borderWidth: curBw === 0 ? 4 : curBw,
+                        };
                       });
                     }}
                     style={{ backgroundColor: c }}
@@ -5379,11 +6609,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   aria-label="ពណ៌ស៊ុមរូបភាព"
                   value={selectedElement.borderColor || '#0f172a'}
                   onChange={(e) => {
-                    const curBw = clampImageBorderWidth(selectedElement.borderWidth);
-                    handleChangeElement({
-                      ...selectedElement,
-                      borderColor: e.target.value,
-                      borderWidth: curBw === 0 ? 4 : curBw,
+                    const nextCol = e.target.value;
+                    handleBatchUpdateSelectedElements((el) => {
+                      if (el.type !== 'image') return el;
+                      const curBw = clampImageBorderWidth(el.borderWidth);
+                      return {
+                        ...el,
+                        borderColor: nextCol,
+                        borderWidth: curBw === 0 ? 4 : curBw,
+                      };
                     });
                   }}
                   className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
@@ -5392,8 +6626,26 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => handleDeleteElement(selectedElement.id)}
-                className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto"
+                onClick={handleCopySelectedElements}
+                className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>ចម្លង</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyFormat}
+                className="px-2.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+              >
+                <Paintbrush className="w-3.5 h-3.5" />
+                <span>ចម្លងទម្រង់</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteSelectedElements()}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>លុប</span>
@@ -5403,10 +6655,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedElementId(null);
+                    setSelectedElementIds([]);
                     setTool('pen');
                   }}
-                  className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
+                  className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap"
                 >
                   <Pen className="w-3.5 h-3.5" />
                   <span>ត្រឡប់ទៅគូសប៊ិក</span>
@@ -5427,11 +6679,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onChange={(e) => {
               const nextFont = e.target.value as KhmerFontId;
               setTextFont(nextFont);
-              if (
-                selectedElement &&
-                (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-              ) {
-                handleChangeElement({ ...selectedElement, fontFamily: nextFont });
+              if (selectedElementIds.length > 0) {
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' || el.type === 'table'
+                    ? { ...el, fontFamily: nextFont }
+                    : el
+                );
               } else if (isWordMode) {
                 wordEditorRef.current?.applyInlineStyle(
                   { fontFamily: nextFont },
@@ -5528,10 +6781,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({
-                      ...selectedElement,
-                      bold: !selectedElement.bold,
-                    });
+                    const nextB = !selectedElement.bold;
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, bold: nextB } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyInlineStyle({ bold: !wordSelection.bold });
                   }
@@ -5559,10 +6812,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({
-                      ...selectedElement,
-                      italic: !selectedElement.italic,
-                    });
+                    const nextI = !selectedElement.italic;
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, italic: nextI } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyInlineStyle({
                       italic: !wordSelection.italic,
@@ -5592,10 +6845,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({
-                      ...selectedElement,
-                      underline: !selectedElement.underline,
-                    });
+                    const nextU = !selectedElement.underline;
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, underline: nextU } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyInlineStyle({
                       underline: !wordSelection.underline,
@@ -5631,7 +6884,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({ ...selectedElement, align: 'left' });
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, align: 'left' } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyBlockFormat({ align: 'left' });
                   }
@@ -5657,7 +6912,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({ ...selectedElement, align: 'center' });
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, align: 'center' } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyBlockFormat({ align: 'center' });
                   }
@@ -5683,7 +6940,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 }
                 onClick={() => {
                   if (selectedElement?.type === 'textbox') {
-                    handleChangeElement({ ...selectedElement, align: 'right' });
+                    handleBatchUpdateSelectedElements((el) =>
+                      el.type === 'textbox' ? { ...el, align: 'right' } : el
+                    );
                   } else {
                     wordEditorRef.current?.applyBlockFormat({ align: 'right' });
                   }
@@ -5795,13 +7054,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           {selectedElement?.type === 'textbox' && (
             <button
               type="button"
-              onClick={() =>
-                handleChangeElement({
-                  ...selectedElement,
-                  boxed: !selectedElement.boxed,
-                })
-              }
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+              onClick={() => {
+                const nextBoxed = !selectedElement.boxed;
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' ? { ...el, boxed: nextBoxed } : el
+                );
+              }}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
                 selectedElement.boxed
                   ? 'bg-white dark:bg-slate-700 border-indigo-400 text-indigo-700 dark:text-indigo-200'
                   : 'bg-slate-100 dark:bg-slate-700 border-transparent text-slate-600 dark:text-slate-300'
@@ -5821,11 +7080,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               onChange={(e) => {
                 const nextColor = e.target.value;
                 setPenColor(nextColor);
-                if (
-                  selectedElement &&
-                  (selectedElement.type === 'textbox' || selectedElement.type === 'table')
-                ) {
-                  handleChangeElement({ ...selectedElement, color: nextColor });
+                if (selectedElementIds.length > 0) {
+                  handleBatchUpdateSelectedElements((el) =>
+                    el.type === 'textbox' || el.type === 'table'
+                      ? { ...el, color: nextColor }
+                      : el
+                  );
                 } else if (isWordMode) {
                   wordEditorRef.current?.applyInlineStyle(
                     { color: nextColor },
@@ -5840,13 +7100,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           {selectedElement?.type === 'table' && (
             <button
               type="button"
-              onClick={() =>
-                handleChangeElement({
-                  ...selectedElement,
-                  headerRow: !selectedElement.headerRow,
-                })
-              }
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition ${
+              onClick={() => {
+                const nextHr = !selectedElement.headerRow;
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'table' ? { ...el, headerRow: nextHr } : el
+                );
+              }}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
                 selectedElement.headerRow
                   ? 'bg-indigo-600 text-white border-indigo-600'
                   : 'bg-white dark:bg-slate-700 border-slate-200 dark:border-slate-600'
@@ -5856,11 +7116,51 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           )}
 
+          {/* Quick Copy / Copy Format / Apply Format inside Ribbon */}
+          {selectedElementIds.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCopySelectedElements}
+              className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>ចម្លង</span>
+            </button>
+          )}
+
+          {(isWordMode || selectedElement) && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleCopyFormat}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 whitespace-nowrap transition ${
+                formatPainterActive
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200'
+              }`}
+            >
+              <Paintbrush className="w-3.5 h-3.5" />
+              <span>ចម្លងទម្រង់</span>
+            </button>
+          )}
+
+          {clipboardState.copiedFormat && formatHasTextStyling(clipboardState.copiedFormat) && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleApplyCopiedFormat}
+              className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>ដាក់ទម្រង់</span>
+            </button>
+          )}
+
           {selectedElement && (
             <button
               type="button"
-              onClick={() => handleDeleteElement(selectedElement.id)}
-              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto"
+              onClick={() => handleDeleteSelectedElements()}
+              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto whitespace-nowrap"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>លុប</span>
@@ -5879,7 +7179,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   }),
                 ])
               }
-              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 whitespace-nowrap"
             >
               <Trash2 className="w-3.5 h-3.5" />
               <span>សម្អាត Word</span>
@@ -5890,10 +7190,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                setSelectedElementId(null);
+                setSelectedElementIds([]);
                 setTool('pen');
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 ml-auto"
+              className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1 ml-auto whitespace-nowrap"
             >
               <Pen className="w-3.5 h-3.5" />
               <span>ត្រឡប់ទៅគូសប៊ិក</span>
@@ -6039,9 +7339,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             paperWidth={paperLogicalSize.width}
             active={tool === 'text'}
             defaults={{ fontFamily: textFont, fontSize: textSize, color: penColor }}
+            formatPainterActive={formatPainterActive && !selectedElement}
+            onPainterApply={() => {
+              if (!clipboardState.copiedFormat) return;
+              const ok = wordEditorRef.current?.applyCopiedFormat(
+                clipboardState.copiedFormat
+              );
+              if (ok) {
+                setFormatPainterActive(false);
+                onNotify('បានដាក់ទម្រង់អក្សរលើ Word!', 'success');
+              } else {
+                onNotify('ទម្រង់រូបភាពមិនអាចដាក់លើអត្ថបទ Word បានទេ', 'warning');
+              }
+            }}
             onChangeBlocks={handleChangeCurrentWordBlocks}
             onSelectionStateChange={setWordSelection}
-            onEditorFocus={() => setSelectedElementId(null)}
+            onEditorFocus={() => setSelectedElementIds([])}
           />
 
           <PaperElementsOverlay
@@ -6049,12 +7362,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             interactive={tool === 'select' || tool === 'text'}
             addTextOnClick={false}
             passthroughBackground={tool === 'text'}
-            selectedId={selectedElementId}
+            selectedIds={selectedElementIds}
+            multiSelectMode={multiSelectMode}
+            formatPainterActive={formatPainterActive}
             paperZoom={paperBaseScale * paperZoom}
-            onSelect={setSelectedElementId}
+            onSelectIds={setSelectedElementIds}
+            onTapElementWithFormatPainter={handleTapElementWithFormatPainter}
             onAddTextBoxAt={handleAddTextBoxAt}
             onChangeElement={handleChangeElement}
+            onChangeElements={handleReplaceSheetElements}
             onDeleteElement={handleDeleteElement}
+            onDeleteSelected={handleDeleteSelectedElements}
+            onCopySelected={handleCopySelectedElements}
+            onCopyFormatSelected={handleCopyFormat}
             onEditImage={(id) => setEditingImageElementId(id)}
           />
 
@@ -6236,6 +7556,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         slides={slideshowSlides}
         initialIndex={slideshowStartIndex}
         loading={slideshowLoading}
+        clipboard={clipboardState}
+        onClipboardChange={setClipboardState}
         onClose={() => setSlideshowOpen(false)}
         onSyncSlideInk={handleSyncSlideInk}
         onSyncSlideWordBlocks={handleSyncSlideWordBlocks}

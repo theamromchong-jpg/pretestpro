@@ -60,6 +60,11 @@ import {
   renameSubjectInQuestions,
   upsertSavedSession,
 } from './utils/examLogic';
+import {
+  loadGeneralLibrary,
+  persistGeneralLibrary,
+  saveDocumentToGeneralLibrary,
+} from './utils/generalWorkspace';
 import { playSoundEffect, type SoundEffect } from './utils/sound';
 import { TopNav } from './components/TopNav';
 import { FloatingTimerWidget } from './components/FloatingTimerWidget';
@@ -564,6 +569,16 @@ export default function App() {
         persistSavedSessions(next);
         return next;
       });
+      if (draft.mode === 'pen_general') {
+        const currentLib = loadGeneralLibrary();
+        const { nextState: nextLib } = saveDocumentToGeneralLibrary(currentLib, {
+          docId: draft.generalDocId,
+          folderId: draft.folderId,
+          title: draft.generalTitle,
+          session: draft,
+        });
+        persistGeneralLibrary(nextLib);
+      }
     },
     []
   );

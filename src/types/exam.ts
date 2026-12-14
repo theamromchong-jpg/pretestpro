@@ -276,9 +276,36 @@ export interface SavedMcqSession {
   savedAtMs: number;
 }
 
+export interface GeneralWorkFolder {
+  id: string;
+  name: string;
+  color: 'indigo' | 'emerald' | 'amber' | 'rose' | 'sky';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface GeneralWorkDocument {
+  id: string;
+  folderId: string;
+  title: string;
+  presetId?: 'notes' | 'presentation' | 'sketch';
+  session: SavedPenSession;
+  sectionCount: number;
+  pageCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface GeneralWorkLibraryState {
+  folders: GeneralWorkFolder[];
+  documents: GeneralWorkDocument[];
+}
+
 export interface SavedPenSession {
   mode: 'pen' | 'pen_general';
   workspaceMode?: PenWorkspaceMode;
+  folderId?: string;
+  generalDocId?: string;
   questionIds: string[];
   generalDocuments?: Question[];
   generalTitle?: string;
