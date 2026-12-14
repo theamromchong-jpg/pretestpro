@@ -3,13 +3,23 @@ import assert from 'node:assert/strict';
 import {
   KHMER_FONT_OPTIONS,
   clampFontSize,
+  clampImageBorderRadius,
+  clampImageBorderWidth,
+  clampImageRotation,
+  computeCroppedImageDimensions,
   computeScaledTextBoxDimensions,
   createImageElement,
   createTableElement,
   createTextBoxElement,
+  getCroppedImageInnerCssStyle,
   getKhmerFontCss,
+  hasActiveImageCrop,
   makePageElementsKey,
+  normalizeImageCrop,
   resizeTableGrid,
+  resolveEffectiveImageRadius,
+  rotateImageAngle,
+  sanitizeImageBorderStyle,
   shiftPageElementsOnDelete,
   updateTableCellText,
   wrapCanvasTextLines,
@@ -83,6 +93,57 @@ test('createTextBoxElement & createImageElement apply safe dimensions and aspect
   assert.equal(img.width, 300);
   assert.equal(img.height, 150);
   assert.equal(img.aspectRatio, 2);
+  assert.equal(img.naturalWidth, 800);
+  assert.equal(img.naturalHeight, 400);
+});
+
+test('image crop, rotation, corner radius, and border utilities clamp and compute CSS accurately', () => {
+  const baseImg = createImageElement({
+    x: 40,
+    y: 50,
+    src: 'data:image/png;base64,abc',
+    naturalWidth: 1000,
+    naturalHeight: 800,
+    maxInitialWidth: 300,
+  });
+  assert.equal(baseImg.width, 300);
+  assert.equal(baseImg.height, 240);
+
+  // Normalize out-of-bounds crops safely
+  const clampedCrop = normalizeImageCrop({ x: -0.2, y: 0.95, width: 2, height: 0.01 });
+  assert.equal(clampedCrop.x, 0);
+  assert.ok(clampedCrop.y <= 0.92);
+  assert.equal(clampedCrop.width, 1);
+  assert.ok(clampedCrop.height >= 0.08);
+  assert.equal(hasActiveImageCrop(normalizeImageCrop(null)), false);
+  assert.equal(hasActiveImageCrop({ x: 0.1, y: 0, width: 0.7, height: 1 }), true);
+
+  // Cropping 70% width (cutting off right margin) preserves height & scales width proportionally
+  const cropped = computeCroppedImageDimensions({
+    el: baseImg,
+    nextCrop: { x: 0, y: 0, width: 0.7, height: 1 },
+  });
+  assert.equal(cropped.width, 210);
+  assert.equal(cropped.height, 240);
+  assert.ok(Math.abs(cropped.aspectRatio - (700 / 800)) < 0.001);
+
+  // Inner CSS positioning aligns clipped area exact to crop fraction
+  const css = getCroppedImageInnerCssStyle({ x: 0.2, y: 0.25, width: 0.5, height: 0.5 });
+  assert.equal(css.width, '200.0000%');
+  assert.equal(css.height, '200.0000%');
+  assert.equal(css.transform, 'translate3d(-20.0000%, -25.0000%, 0)');
+
+  // Rotation wrapping & border/radius clamping
+  assert.equal(rotateImageAngle(90, 90), 180);
+  assert.equal(rotateImageAngle(180, 90), -90);
+  assert.equal(rotateImageAngle(-90, -90), -180);
+  assert.equal(clampImageRotation(450), 90);
+  assert.equal(clampImageBorderRadius(250), 160);
+  assert.equal(clampImageBorderRadius(-5), 0);
+  assert.equal(clampImageBorderWidth(30), 20);
+  assert.equal(sanitizeImageBorderStyle('double'), 'double');
+  assert.equal(sanitizeImageBorderStyle('unknown'), 'solid');
+  assert.equal(resolveEffectiveImageRadius({ width: 100, height: 80, borderRadius: 120 }), 40);
 });
 
 test('createTableElement, updateTableCellText, and resizeTableGrid preserve existing cells', () => {

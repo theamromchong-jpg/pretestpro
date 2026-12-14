@@ -103,6 +103,15 @@ export interface PaperTableElement {
   headerRow: boolean;
 }
 
+export interface ImageCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type ImageBorderStyle = 'solid' | 'dashed' | 'double';
+
 export interface PaperImageElement {
   id: string;
   type: 'image';
@@ -112,6 +121,14 @@ export interface PaperImageElement {
   height: number;
   src: string;
   aspectRatio: number;
+  naturalWidth?: number;
+  naturalHeight?: number;
+  crop?: ImageCropRect;
+  rotation?: number;
+  borderRadius?: number;
+  borderWidth?: number;
+  borderColor?: string;
+  borderStyle?: ImageBorderStyle;
 }
 
 export type PaperElement =

@@ -17,12 +17,23 @@ import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import type {
   PaperElement,
+  PaperImageElement,
   PaperStyle,
   PenWorkspaceMode,
   Question,
   WordParagraphBlock,
 } from '../types/exam';
-import { getKhmerFontCss, wrapCanvasTextLines } from './paperElements';
+import {
+  clampImageBorderRadius,
+  clampImageBorderWidth,
+  clampImageRotation,
+  getKhmerFontCss,
+  hasActiveImageCrop,
+  normalizeImageCrop,
+  resolveEffectiveImageRadius,
+  sanitizeImageBorderStyle,
+  wrapCanvasTextLines,
+} from './paperElements';
 import { formatPenSheetHeaderLabel } from './generalWorkspace';
 import {
   buildDocxParagraphsFromWordBlocks,
@@ -328,6 +339,183 @@ async function loadDataUrlImage(dataUrl: string): Promise<HTMLImageElement | nul
   });
 }
 
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  rawRadius: number
+): void {
+  const r = Math.max(0, Math.min(rawRadius, w / 2, h / 2));
+  if (r <= 0.1) {
+    ctx.rect(x, y, w, h);
+    return;
+  }
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawStyledImageOnCtx(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  el: PaperImageElement,
+  drawX: number,
+  drawY: number
+): void {
+  const rotation = clampImageRotation(el.rotation);
+  const crop = normalizeImageCrop(el.crop);
+  const bw = clampImageBorderWidth(el.borderWidth);
+  const bStyle = sanitizeImageBorderStyle(el.borderStyle);
+  const bColor = el.borderColor || '#0f172a';
+  const radius = resolveEffectiveImageRadius(el);
+
+  ctx.save();
+  if (rotation !== 0) {
+    const cx = drawX + el.width / 2;
+    const cy = drawY + el.height / 2;
+    ctx.translate(cx, cy);
+    ctx.rotate((rotation * Math.PI) / 180);
+    ctx.translate(-cx, -cy);
+  }
+
+  const inset = Math.min(bw, Math.min(el.width, el.height) / 3);
+  const innerX = drawX + inset;
+  const innerY = drawY + inset;
+  const innerW = Math.max(1, el.width - inset * 2);
+  const innerH = Math.max(1, el.height - inset * 2);
+  const innerRadius = Math.max(0, radius - inset);
+
+  ctx.save();
+  ctx.beginPath();
+  drawRoundedRectPath(ctx, innerX, innerY, innerW, innerH, innerRadius);
+  ctx.clip();
+
+  const natW = img.naturalWidth || img.width || 1;
+  const natH = img.naturalHeight || img.height || 1;
+  const sx = crop.x * natW;
+  const sy = crop.y * natH;
+  const sw = Math.max(1, crop.width * natW);
+  const sh = Math.max(1, crop.height * natH);
+  ctx.drawImage(img, sx, sy, sw, sh, innerX, innerY, innerW, innerH);
+  ctx.restore();
+
+  if (bw > 0) {
+    if (bStyle === 'double' && bw >= 3) {
+      const third = bw / 3;
+      ctx.strokeStyle = bColor;
+      ctx.lineWidth = third;
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      drawRoundedRectPath(
+        ctx,
+        drawX + third / 2,
+        drawY + third / 2,
+        Math.max(1, el.width - third),
+        Math.max(1, el.height - third),
+        Math.max(0, radius - third / 2)
+      );
+      ctx.stroke();
+
+      const innerOffset = bw - third / 2;
+      ctx.beginPath();
+      drawRoundedRectPath(
+        ctx,
+        drawX + innerOffset,
+        drawY + innerOffset,
+        Math.max(1, el.width - innerOffset * 2),
+        Math.max(1, el.height - innerOffset * 2),
+        Math.max(0, radius - innerOffset)
+      );
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = bColor;
+      ctx.lineWidth = bw;
+      if (bStyle === 'dashed') {
+        ctx.setLineDash([Math.max(4, bw * 2.2), Math.max(3, bw * 1.4)]);
+      } else {
+        ctx.setLineDash([]);
+      }
+      ctx.beginPath();
+      drawRoundedRectPath(
+        ctx,
+        drawX + bw / 2,
+        drawY + bw / 2,
+        Math.max(1, el.width - bw),
+        Math.max(1, el.height - bw),
+        Math.max(0, radius - bw / 2)
+      );
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+async function rasterizeStyledImageForDocx(
+  el: PaperImageElement
+): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  const needsTransform =
+    hasActiveImageCrop(el.crop) ||
+    clampImageRotation(el.rotation) !== 0 ||
+    clampImageBorderWidth(el.borderWidth) > 0 ||
+    clampImageBorderRadius(el.borderRadius) > 0;
+
+  if (!needsTransform || typeof document === 'undefined') {
+    return {
+      bytes: base64ToUint8Array(el.src),
+      width: el.width,
+      height: el.height,
+    };
+  }
+
+  const img = await loadDataUrlImage(el.src);
+  if (!img) {
+    return {
+      bytes: base64ToUint8Array(el.src),
+      width: el.width,
+      height: el.height,
+    };
+  }
+
+  const rotRad = (clampImageRotation(el.rotation) * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(rotRad));
+  const sin = Math.abs(Math.sin(rotRad));
+  const boundW = Math.max(1, Math.ceil(el.width * cos + el.height * sin));
+  const boundH = Math.max(1, Math.ceil(el.width * sin + el.height * cos));
+
+  const scale = 2;
+  const off = document.createElement('canvas');
+  off.width = boundW * scale;
+  off.height = boundH * scale;
+  const oCtx = off.getContext('2d');
+  if (!oCtx) {
+    return {
+      bytes: base64ToUint8Array(el.src),
+      width: el.width,
+      height: el.height,
+    };
+  }
+
+  oCtx.scale(scale, scale);
+  const drawX = (boundW - el.width) / 2;
+  const drawY = (boundH - el.height) / 2;
+  drawStyledImageOnCtx(oCtx, img, el, drawX, drawY);
+  const dataUrl = off.toDataURL('image/png');
+  return {
+    bytes: base64ToUint8Array(dataUrl),
+    width: boundW,
+    height: boundH,
+  };
+}
+
 async function drawPaperElementsOnCtx(
   ctx: CanvasRenderingContext2D,
   elements: PaperElement[]
@@ -336,9 +524,7 @@ async function drawPaperElementsOnCtx(
     if (el.type === 'image') {
       const img = await loadDataUrlImage(el.src);
       if (img) {
-        ctx.save();
-        ctx.drawImage(img, el.x, el.y, el.width, el.height);
-        ctx.restore();
+        drawStyledImageOnCtx(ctx, img, el, el.x, el.y);
       }
       continue;
     }
@@ -591,10 +777,13 @@ function triggerBlobDownload(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-function buildEditableDocxChildren(sheets: RenderedPenSheet[]): (Paragraph | Table)[] {
+async function buildEditableDocxChildren(
+  sheets: RenderedPenSheet[]
+): Promise<(Paragraph | Table)[]> {
   const children: (Paragraph | Table)[] = [];
 
-  sheets.forEach((sheet, idx) => {
+  for (let idx = 0; idx < sheets.length; idx += 1) {
+    const sheet = sheets[idx];
     if (idx > 0) {
       children.push(new Paragraph({ children: [new PageBreak()] }));
     }
@@ -690,15 +879,15 @@ function buildEditableDocxChildren(sheets: RenderedPenSheet[]): (Paragraph | Tab
           );
           children.push(new Paragraph({ children: [] }));
         } else if (el.type === 'image') {
-          const imgBytes = base64ToUint8Array(el.src);
-          const box = computeContainedImageRect(el.width, el.height, 480, 420);
+          const raster = await rasterizeStyledImageForDocx(el);
+          const box = computeContainedImageRect(raster.width, raster.height, 480, 420);
           children.push(
             new Paragraph({
               spacing: { before: 120, after: 120 },
               children: [
                 new ImageRun({
                   type: 'png',
-                  data: imgBytes,
+                  data: raster.bytes,
                   transformation: {
                     width: Math.round(box.width),
                     height: Math.round(box.height),
@@ -710,7 +899,7 @@ function buildEditableDocxChildren(sheets: RenderedPenSheet[]): (Paragraph | Tab
         }
       }
     }
-  });
+  }
 
   return children;
 }
@@ -788,7 +977,7 @@ export async function exportRenderedSheets(params: {
 
     let children: (Paragraph | Table)[] = [];
     if (docxMode === 'editable') {
-      children = buildEditableDocxChildren(sheets);
+      children = await buildEditableDocxChildren(sheets);
     } else {
       sheets.forEach((sheet, idx) => {
         const box = computeContainedImageRect(sheet.width, sheet.height, maxBoxW, maxBoxH);

@@ -251,3 +251,60 @@ test('parsePaperWorkspaceFile rejects invalid JSON or wrong file formats', () =>
   );
   assert.ok(buildPaperFileFilename('all', 123).endsWith('.smartpaper.html'));
 });
+
+test('serializePaperWorkspaceHtmlFile preserves cropped, rotated, rounded, and bordered image attributes', () => {
+  const html = serializePaperWorkspaceHtmlFile({
+    paperStyle: 'paper-lined',
+    paperSize: 'a4-portrait',
+    activeQuestionIndex: 0,
+    activePageIndex: 0,
+    sheets: [
+      {
+        questionId: 'q_essay_1',
+        questionIndex: 0,
+        pageIndex: 0,
+        subject: 'គណិតវិទ្យា',
+        questionText: 'តេស្តរូបភាព',
+        elements: [
+          {
+            id: 'img_styled_1',
+            type: 'image',
+            x: 60,
+            y: 80,
+            width: 240,
+            height: 180,
+            src: 'data:image/png;base64,AAAA',
+            aspectRatio: 4 / 3,
+            naturalWidth: 800,
+            naturalHeight: 600,
+            crop: { x: 0.1, y: 0.1, width: 0.75, height: 0.8 },
+            rotation: -90,
+            borderRadius: 24,
+            borderWidth: 6,
+            borderColor: '#2563eb',
+            borderStyle: 'dashed',
+          },
+        ],
+        wordBlocks: [],
+      },
+    ],
+  });
+
+  assert.ok(html.includes('rotate(-90deg)'));
+  assert.ok(html.includes('border:6px dashed #2563eb'));
+  assert.ok(html.includes('border-radius:24px'));
+
+  const reparsed = parsePaperWorkspaceFile(html);
+  const el = reparsed.sheets[0].elements[0];
+  assert.equal(el.type, 'image');
+  if (el.type === 'image') {
+    assert.deepEqual(el.crop, { x: 0.1, y: 0.1, width: 0.75, height: 0.8 });
+    assert.equal(el.rotation, -90);
+    assert.equal(el.borderRadius, 24);
+    assert.equal(el.borderWidth, 6);
+    assert.equal(el.borderColor, '#2563eb');
+    assert.equal(el.borderStyle, 'dashed');
+    assert.equal(el.naturalWidth, 800);
+    assert.equal(el.naturalHeight, 600);
+  }
+});

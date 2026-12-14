@@ -7,7 +7,19 @@ import type {
   Question,
   WordParagraphBlock,
 } from '../types/exam';
-import { clampFontSize, getKhmerFontCss, makePageElementsKey } from './paperElements';
+import {
+  clampFontSize,
+  clampImageBorderRadius,
+  clampImageBorderWidth,
+  clampImageRotation,
+  getCroppedImageInnerCssStyle,
+  getKhmerFontCss,
+  hasActiveImageCrop,
+  makePageElementsKey,
+  normalizeImageCrop,
+  resolveEffectiveImageRadius,
+  sanitizeImageBorderStyle,
+} from './paperElements';
 import {
   DEFAULT_WORD_LINE_HEIGHT,
   getPaperGridMetrics,
@@ -177,6 +189,41 @@ function sanitizePaperElement(raw: unknown): PaperElement | null {
       typeof el.height === 'number' && Number.isFinite(el.height)
         ? Math.max(40, el.height)
         : 180;
+    const natW =
+      typeof el.naturalWidth === 'number' &&
+      Number.isFinite(el.naturalWidth) &&
+      el.naturalWidth > 0
+        ? Math.round(el.naturalWidth)
+        : undefined;
+    const natH =
+      typeof el.naturalHeight === 'number' &&
+      Number.isFinite(el.naturalHeight) &&
+      el.naturalHeight > 0
+        ? Math.round(el.naturalHeight)
+        : undefined;
+    const rawCrop =
+      el.crop && typeof el.crop === 'object'
+        ? normalizeImageCrop(el.crop as Record<string, number>)
+        : undefined;
+    const rotation =
+      typeof el.rotation === 'number' ? clampImageRotation(el.rotation) : 0;
+    const borderRadius =
+      typeof el.borderRadius === 'number'
+        ? clampImageBorderRadius(el.borderRadius)
+        : undefined;
+    const borderWidth =
+      typeof el.borderWidth === 'number'
+        ? clampImageBorderWidth(el.borderWidth)
+        : undefined;
+    const borderColor =
+      typeof el.borderColor === 'string' && el.borderColor.trim()
+        ? sanitizeCssColor(el.borderColor, '#0f172a')
+        : undefined;
+    const borderStyle =
+      typeof el.borderStyle === 'string'
+        ? sanitizeImageBorderStyle(el.borderStyle)
+        : undefined;
+
     return {
       id,
       type: 'image',
@@ -191,6 +238,13 @@ function sanitizePaperElement(raw: unknown): PaperElement | null {
         el.aspectRatio > 0
           ? el.aspectRatio
           : width / height,
+      ...(natW && natH ? { naturalWidth: natW, naturalHeight: natH } : {}),
+      ...(rawCrop && hasActiveImageCrop(rawCrop) ? { crop: rawCrop } : {}),
+      ...(rotation !== 0 ? { rotation } : {}),
+      ...(borderRadius !== undefined ? { borderRadius } : {}),
+      ...(borderWidth !== undefined && borderWidth > 0 ? { borderWidth } : {}),
+      ...(borderColor ? { borderColor } : {}),
+      ...(borderStyle && borderWidth && borderWidth > 0 ? { borderStyle } : {}),
     };
   }
 
@@ -413,7 +467,15 @@ function renderHtmlElementsLayer(elements: PaperElement[]): string {
       }
 
       if (el.type === 'image' && isSafeImageSrc(el.src)) {
-        return `<img class="el-image" src="${escapeHtml(el.src)}" alt="" style="left:${Math.round(el.x)}px;top:${Math.round(el.y)}px;width:${Math.round(el.width)}px;height:${Math.round(el.height)}px;" />`;
+        const rotation = clampImageRotation(el.rotation);
+        const radius = resolveEffectiveImageRadius(el);
+        const bw = clampImageBorderWidth(el.borderWidth);
+        const bStyle = sanitizeImageBorderStyle(el.borderStyle);
+        const bColor = sanitizeCssColor(el.borderColor, '#0f172a');
+        const cropCss = getCroppedImageInnerCssStyle(el.crop);
+        const rotCss = rotation !== 0 ? `transform:rotate(${rotation}deg);transform-origin:center center;` : '';
+        const borderCss = bw > 0 ? `border:${bw}px ${bStyle} ${bColor};` : '';
+        return `<div class="el-image" style="left:${Math.round(el.x)}px;top:${Math.round(el.y)}px;width:${Math.round(el.width)}px;height:${Math.round(el.height)}px;${rotCss}"><div style="position:relative;width:100%;height:100%;overflow:hidden;box-sizing:border-box;border-radius:${Math.round(radius)}px;${borderCss}"><img src="${escapeHtml(el.src)}" alt="" style="position:absolute;left:0;top:0;max-width:none;max-height:none;width:${cropCss.width};height:${cropCss.height};transform:${cropCss.transform};" /></div></div>`;
       }
 
       return '';
@@ -699,7 +761,6 @@ export function serializePaperWorkspaceHtmlFile(params: {
     .el-image {
       position: absolute;
       z-index: 18;
-      object-fit: contain;
     }
     .ink-layer {
       position: absolute;

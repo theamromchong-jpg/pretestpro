@@ -1,9 +1,15 @@
 import React, { useEffect, useRef } from 'react';
-import { GripVertical, Minus, Plus, Trash2 } from 'lucide-react';
+import { Crop, GripVertical, Minus, Plus, RotateCw, Trash2 } from 'lucide-react';
 import type { PaperElement, PaperTableElement } from '../types/exam';
 import {
+  clampImageBorderWidth,
+  clampImageRotation,
+  getCroppedImageInnerCssStyle,
   getKhmerFontCss,
   resizeTableGrid,
+  resolveEffectiveImageRadius,
+  rotateImageAngle,
+  sanitizeImageBorderStyle,
   updateTableCellText,
 } from '../utils/paperElements';
 
@@ -18,6 +24,7 @@ interface PaperElementsOverlayProps {
   onAddTextBoxAt: (x: number, y: number) => void;
   onChangeElement: (updated: PaperElement) => void;
   onDeleteElement: (id: string) => void;
+  onEditImage?: (id: string) => void;
 }
 
 export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
@@ -31,6 +38,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
   onAddTextBoxAt,
   onChangeElement,
   onDeleteElement,
+  onEditImage,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{
@@ -123,8 +131,11 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
     const nextW = Math.max(120, Math.round(resizeRef.current.origW + dx));
 
     if (el.type === 'image') {
-      const nextH = Math.max(60, Math.round(nextW / (el.aspectRatio || 1)));
-      onChangeElement({ ...el, width: nextW, height: nextH });
+      const rotRad = (clampImageRotation(el.rotation) * Math.PI) / 180;
+      const localDx = rotRad !== 0 ? dx * Math.cos(rotRad) + dy * Math.sin(rotRad) : dx;
+      const nextImgW = Math.max(80, Math.round(resizeRef.current.origW + localDx));
+      const nextImgH = Math.max(50, Math.round(nextImgW / (el.aspectRatio || 1)));
+      onChangeElement({ ...el, width: nextImgW, height: nextImgH });
     } else if (el.type === 'textbox') {
       const nextH = Math.max(44, Math.round(resizeRef.current.origH + dy));
       onChangeElement({ ...el, width: nextW, height: nextH });
@@ -162,9 +173,17 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
         const isSelected = interactive && selectedId === el.id;
 
         if (el.type === 'image') {
+          const rotation = clampImageRotation(el.rotation);
+          const radius = resolveEffectiveImageRadius(el);
+          const bw = clampImageBorderWidth(el.borderWidth);
+          const bStyle = sanitizeImageBorderStyle(el.borderStyle);
+          const bColor = el.borderColor || '#0f172a';
+          const cropCss = getCroppedImageInnerCssStyle(el.crop);
+
           return (
             <div
               key={el.id}
+              data-testid={`paper-image-el-${el.id}`}
               onPointerDown={(e) => {
                 if (!interactive) return;
                 e.stopPropagation();
@@ -175,38 +194,83 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                 top: el.y,
                 width: el.width,
                 height: el.height,
+                transform: rotation ? `rotate(${rotation}deg)` : undefined,
+                transformOrigin: 'center center',
               }}
               className={`absolute group select-none ${
-                interactive ? 'pointer-events-auto' : 'pointer-events-none'
+                interactive ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'
               } ${
                 isSelected
-                  ? 'ring-2 ring-purple-600 shadow-lg rounded-lg'
+                  ? 'ring-2 ring-purple-600 shadow-lg'
                   : interactive
-                    ? 'hover:ring-2 hover:ring-purple-400/70 rounded-lg'
+                    ? 'hover:ring-2 hover:ring-purple-400/70'
                     : ''
               }`}
             >
-              <img
-                src={el.src}
-                alt="រូបភាពលើក្រដាស"
-                draggable={false}
-                className="w-full h-full object-contain rounded-lg pointer-events-none"
-              />
+              <div
+                style={{
+                  borderRadius: `${radius}px`,
+                  borderWidth: bw > 0 ? `${bw}px` : 0,
+                  borderStyle: bw > 0 ? bStyle : 'none',
+                  borderColor: bw > 0 ? bColor : 'transparent',
+                }}
+                className="relative w-full h-full overflow-hidden box-border pointer-events-none"
+              >
+                <img
+                  src={el.src}
+                  alt="រូបភាពលើក្រដាស"
+                  draggable={false}
+                  style={cropCss}
+                  className="pointer-events-none select-none"
+                />
+              </div>
 
               {isSelected && (
                 <>
-                  <div className="absolute -top-8 left-0 flex items-center gap-1 bg-slate-900/90 text-white px-2 py-1 rounded-lg shadow text-[11px] font-bold">
+                  <div className="absolute -top-10 left-0 flex items-center gap-1 bg-slate-900/95 text-white px-2 py-1 rounded-xl shadow-lg text-[11px] font-bold whitespace-nowrap z-20">
                     <button
                       type="button"
                       aria-label="រំកិលរូបភាព"
+                      style={{ touchAction: 'none' }}
                       onPointerDown={(e) => startDrag(el, e)}
                       onPointerMove={(e) => moveDrag(el, e)}
                       onPointerUp={endDrag}
                       onPointerCancel={endDrag}
-                      className="cursor-grab active:cursor-grabbing flex items-center gap-1"
+                      className="min-h-[28px] px-1 cursor-grab active:cursor-grabbing flex items-center gap-1"
                     >
                       <GripVertical className="w-3.5 h-3.5" />
                       <span>រំកិល</span>
+                    </button>
+                    {onEditImage && (
+                      <button
+                        type="button"
+                        data-testid={`open-image-editor-${el.id}`}
+                        aria-label="កាត់តម្រឹម និងស៊ុមរូបភាព"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onEditImage(el.id);
+                        }}
+                        className="min-h-[28px] px-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1 transition"
+                      >
+                        <Crop className="w-3 h-3" />
+                        <span>កាត់/ស៊ុម</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="បង្វិល +90°"
+                      title="បង្វិល +90°"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onChangeElement({
+                          ...el,
+                          rotation: rotateImageAngle(el.rotation, 90),
+                        });
+                      }}
+                      className="min-h-[28px] px-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center gap-0.5 transition"
+                    >
+                      <RotateCw className="w-3 h-3" />
+                      <span>90°</span>
                     </button>
                     <button
                       type="button"
@@ -215,7 +279,7 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                         e.stopPropagation();
                         onDeleteElement(el.id);
                       }}
-                      className="ml-1 text-rose-400 hover:text-rose-300"
+                      className="min-h-[28px] px-1 text-rose-400 hover:text-rose-300"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -224,11 +288,12 @@ export const PaperElementsOverlay: React.FC<PaperElementsOverlayProps> = ({
                   <button
                     type="button"
                     aria-label="ពង្រីក ឬបង្រួមរូបភាព"
+                    style={{ touchAction: 'none' }}
                     onPointerDown={(e) => startResize(el, e)}
                     onPointerMove={(e) => moveResize(el, e)}
                     onPointerUp={endResize}
                     onPointerCancel={endResize}
-                    className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full bg-purple-600 border-2 border-white shadow cursor-nwse-resize"
+                    className="absolute -bottom-2.5 -right-2.5 w-5 h-5 rounded-full bg-purple-600 border-2 border-white shadow cursor-nwse-resize z-20"
                   />
                 </>
               )}

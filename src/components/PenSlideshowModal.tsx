@@ -4,11 +4,13 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Crop,
   Edit3,
   Eraser,
   Eye,
   EyeOff,
   Highlighter,
+  ImagePlus,
   LayoutGrid,
   Maximize2,
   Minimize2,
@@ -19,12 +21,14 @@ import {
   Plus,
   Presentation,
   RotateCcw,
+  RotateCw,
   Sparkles,
   Trash2,
   Type,
   X,
 } from 'lucide-react';
 import type {
+  ImageBorderStyle,
   PaperElement,
   PaperTextBoxElement,
   SlideshowTransition,
@@ -50,7 +54,18 @@ import {
   formatPenSheetHeaderLabel,
   formatSlideshowItemBadge,
 } from '../utils/generalWorkspace';
-import { clampFontSize, createTextBoxElement, getKhmerFontCss } from '../utils/paperElements';
+import {
+  IMAGE_BORDER_COLOR_PRESETS,
+  clampFontSize,
+  clampImageBorderRadius,
+  clampImageBorderWidth,
+  clampImageRotation,
+  createImageElement,
+  createTextBoxElement,
+  getKhmerFontCss,
+  rotateImageAngle,
+  sanitizeImageBorderStyle,
+} from '../utils/paperElements';
 import {
   createEmptyWordBlock,
   getPaperGridMetrics,
@@ -59,6 +74,7 @@ import {
 } from '../utils/wordDocument';
 import { PaperWordEditor, type PaperWordEditorHandle } from './PaperWordEditor';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
+import { ImageEditorModal } from './ImageEditorModal';
 
 const SLIDE_HEADER_HEIGHT = 72;
 const MAX_INK_UNDO_STEPS = 12;
@@ -322,6 +338,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const [wordFontSize, setWordFontSize] = useState<number>(18);
   const [wordColor, setWordColor] = useState<string>('#0f172a');
   const [selectedElId, setSelectedElId] = useState<string | null>(null);
+  const [editingSlideImageId, setEditingSlideImageId] = useState<string | null>(null);
 
   // Inline slide question-title editing
   const [editingHeaderQId, setEditingHeaderQId] = useState<string | null>(null);
@@ -350,6 +367,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const inkCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wordEditorRef = useRef<PaperWordEditorHandle | null>(null);
   const pointerOverlayRef = useRef<HTMLDivElement | null>(null);
+  const slideImageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Fast in-memory ImageData undo stack (0ms undo, no PNG re-encoding per stroke)
   const undoStacksRef = useRef<Record<string, ImageData[]>>({});
@@ -449,6 +467,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     setHideChrome(false);
     setPresentTool('pointer');
     setSelectedElId(null);
+    setEditingSlideImageId(null);
     setEditingHeaderQId(null);
     pointerCoordsRef.current = null;
     setPointerVisible(false);
@@ -486,6 +505,19 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     if (!activeSlide) return [];
     return elementsMap[activeSlide.meta.key] ?? activeSlide.elements;
   }, [activeSlide, elementsMap]);
+
+  const selectedSlideElement = useMemo(
+    () => activeElements.find((el) => el.id === selectedElId) || null,
+    [activeElements, selectedElId]
+  );
+
+  const editingSlideImageElement = useMemo(() => {
+    if (!editingSlideImageId) return null;
+    const found = activeElements.find(
+      (el) => el.id === editingSlideImageId && el.type === 'image'
+    );
+    return found && found.type === 'image' ? found : null;
+  }, [activeElements, editingSlideImageId]);
 
   const activeQuestionText = activeSlide
     ? (questionTextMap[activeSlide.meta.questionId] ?? activeSlide.meta.questionText)
@@ -597,6 +629,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       if (slides.length <= 1) return;
       flushPendingInkSync();
       setSelectedElId(null);
+      setEditingSlideImageId(null);
       setEditingHeaderQId(null);
       setDirection(delta >= 0 ? 'next' : 'prev');
       setSlideIdx((prev) => stepSlideIndex(prev, delta, slides.length, true));
@@ -610,6 +643,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     if (targetIdx === slideIdx) return;
     flushPendingInkSync();
     setSelectedElId(null);
+    setEditingSlideImageId(null);
     setEditingHeaderQId(null);
     setDirection(targetIdx > slideIdx ? 'next' : 'prev');
     setSlideIdx(targetIdx);
@@ -689,6 +723,13 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (editingSlideImageId) {
+        if (e.key === 'Escape') {
+          setEditingSlideImageId(null);
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
         if (editingHeaderQId) {
           setEditingHeaderQId(null);
@@ -723,7 +764,15 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, viewMode, editingHeaderQId, goStep, handleCloseModal, handleToggleFullscreen]);
+  }, [
+    open,
+    viewMode,
+    editingSlideImageId,
+    editingHeaderQId,
+    goStep,
+    handleCloseModal,
+    handleToggleFullscreen,
+  ]);
 
   // Capture synchronous ImageData snapshot before modifying ink
   const pushUndoSnapshot = useCallback((slideKey: string) => {
@@ -832,6 +881,54 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     setSelectedElId(nextBox.id);
     setPresentTool('text');
     onSyncSlideElements?.(activeSlide.meta.questionId, activeSlide.meta.pageIndex, nextList);
+  };
+
+  const handleInsertSlideImageFile = (file: File) => {
+    if (!activeSlide) return;
+    const targetKey = activeSlide.meta.key;
+    const targetQId = activeSlide.meta.questionId;
+    const targetPageIdx = activeSlide.meta.pageIndex;
+    const targetLogicalW = activeSlide.logicalWidth;
+    const targetLogicalH = activeSlide.logicalHeight;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const src = typeof reader.result === 'string' ? reader.result : '';
+      if (!src) return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1600;
+        let finalSrc = src;
+        if (img.naturalWidth > maxDim || img.naturalHeight > maxDim) {
+          const ratio = Math.min(maxDim / img.naturalWidth, maxDim / img.naturalHeight);
+          const tmp = document.createElement('canvas');
+          tmp.width = Math.round(img.naturalWidth * ratio);
+          tmp.height = Math.round(img.naturalHeight * ratio);
+          const tCtx = tmp.getContext('2d');
+          if (tCtx) {
+            tCtx.drawImage(img, 0, 0, tmp.width, tmp.height);
+            finalSrc = tmp.toDataURL('image/png');
+          }
+        }
+        const currentList = elementsMap[targetKey] ?? activeSlide.elements;
+        const offset = (currentList.length % 4) * 20;
+        const imgEl = createImageElement({
+          x: Math.round(targetLogicalW * 0.2) + offset,
+          y: Math.round(targetLogicalH * 0.16) + offset,
+          src: finalSrc,
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          maxInitialWidth: Math.min(340, Math.round(targetLogicalW * 0.45)),
+        });
+        const nextList = [...currentList, imgEl];
+        setElementsMap((prev) => ({ ...prev, [targetKey]: nextList }));
+        setSelectedElId(imgEl.id);
+        setPresentTool('text');
+        onSyncSlideElements?.(targetQId, targetPageIdx, nextList);
+      };
+      img.src = src;
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSaveHeaderQuestionText = () => {
@@ -1714,6 +1811,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                         color: wordColor,
                       }}
                       onChangeBlocks={handleWordBlocksChange}
+                      onEditorFocus={() => setSelectedElId(null)}
                     />
 
                     <PaperElementsOverlay
@@ -1727,6 +1825,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       onAddTextBoxAt={() => undefined}
                       onChangeElement={handleElementsChange}
                       onDeleteElement={handleDeleteSlideElement}
+                      onEditImage={(id) => setEditingSlideImageId(id)}
                     />
 
                     <canvas
@@ -1938,83 +2037,243 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
 
                 {presentTool === 'text' && (
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        const next = clampFontSize(wordFontSize - 2);
-                        setWordFontSize(next);
-                        wordEditorRef.current?.applyInlineStyle({ fontSize: next });
+                    <input
+                      ref={slideImageInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) handleInsertSlideImageFile(file);
+                        e.target.value = '';
                       }}
-                      className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
-                    >
-                      A-
-                    </button>
-                    <span className="text-xs font-bold tabular-nums px-0.5 shrink-0">
-                      {wordFontSize}px
-                    </span>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        const next = clampFontSize(wordFontSize + 2);
-                        setWordFontSize(next);
-                        wordEditorRef.current?.applyInlineStyle({ fontSize: next });
-                      }}
-                      className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
-                    >
-                      A+
-                    </button>
-                    <button
-                      type="button"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => wordEditorRef.current?.applyInlineStyle({ bold: true })}
-                      aria-label="អក្សរដិត"
-                      className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 shrink-0"
-                    >
-                      <Bold className="w-3.5 h-3.5" />
-                    </button>
-                    {PEN_COLORS.slice(0, 4).map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => {
-                          setWordColor(c);
-                          wordEditorRef.current?.applyInlineStyle({ color: c });
-                        }}
-                        aria-label={`ពណ៌អក្សរ ${c}`}
-                        style={{ backgroundColor: c }}
-                        className={`w-5 h-5 rounded-full border-2 shrink-0 ${
-                          wordColor === c ? 'border-white scale-110' : 'border-slate-500'
-                        }`}
-                      />
-                    ))}
-                    <button
-                      type="button"
-                      onClick={handleAddSlideTextBox}
-                      className="min-h-[30px] px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>ប្រអប់អក្សរ</span>
-                    </button>
-                    {wordBlocksHaveContent(activeWordBlocks) && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleWordBlocksChange([
-                            createEmptyWordBlock({
-                              fontFamily: 'khmer-battambang',
-                              fontSize: wordFontSize,
-                              color: wordColor,
-                            }),
-                          ])
-                        }
-                        className="min-h-[30px] px-2.5 rounded-lg bg-rose-600/85 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>សម្អាតអក្សរ</span>
-                      </button>
+                    />
+
+                    {selectedSlideElement?.type === 'image' ? (
+                      <>
+                        <button
+                          type="button"
+                          data-testid="slide-open-image-editor-btn"
+                          onClick={() => setEditingSlideImageId(selectedSlideElement.id)}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <Crop className="w-3 h-3" />
+                          <span>កាត់ & ស៊ុម</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="បង្វិលស្លាយឆ្វេង 90 ដឺក្រេ"
+                          onClick={() =>
+                            handleElementsChange({
+                              ...selectedSlideElement,
+                              rotation: rotateImageAngle(selectedSlideElement.rotation, -90),
+                            })
+                          }
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span>-90°</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="បង្វិលស្លាយស្តាំ 90 ដឺក្រេ"
+                          onClick={() =>
+                            handleElementsChange({
+                              ...selectedSlideElement,
+                              rotation: rotateImageAngle(selectedSlideElement.rotation, 90),
+                            })
+                          }
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-bold flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                        >
+                          <RotateCw className="w-3 h-3" />
+                          <span>+90°</span>
+                        </button>
+                        <select
+                          aria-label="គែមជ្រុងរូបភាពលើស្លាយ"
+                          value={String(clampImageBorderRadius(selectedSlideElement.borderRadius))}
+                          onChange={(e) =>
+                            handleElementsChange({
+                              ...selectedSlideElement,
+                              borderRadius: clampImageBorderRadius(parseInt(e.target.value, 10)),
+                            })
+                          }
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-100 outline-none shrink-0"
+                        >
+                          <option value="0">គែម 0px</option>
+                          <option value="8">គែម 8px</option>
+                          <option value="16">គែម 16px</option>
+                          <option value="28">គែម 28px</option>
+                          <option value="120">រាងមូល</option>
+                        </select>
+                        <select
+                          aria-label="ស៊ុមរូបភាពលើស្លាយ"
+                          value={String(clampImageBorderWidth(selectedSlideElement.borderWidth))}
+                          onChange={(e) =>
+                            handleElementsChange({
+                              ...selectedSlideElement,
+                              borderWidth: clampImageBorderWidth(parseInt(e.target.value, 10)),
+                            })
+                          }
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-100 outline-none shrink-0"
+                        >
+                          <option value="0">គ្មានស៊ុម</option>
+                          <option value="3">ស៊ុម 3px</option>
+                          <option value="6">ស៊ុម 6px</option>
+                          <option value="10">ស៊ុម 10px</option>
+                        </select>
+                        <select
+                          aria-label="ម៉ូតស៊ុមរូបភាពលើស្លាយ"
+                          value={sanitizeImageBorderStyle(selectedSlideElement.borderStyle)}
+                          onChange={(e) => {
+                            const nextStyle = e.target.value as ImageBorderStyle;
+                            const curBw = clampImageBorderWidth(selectedSlideElement.borderWidth);
+                            handleElementsChange({
+                              ...selectedSlideElement,
+                              borderStyle: nextStyle,
+                              borderWidth:
+                                curBw === 0
+                                  ? nextStyle === 'double'
+                                    ? 6
+                                    : 4
+                                  : curBw,
+                            });
+                          }}
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-100 outline-none shrink-0"
+                        >
+                          <option value="solid">ត្រង់</option>
+                          <option value="dashed">ដាច់ៗ</option>
+                          <option value="double">ពីរជាន់</option>
+                        </select>
+                        {IMAGE_BORDER_COLOR_PRESETS.slice(0, 4).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={`ពណ៌ស៊ុមស្លាយ ${c}`}
+                            onClick={() => {
+                              const curBw = clampImageBorderWidth(
+                                selectedSlideElement.borderWidth
+                              );
+                              handleElementsChange({
+                                ...selectedSlideElement,
+                                borderColor: c,
+                                borderWidth: curBw === 0 ? 4 : curBw,
+                              });
+                            }}
+                            style={{ backgroundColor: c }}
+                            className={`w-5 h-5 rounded-full border-2 shrink-0 ${
+                              (selectedSlideElement.borderColor || '#0f172a') === c
+                                ? 'border-white scale-110'
+                                : 'border-slate-500'
+                            }`}
+                          />
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => slideImageInputRef.current?.click()}
+                          className="min-h-[30px] px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <ImagePlus className="w-3 h-3" />
+                          <span>+ រូបភាព</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSlideElement(selectedSlideElement.id)}
+                          className="min-h-[30px] px-2 rounded-lg bg-rose-600/90 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>លុប</span>
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            const next = clampFontSize(wordFontSize - 2);
+                            setWordFontSize(next);
+                            wordEditorRef.current?.applyInlineStyle({ fontSize: next });
+                          }}
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
+                        >
+                          A-
+                        </button>
+                        <span className="text-xs font-bold tabular-nums px-0.5 shrink-0">
+                          {wordFontSize}px
+                        </span>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            const next = clampFontSize(wordFontSize + 2);
+                            setWordFontSize(next);
+                            wordEditorRef.current?.applyInlineStyle({ fontSize: next });
+                          }}
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold shrink-0"
+                        >
+                          A+
+                        </button>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => wordEditorRef.current?.applyInlineStyle({ bold: true })}
+                          aria-label="អក្សរដិត"
+                          className="min-h-[30px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 shrink-0"
+                        >
+                          <Bold className="w-3.5 h-3.5" />
+                        </button>
+                        {PEN_COLORS.slice(0, 4).map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setWordColor(c);
+                              wordEditorRef.current?.applyInlineStyle({ color: c });
+                            }}
+                            aria-label={`ពណ៌អក្សរ ${c}`}
+                            style={{ backgroundColor: c }}
+                            className={`w-5 h-5 rounded-full border-2 shrink-0 ${
+                              wordColor === c ? 'border-white scale-110' : 'border-slate-500'
+                            }`}
+                          />
+                        ))}
+                        <button
+                          type="button"
+                          onClick={handleAddSlideTextBox}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>ប្រអប់អក្សរ</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="slide-insert-image-btn"
+                          onClick={() => slideImageInputRef.current?.click()}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                        >
+                          <ImagePlus className="w-3 h-3" />
+                          <span>+ រូបភាព</span>
+                        </button>
+                        {wordBlocksHaveContent(activeWordBlocks) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleWordBlocksChange([
+                                createEmptyWordBlock({
+                                  fontFamily: 'khmer-battambang',
+                                  fontSize: wordFontSize,
+                                  color: wordColor,
+                                }),
+                              ])
+                            }
+                            className="min-h-[30px] px-2.5 rounded-lg bg-rose-600/85 hover:bg-rose-600 text-white text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>សម្អាតអក្សរ</span>
+                          </button>
+                        )}
+                      </>
                     )}
                   </div>
                 )}
@@ -2233,6 +2492,16 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
           )}
         </>
       )}
+
+      <ImageEditorModal
+        open={Boolean(editingSlideImageElement)}
+        element={editingSlideImageElement}
+        onClose={() => setEditingSlideImageId(null)}
+        onApply={(updatedImg) => {
+          handleElementsChange(updatedImg);
+          setSelectedElId(updatedImg.id);
+        }}
+      />
     </div>
   );
 };

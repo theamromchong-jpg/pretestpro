@@ -69,6 +69,7 @@ interface PaperWordEditorProps {
   defaults: WordStyleDefaults;
   onChangeBlocks: (next: WordParagraphBlock[]) => void;
   onSelectionStateChange?: (state: WordSelectionState) => void;
+  onEditorFocus?: () => void;
 }
 
 export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditorProps>(
@@ -82,6 +83,7 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
       defaults,
       onChangeBlocks,
       onSelectionStateChange,
+      onEditorFocus,
     },
     ref
   ) => {
@@ -625,6 +627,7 @@ export const PaperWordEditor = forwardRef<PaperWordEditorHandle, PaperWordEditor
             setFocused(true);
             saveCurrentSelection();
             inspectSelectionState();
+            onEditorFocus?.();
           }}
           onBlur={() => {
             setFocused(false);

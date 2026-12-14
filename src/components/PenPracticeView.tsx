@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Clock,
   Compass,
+  Crop,
   Download,
   Edit2,
   Edit3,
@@ -50,6 +51,7 @@ import {
   Presentation,
   Printer,
   RotateCcw,
+  RotateCw,
   Ruler,
   Sparkles,
   Spline,
@@ -69,6 +71,7 @@ import {
 import type {
   Category,
   GeoOverlayType,
+  ImageBorderStyle,
   KhmerFontId,
   OverlayState,
   PaperElement,
@@ -147,6 +150,7 @@ import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPicke
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import { PenSlideshowModal } from './PenSlideshowModal';
 import { EditQuestionModal } from './EditQuestionModal';
+import { ImageEditorModal } from './ImageEditorModal';
 import type { SlideLiveEntry } from '../utils/slideshow';
 import {
   buildSessionSheetMetas,
@@ -166,16 +170,22 @@ import {
 } from '../utils/paperFile';
 import {
   FONT_SIZE_PRESETS,
+  IMAGE_BORDER_COLOR_PRESETS,
   KHMER_FONT_OPTIONS,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
   clampFontSize,
+  clampImageBorderRadius,
+  clampImageBorderWidth,
+  clampImageRotation,
   computeScaledTextBoxDimensions,
   createImageElement,
   createTableElement,
   createTextBoxElement,
   getKhmerFontCss,
   makePageElementsKey,
+  rotateImageAngle,
+  sanitizeImageBorderStyle,
   shiftPageElementsOnDelete,
 } from '../utils/paperElements';
 import {
@@ -412,6 +422,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [pageElements, setPageElements] = useState<Record<string, PaperElement[]>>({});
   const [pageWordDocs, setPageWordDocs] = useState<Record<string, WordParagraphBlock[]>>({});
   const [selectedElementId, setSelectedElementId] = useState<string | null>(null);
+  const [editingImageElementId, setEditingImageElementId] = useState<string | null>(null);
   const [textFont, setTextFont] = useState<KhmerFontId>('khmer-battambang');
   const [textSize, setTextSize] = useState<number>(16);
   const [fontSizeInput, setFontSizeInput] = useState<string>('16');
@@ -1961,6 +1972,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [currentSheetElements, selectedElementId]
   );
 
+  const editingImageElement = useMemo(() => {
+    if (!editingImageElementId) return null;
+    const found = currentSheetElements.find(
+      (el) => el.id === editingImageElementId && el.type === 'image'
+    );
+    return found && found.type === 'image' ? found : null;
+  }, [currentSheetElements, editingImageElementId]);
+
   const appendElementToCurrentSheet = useCallback(
     (element: PaperElement) => {
       if (!activeSheetKey) return;
@@ -2119,7 +2138,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             maxInitialWidth: 340,
           });
           appendElementToCurrentSheet(imgEl);
-          setTool('select');
+          setTool((prev) => (prev === 'text' ? 'text' : 'select'));
           onNotify('បានបញ្ចូលរូបភាពទៅលើក្រដាស!', 'success');
         };
         img.src = src;
@@ -5203,9 +5222,199 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       {/* Word Document / Element Formatting Ribbon */}
       {!toolbarHidden && (tool === 'text' || tool === 'select' || selectedElement !== null) && (
         <div
-          data-testid="word-formatting-ribbon"
+          data-testid={
+            selectedElement?.type === 'image'
+              ? 'image-formatting-ribbon'
+              : 'word-formatting-ribbon'
+          }
           className="bg-indigo-50/90 dark:bg-slate-800/95 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-2xl border border-indigo-200 dark:border-indigo-800/60 flex flex-wrap items-center gap-1.5 sm:gap-2 shadow-xs"
         >
+          {selectedElement?.type === 'image' ? (
+            <>
+              <span className="hidden sm:inline text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                កែសម្រួលរូបភាព៖
+              </span>
+
+              <button
+                type="button"
+                data-testid="ribbon-open-image-editor-btn"
+                onClick={() => setEditingImageElementId(selectedElement.id)}
+                className="min-h-[34px] px-2.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition whitespace-nowrap"
+              >
+                <Crop className="w-3.5 h-3.5" />
+                <span>កាត់តម្រឹម & ស៊ុម</span>
+              </button>
+
+              {/* Rotate -90 / +90 */}
+              <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-xl border border-slate-200 dark:border-slate-600">
+                <button
+                  type="button"
+                  aria-label="បង្វិលឆ្វេង 90 ដឺក្រេ"
+                  title="បង្វិលឆ្វេង -90°"
+                  onClick={() =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      rotation: rotateImageAngle(selectedElement.rotation, -90),
+                    })
+                  }
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+                <span className="px-1.5 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                  {clampImageRotation(selectedElement.rotation)}°
+                </span>
+                <button
+                  type="button"
+                  aria-label="បង្វិលស្តាំ 90 ដឺក្រេ"
+                  title="បង្វិលស្តាំ +90°"
+                  onClick={() =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      rotation: rotateImageAngle(selectedElement.rotation, 90),
+                    })
+                  }
+                  className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {/* Corner Radius Quick Control */}
+              <label className="flex items-center gap-1.5 bg-white dark:bg-slate-700 px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-600 text-[11px] font-bold">
+                <span className="text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  គែមជ្រុង
+                </span>
+                <input
+                  type="range"
+                  aria-label="កំណត់គែមជ្រុងរូបភាព"
+                  min={0}
+                  max={100}
+                  step={4}
+                  value={Math.min(100, clampImageBorderRadius(selectedElement.borderRadius))}
+                  onChange={(e) =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      borderRadius: clampImageBorderRadius(parseInt(e.target.value, 10)),
+                    })
+                  }
+                  className="w-16 accent-indigo-600 cursor-pointer"
+                />
+                <span className="tabular-nums text-indigo-600 dark:text-indigo-300 w-8 text-right">
+                  {clampImageBorderRadius(selectedElement.borderRadius)}px
+                </span>
+              </label>
+
+              {/* Border Width + Style + Color */}
+              <div className="flex items-center gap-1 bg-white dark:bg-slate-700 px-2 py-1 rounded-xl border border-slate-200 dark:border-slate-600">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  ស៊ុម
+                </span>
+                <select
+                  aria-label="កម្រាស់ស៊ុមរូបភាព"
+                  value={clampImageBorderWidth(selectedElement.borderWidth)}
+                  onChange={(e) =>
+                    handleChangeElement({
+                      ...selectedElement,
+                      borderWidth: clampImageBorderWidth(parseInt(e.target.value, 10)),
+                    })
+                  }
+                  className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none tabular-nums"
+                >
+                  <option value={0}>គ្មាន</option>
+                  <option value={2}>2px</option>
+                  <option value={4}>4px</option>
+                  <option value={6}>6px</option>
+                  <option value={8}>8px</option>
+                  <option value={12}>12px</option>
+                </select>
+                <select
+                  aria-label="ម៉ូតស៊ុមរូបភាព"
+                  value={sanitizeImageBorderStyle(selectedElement.borderStyle)}
+                  onChange={(e) => {
+                    const nextStyle = e.target.value as ImageBorderStyle;
+                    const curBw = clampImageBorderWidth(selectedElement.borderWidth);
+                    handleChangeElement({
+                      ...selectedElement,
+                      borderStyle: nextStyle,
+                      borderWidth:
+                        curBw === 0
+                          ? nextStyle === 'double'
+                            ? 6
+                            : 4
+                          : nextStyle === 'double' && curBw < 4
+                            ? 6
+                            : curBw,
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-bold outline-none"
+                >
+                  <option value="solid">ត្រង់</option>
+                  <option value="dashed">ដាច់ៗ</option>
+                  <option value="double">ពីរជាន់</option>
+                </select>
+                {IMAGE_BORDER_COLOR_PRESETS.slice(0, 4).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`ពណ៌ស៊ុម ${c}`}
+                    onClick={() => {
+                      const curBw = clampImageBorderWidth(selectedElement.borderWidth);
+                      handleChangeElement({
+                        ...selectedElement,
+                        borderColor: c,
+                        borderWidth: curBw === 0 ? 4 : curBw,
+                      });
+                    }}
+                    style={{ backgroundColor: c }}
+                    className={`w-4 h-4 rounded-full border transition ${
+                      (selectedElement.borderColor || '#0f172a') === c
+                        ? 'ring-2 ring-indigo-500 border-white scale-110'
+                        : 'border-slate-300'
+                    }`}
+                  />
+                ))}
+                <input
+                  type="color"
+                  aria-label="ពណ៌ស៊ុមរូបភាព"
+                  value={selectedElement.borderColor || '#0f172a'}
+                  onChange={(e) => {
+                    const curBw = clampImageBorderWidth(selectedElement.borderWidth);
+                    handleChangeElement({
+                      ...selectedElement,
+                      borderColor: e.target.value,
+                      borderWidth: curBw === 0 ? 4 : curBw,
+                    });
+                  }}
+                  className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleDeleteElement(selectedElement.id)}
+                className="px-2.5 py-1.5 rounded-xl bg-rose-100 hover:bg-rose-200 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1 ml-auto"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>លុប</span>
+              </button>
+
+              {(tool === 'text' || tool === 'select') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedElementId(null);
+                    setTool('pen');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1"
+                >
+                  <Pen className="w-3.5 h-3.5" />
+                  <span>ត្រឡប់ទៅគូសប៊ិក</span>
+                </button>
+              )}
+            </>
+          ) : (
+            <>
           <span className="hidden sm:inline text-xs font-bold text-indigo-700 dark:text-indigo-300">
             {isWordMode
               ? 'សរសេរលើក្រដាសដូច Word៖'
@@ -5690,6 +5899,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               <span>ត្រឡប់ទៅគូសប៊ិក</span>
             </button>
           )}
+            </>
+          )}
         </div>
       )}
 
@@ -5830,18 +6041,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             defaults={{ fontFamily: textFont, fontSize: textSize, color: penColor }}
             onChangeBlocks={handleChangeCurrentWordBlocks}
             onSelectionStateChange={setWordSelection}
+            onEditorFocus={() => setSelectedElementId(null)}
           />
 
           <PaperElementsOverlay
             elements={currentSheetElements}
-            interactive={tool === 'select'}
+            interactive={tool === 'select' || tool === 'text'}
             addTextOnClick={false}
+            passthroughBackground={tool === 'text'}
             selectedId={selectedElementId}
             paperZoom={paperBaseScale * paperZoom}
             onSelect={setSelectedElementId}
             onAddTextBoxAt={handleAddTextBoxAt}
             onChangeElement={handleChangeElement}
             onDeleteElement={handleDeleteElement}
+            onEditImage={(id) => setEditingImageElementId(id)}
           />
 
           <GeometryRulersOverlay
@@ -6044,6 +6258,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           setEditingQuestion(null);
         }}
         onNotify={onNotify}
+      />
+
+      <ImageEditorModal
+        open={Boolean(editingImageElement)}
+        element={editingImageElement}
+        onClose={() => setEditingImageElementId(null)}
+        onApply={(updatedImg) => {
+          handleChangeElement(updatedImg);
+          setSelectedElementId(updatedImg.id);
+          onNotify('បានអនុវត្តការកែសម្រួលរូបភាព!', 'success');
+        }}
       />
     </div>
   );
