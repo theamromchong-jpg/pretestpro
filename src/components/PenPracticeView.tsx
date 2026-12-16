@@ -26,6 +26,7 @@ import {
   Edit3,
   Eraser,
   Eye,
+  EyeOff,
   FileCode2,
   FilePlus2,
   FileText,
@@ -473,6 +474,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
   const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
+  const [rulerControlsHidden, setRulerControlsHidden] = useState<boolean>(false);
   const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
   const [pageElements, setPageElements] = useState<Record<string, PaperElement[]>>({});
   const [pageWordDocs, setPageWordDocs] = useState<Record<string, WordParagraphBlock[]>>({});
@@ -5508,6 +5510,40 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </span>
             </button>
 
+            {(overlays.ruler.open ||
+              overlays.setsquare.open ||
+              overlays.protractor.open ||
+              overlays.frenchcurve.open) && (
+              <button
+                type="button"
+                data-testid="fullpage-toggle-ruler-controls-btn"
+                onClick={() => setRulerControlsHidden((prev) => !prev)}
+                aria-pressed={rulerControlsHidden}
+                aria-label={
+                  rulerControlsHidden ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់' : 'បង្ហាញតែបន្ទាត់ (លាក់ផ្ទាំងបញ្ជា)'
+                }
+                title={
+                  rulerControlsHidden
+                    ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់ឡើងវិញ'
+                    : 'លាក់ផ្ទាំងបញ្ជា — បង្ហាញតែបន្ទាត់ប៉ុណ្ណោះ'
+                }
+                className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                  rulerControlsHidden
+                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {rulerControlsHidden ? (
+                  <Eye className="w-3.5 h-3.5" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {rulerControlsHidden ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់' : 'បង្ហាញតែបន្ទាត់'}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="toggle-easy-touch-btn"
@@ -6159,23 +6195,50 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               mobileToolbarSection === 'geometry' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                 ៣. ឧបករណ៍បន្ទាត់ធរណីមាត្រ
               </span>
-              <button
-                type="button"
-                onClick={() => setSnapToRuler((prev) => !prev)}
-                title="បិទ/បើក ការគូសរត់ត្រង់តាមគែមបន្ទាត់"
-                aria-pressed={snapToRuler}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                  snapToRuler
-                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
-                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-              >
-                {snapToRuler ? 'គូសតាមបន្ទាត់: បើក' : 'គូសតាមបន្ទាត់: បិទ'}
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="toggle-ruler-controls-btn"
+                  onClick={() => setRulerControlsHidden((prev) => !prev)}
+                  title={
+                    rulerControlsHidden
+                      ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់ឡើងវិញ'
+                      : 'លាក់ផ្ទាំងបញ្ជា — បង្ហាញតែបន្ទាត់តែប៉ុណ្ណោះ'
+                  }
+                  aria-pressed={rulerControlsHidden}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                    rulerControlsHidden
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  {rulerControlsHidden ? (
+                    <Eye className="w-3 h-3" />
+                  ) : (
+                    <EyeOff className="w-3 h-3" />
+                  )}
+                  <span>
+                    {rulerControlsHidden ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់' : 'បង្ហាញតែបន្ទាត់'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSnapToRuler((prev) => !prev)}
+                  title="បិទ/បើក ការគូសរត់ត្រង់តាមគែមបន្ទាត់"
+                  aria-pressed={snapToRuler}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold transition whitespace-nowrap ${
+                    snapToRuler
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-500'
+                  }`}
+                >
+                  {snapToRuler ? 'គូសតាមបន្ទាត់: បើក' : 'គូសតាមបន្ទាត់: បិទ'}
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1.5">
@@ -7390,6 +7453,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             activeSnapPoint={null}
             activeSnapOverlay={activeSnapOverlay}
             interactiveBody={tool !== 'text'}
+            controlsHidden={rulerControlsHidden}
+            onHideControls={() => setRulerControlsHidden(true)}
             onStartDrag={startOverlayDrag}
             onMoveDrag={moveOverlayDrag}
             onEndDrag={endOverlayDrag}
@@ -7649,6 +7714,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 : wordSelection.align
             }
             snapToRuler={snapToRuler}
+            rulerControlsHidden={rulerControlsHidden}
             overlays={overlays}
             activePageIndex={activePageIndex}
             totalPages={totalPages}
@@ -7750,6 +7816,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               }
             }}
             onToggleSnapToRuler={() => setSnapToRuler((prev) => !prev)}
+            onToggleRulerControls={() => setRulerControlsHidden((prev) => !prev)}
             onToggleOverlay={toggleOverlay}
             onAdjustZoom={handleAdjustPaperZoom}
             onResetZoom={handleResetPaperZoom}

@@ -17,6 +17,7 @@ import {
   Download,
   Eraser,
   Eye,
+  EyeOff,
   FileCode2,
   FilePlus2,
   Gauge,
@@ -115,6 +116,7 @@ interface EasyTouchFloatingMenuProps {
   activeAlign: WordAlign;
   // Geometry Rulers
   snapToRuler: boolean;
+  rulerControlsHidden: boolean;
   overlays: Record<GeoOverlayType, OverlayState>;
   // Page / Section / Paper
   activePageIndex: number;
@@ -152,6 +154,7 @@ interface EasyTouchFloatingMenuProps {
   onToggleUnderline: () => void;
   onChangeAlign: (align: 'left' | 'center' | 'right') => void;
   onToggleSnapToRuler: () => void;
+  onToggleRulerControls: () => void;
   onToggleOverlay: (type: GeoOverlayType) => void;
   onAdjustZoom: (delta: number) => void;
   onResetZoom: () => void;
@@ -217,6 +220,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   activeUnderline,
   activeAlign,
   snapToRuler,
+  rulerControlsHidden,
   overlays,
   activePageIndex,
   totalPages,
@@ -252,6 +256,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onToggleUnderline,
   onChangeAlign,
   onToggleSnapToRuler,
+  onToggleRulerControls,
   onToggleOverlay,
   onAdjustZoom,
   onResetZoom,
@@ -1143,6 +1148,30 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               >
                 <span>គូសរត់ត្រង់តាមគែមបន្ទាត់</span>
                 <span>{snapToRuler ? 'បើក' : 'បិទ'}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="easy-touch-ruler-controls-btn"
+                onClick={onToggleRulerControls}
+                aria-pressed={rulerControlsHidden}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between gap-2 transition ${
+                  rulerControlsHidden
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {rulerControlsHidden ? (
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {rulerControlsHidden ? 'បង្ហាញផ្ទាំងបញ្ជាបន្ទាត់' : 'បង្ហាញតែបន្ទាត់ (លាក់ផ្ទាំងបញ្ជា)'}
+                  </span>
+                </span>
+                <span className="shrink-0">{rulerControlsHidden ? 'បើក' : 'បិទ'}</span>
               </button>
 
               <div className="grid grid-cols-2 gap-1.5">

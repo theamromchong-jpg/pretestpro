@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Minus, Move, Plus, RotateCcw } from 'lucide-react';
+import { EyeOff, Minus, Move, Plus, RotateCcw } from 'lucide-react';
 import type { GeoOverlayType, OverlayState } from '../types/exam';
 import {
   PIXELS_PER_CM,
@@ -22,6 +22,8 @@ interface GeometryRulersOverlayProps {
   activeSnapPoint: Point2D | null;
   activeSnapOverlay: GeoOverlayType | null;
   interactiveBody?: boolean;
+  controlsHidden?: boolean;
+  onHideControls?: () => void;
   onStartDrag: (
     type: GeoOverlayType,
     e: React.PointerEvent<Element>,
@@ -53,6 +55,7 @@ interface OverlayControlsProps {
   onAdjustLengthCm?: (deltaCm: number) => void;
   onRotate: (delta: number) => void;
   onReset: () => void;
+  onHideControls?: () => void;
   onClose: () => void;
   className?: string;
 }
@@ -66,6 +69,7 @@ const OverlayControls: React.FC<OverlayControlsProps> = ({
   onAdjustLengthCm,
   onRotate,
   onReset,
+  onHideControls,
   onClose,
   className = '',
 }) => {
@@ -143,6 +147,18 @@ const OverlayControls: React.FC<OverlayControlsProps> = ({
       >
         <RotateCcw className="w-2.5 h-2.5" />
       </button>
+      {onHideControls && (
+        <button
+          type="button"
+          data-testid="ruler-hide-controls-btn"
+          aria-label={`លាក់ផ្ទាំងបញ្ជា${label} (បង្ហាញតែបន្ទាត់)`}
+          title="លាក់ផ្ទាំងបញ្ជា (បង្ហាញតែបន្ទាត់)"
+          onClick={onHideControls}
+          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+        >
+          <EyeOff className="w-3 h-3" />
+        </button>
+      )}
       <button
         type="button"
         aria-label={`បិទ${label}`}
@@ -162,6 +178,8 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
   activeSnapPoint,
   activeSnapOverlay,
   interactiveBody = true,
+  controlsHidden = false,
+  onHideControls,
   onStartDrag,
   onMoveDrag,
   onEndDrag,
@@ -382,36 +400,41 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             </g>
           </svg>
 
-          <OverlayControls
-            label="បន្ទាត់ម៉ែត្រ"
-            lengthCm={rulerCm}
-            minCm={RULER_MIN_CM}
-            maxCm={RULER_MAX_CM}
-            onStartForceDrag={(e) => onStartDrag('ruler', e, true)}
-            onAdjustLengthCm={(d) => onAdjustLengthCm('ruler', d)}
-            onRotate={(d) => onRotate('ruler', d)}
-            onReset={() => onResetTransform('ruler')}
-            onClose={() => onClose('ruler')}
-            className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2"
-          />
+          {!controlsHidden && (
+            <>
+              <OverlayControls
+                label="បន្ទាត់ម៉ែត្រ"
+                lengthCm={rulerCm}
+                minCm={RULER_MIN_CM}
+                maxCm={RULER_MAX_CM}
+                onStartForceDrag={(e) => onStartDrag('ruler', e, true)}
+                onAdjustLengthCm={(d) => onAdjustLengthCm('ruler', d)}
+                onRotate={(d) => onRotate('ruler', d)}
+                onReset={() => onResetTransform('ruler')}
+                onHideControls={onHideControls}
+                onClose={() => onClose('ruler')}
+                className="absolute left-1/2 -translate-x-1/2 top-1/2 -translate-y-1/2"
+              />
 
-          {/* Tactile Drag-to-Extend Grip Handle on right end */}
-          <button
-            type="button"
-            aria-label="ទាញពន្លូតប្រវែងបន្ទាត់ម៉ែត្រ"
-            title="អូសដើម្បីពន្លូត ឬបង្រួមប្រវែង (cm)"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onStartResizeLength('ruler', e);
-            }}
-            onPointerMove={(e) => onMoveResizeLength('ruler', e)}
-            onPointerUp={onEndResizeLength}
-            onPointerCancel={onEndResizeLength}
-            style={{ touchAction: 'none' }}
-            className="pointer-events-auto absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-10 rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-ew-resize"
-          >
-            ↔
-          </button>
+              {/* Tactile Drag-to-Extend Grip Handle on right end */}
+              <button
+                type="button"
+                aria-label="ទាញពន្លូតប្រវែងបន្ទាត់ម៉ែត្រ"
+                title="អូសដើម្បីពន្លូត ឬបង្រួមប្រវែង (cm)"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onStartResizeLength('ruler', e);
+                }}
+                onPointerMove={(e) => onMoveResizeLength('ruler', e)}
+                onPointerUp={onEndResizeLength}
+                onPointerCancel={onEndResizeLength}
+                style={{ touchAction: 'none' }}
+                className="pointer-events-auto absolute -right-2.5 top-1/2 -translate-y-1/2 w-5 h-10 rounded-md bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-ew-resize"
+              >
+                ↔
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -597,36 +620,41 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             </g>
           </svg>
 
-          <OverlayControls
-            label="បន្ទាត់កែង"
-            lengthCm={sqCm}
-            minCm={SETSQUARE_MIN_CM}
-            maxCm={SETSQUARE_MAX_CM}
-            onStartForceDrag={(e) => onStartDrag('setsquare', e, true)}
-            onAdjustLengthCm={(d) => onAdjustLengthCm('setsquare', d)}
-            onRotate={(d) => onRotate('setsquare', d)}
-            onReset={() => onResetTransform('setsquare')}
-            onClose={() => onClose('setsquare')}
-            className="absolute left-8 top-1/2"
-          />
+          {!controlsHidden && (
+            <>
+              <OverlayControls
+                label="បន្ទាត់កែង"
+                lengthCm={sqCm}
+                minCm={SETSQUARE_MIN_CM}
+                maxCm={SETSQUARE_MAX_CM}
+                onStartForceDrag={(e) => onStartDrag('setsquare', e, true)}
+                onAdjustLengthCm={(d) => onAdjustLengthCm('setsquare', d)}
+                onRotate={(d) => onRotate('setsquare', d)}
+                onReset={() => onResetTransform('setsquare')}
+                onHideControls={onHideControls}
+                onClose={() => onClose('setsquare')}
+                className="absolute left-8 top-1/2"
+              />
 
-          {/* Tactile Drag-to-Extend Grip Handle on right corner */}
-          <button
-            type="button"
-            aria-label="ទាញពន្លូតប្រវែងបន្ទាត់កែង"
-            title="អូសដើម្បីពន្លូត ឬបង្រួមទំហំបន្ទាត់កែង (cm)"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onStartResizeLength('setsquare', e);
-            }}
-            onPointerMove={(e) => onMoveResizeLength('setsquare', e)}
-            onPointerUp={onEndResizeLength}
-            onPointerCancel={onEndResizeLength}
-            style={{ touchAction: 'none' }}
-            className="pointer-events-auto absolute right-0 bottom-2 w-6 h-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-nwse-resize"
-          >
-            ⤢
-          </button>
+              {/* Tactile Drag-to-Extend Grip Handle on right corner */}
+              <button
+                type="button"
+                aria-label="ទាញពន្លូតប្រវែងបន្ទាត់កែង"
+                title="អូសដើម្បីពន្លូត ឬបង្រួមទំហំបន្ទាត់កែង (cm)"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onStartResizeLength('setsquare', e);
+                }}
+                onPointerMove={(e) => onMoveResizeLength('setsquare', e)}
+                onPointerUp={onEndResizeLength}
+                onPointerCancel={onEndResizeLength}
+                style={{ touchAction: 'none' }}
+                className="pointer-events-auto absolute right-0 bottom-2 w-6 h-6 rounded-full bg-blue-600 hover:bg-blue-700 text-white shadow-md flex items-center justify-center text-[10px] font-bold cursor-nwse-resize"
+              >
+                ⤢
+              </button>
+            </>
+          )}
         </div>
       )}
 
@@ -794,14 +822,17 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             </g>
           </svg>
 
-          <OverlayControls
-            label="រ៉ាប័រទ័រ"
-            onStartForceDrag={(e) => onStartDrag('protractor', e, true)}
-            onRotate={(d) => onRotate('protractor', d)}
-            onReset={() => onResetTransform('protractor')}
-            onClose={() => onClose('protractor')}
-            className="absolute left-1/2 -translate-x-1/2 top-[104px]"
-          />
+          {!controlsHidden && (
+            <OverlayControls
+              label="រ៉ាប័រទ័រ"
+              onStartForceDrag={(e) => onStartDrag('protractor', e, true)}
+              onRotate={(d) => onRotate('protractor', d)}
+              onReset={() => onResetTransform('protractor')}
+              onHideControls={onHideControls}
+              onClose={() => onClose('protractor')}
+              className="absolute left-1/2 -translate-x-1/2 top-[104px]"
+            />
+          )}
         </div>
       )}
 
@@ -896,14 +927,17 @@ export const GeometryRulersOverlay: React.FC<GeometryRulersOverlayProps> = ({
             </g>
           </svg>
 
-          <OverlayControls
-            label="បន្ទាត់កោង"
-            onStartForceDrag={(e) => onStartDrag('frenchcurve', e, true)}
-            onRotate={(d) => onRotate('frenchcurve', d)}
-            onReset={() => onResetTransform('frenchcurve')}
-            onClose={() => onClose('frenchcurve')}
-            className="absolute right-1 bottom-1"
-          />
+          {!controlsHidden && (
+            <OverlayControls
+              label="បន្ទាត់កោង"
+              onStartForceDrag={(e) => onStartDrag('frenchcurve', e, true)}
+              onRotate={(d) => onRotate('frenchcurve', d)}
+              onReset={() => onResetTransform('frenchcurve')}
+              onHideControls={onHideControls}
+              onClose={() => onClose('frenchcurve')}
+              className="absolute right-1 bottom-1"
+            />
+          )}
         </div>
       )}
 
