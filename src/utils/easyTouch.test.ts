@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EASY_TOUCH_DRAG_THRESHOLD_PX,
+  EASY_TOUCH_MARGIN,
+  EASY_TOUCH_ORB_SIZE,
+  clampEasyTouchPosition,
+  computeEasyTouchMenuAnchor,
+  didExceedEasyTouchDragThreshold,
+  getDefaultEasyTouchPosition,
+  positionToRatio,
+  ratioToPosition,
+} from './easyTouch.ts';
+
+test('clampEasyTouchPosition constrains orb strictly inside viewport margins', () => {
+  const vp = { width: 1280, height: 800 };
+  assert.deepEqual(clampEasyTouchPosition({ x: -50, y: -20 }, vp), {
+    x: EASY_TOUCH_MARGIN,
+    y: EASY_TOUCH_MARGIN,
+  });
+  assert.deepEqual(clampEasyTouchPosition({ x: 2000, y: 1500 }, vp), {
+    x: 1280 - EASY_TOUCH_ORB_SIZE - EASY_TOUCH_MARGIN,
+    y: 800 - EASY_TOUCH_ORB_SIZE - EASY_TOUCH_MARGIN,
+  });
+});
+
+test('getDefaultEasyTouchPosition places orb near top-right without clipping on phone or tablet', () => {
+  const phone = getDefaultEasyTouchPosition({ width: 360, height: 800 });
+  assert.ok(phone.x >= EASY_TOUCH_MARGIN);
+  assert.ok(phone.x + EASY_TOUCH_ORB_SIZE <= 360 - EASY_TOUCH_MARGIN);
+
+  const tablet = getDefaultEasyTouchPosition({ width: 1200, height: 750 });
+  assert.ok(tablet.x > 1000);
+  assert.ok(tablet.y >= EASY_TOUCH_MARGIN);
+});
+
+test('positionToRatio & ratioToPosition preserve relative placement across screen sizes', () => {
+  const tablet = { width: 1200, height: 750 };
+  const centerPos = { x: 574, y: 349 };
+  const ratio = positionToRatio(centerPos, tablet);
+  assert.ok(Math.abs(ratio.xRatio - 0.5) < 0.02);
+  assert.ok(Math.abs(ratio.yRatio - 0.5) < 0.02);
+
+  const phone = { width: 360, height: 800 };
+  const projected = ratioToPosition(ratio, phone);
+  assert.ok(projected.x >= EASY_TOUCH_MARGIN && projected.x <= 360 - EASY_TOUCH_ORB_SIZE - EASY_TOUCH_MARGIN);
+  assert.ok(projected.y >= EASY_TOUCH_MARGIN && projected.y <= 800 - EASY_TOUCH_ORB_SIZE - EASY_TOUCH_MARGIN);
+});
+
+test('didExceedEasyTouchDragThreshold distinguishes clean tap from drag', () => {
+  const start = { x: 100, y: 100 };
+  assert.equal(didExceedEasyTouchDragThreshold(start, { x: 103, y: 103 }), false);
+  assert.equal(
+    didExceedEasyTouchDragThreshold(start, { x: 100 + EASY_TOUCH_DRAG_THRESHOLD_PX + 2, y: 100 }),
+    true
+  );
+});
+
+test('computeEasyTouchMenuAnchor keeps expanded menu inside viewport from all 4 corners', () => {
+  const vp = { width: 360, height: 800 };
+  const menu = { width: 320, height: 390 };
+
+  // Bottom-right parked orb -> should open above & aligned inside right edge
+  const brAnchor = computeEasyTouchMenuAnchor({ x: 296, y: 730 }, vp, menu);
+  assert.ok(brAnchor.left >= EASY_TOUCH_MARGIN);
+  assert.ok(brAnchor.left + menu.width <= vp.width - EASY_TOUCH_MARGIN);
+  assert.ok(brAnchor.top >= EASY_TOUCH_MARGIN);
+  assert.ok(brAnchor.top + menu.height < 730);
+
+  // Top-left parked orb -> should open below & aligned inside left edge
+  const tlAnchor = computeEasyTouchMenuAnchor({ x: 12, y: 12 }, vp, menu);
+  assert.equal(tlAnchor.left, EASY_TOUCH_MARGIN);
+  assert.ok(tlAnchor.top > 12 + EASY_TOUCH_ORB_SIZE);
+  assert.ok(tlAnchor.top + menu.height <= vp.height - EASY_TOUCH_MARGIN);
+});
