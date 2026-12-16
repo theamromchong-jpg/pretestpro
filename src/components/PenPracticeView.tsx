@@ -5556,7 +5556,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
-      {/* Categorized Studio Toolbar (Mobile Tabbed + Tablet/Desktop 2x2 Sections) */}
+      {/* Categorized Studio Toolbar (Unified 4-Tab Bar across Mobile, Tablet & Desktop) */}
       {!pageLocked && !toolbarHidden && (
       <div
         data-testid="studio-toolbar"
@@ -5726,11 +5726,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           </div>
         </div>
 
-        {/* Mobile Category Switcher (< md) */}
+        {/* Unified Category Switcher (Mobile, Tablet & Desktop) */}
         <div
           role="tablist"
           aria-label="ប្រភេទឧបករណ៍សរសេរ"
-          className="md:hidden grid grid-cols-4 gap-1 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl"
+          className="grid grid-cols-4 gap-1 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-2xl"
         >
           {mobileCategoryTabs.map((tab) => {
             const active = mobileToolbarSection === tab.id;
@@ -5739,12 +5739,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 key={tab.id}
                 type="button"
                 role="tab"
+                data-testid={`studio-toolbar-tab-${tab.id}`}
                 aria-selected={active}
                 onClick={() => setMobileToolbarSection(tab.id)}
-                className={`py-1.5 px-1 rounded-lg text-[11px] font-bold truncate transition ${
+                className={`py-1.5 sm:py-2 px-1.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold truncate transition ${
                   active
                     ? 'bg-white dark:bg-slate-700 text-purple-700 dark:text-purple-200 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                 }`}
               >
                 {tab.label}
@@ -5753,13 +5754,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           })}
         </div>
 
-        {/* Categorized Sections: 1 visible at a time on Mobile, clean 2x2 Grid on Tablet & Desktop */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-700/80">
+        {/* Active Category Section (1 visible at a time across Mobile, Tablet & Desktop) */}
+        <div className="grid grid-cols-1 gap-2 pt-1 border-t border-slate-100 dark:border-slate-700/80">
           {/* Section 1: Drawing, Shapes, Colors & Stylus */}
           <div
             data-testid="toolbar-section-draw"
             className={`${
-              mobileToolbarSection === 'draw' ? 'flex' : 'hidden md:flex'
+              mobileToolbarSection === 'draw' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -5913,7 +5914,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <div
             data-testid="toolbar-section-word"
             className={`${
-              mobileToolbarSection === 'word' ? 'flex' : 'hidden md:flex'
+              mobileToolbarSection === 'word' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -6155,7 +6156,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <div
             data-testid="toolbar-section-geometry"
             className={`${
-              mobileToolbarSection === 'geometry' ? 'flex' : 'hidden md:flex'
+              mobileToolbarSection === 'geometry' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -6244,7 +6245,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           <div
             data-testid="toolbar-section-paper"
             className={`${
-              mobileToolbarSection === 'paper' ? 'flex' : 'hidden md:flex'
+              mobileToolbarSection === 'paper' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
             <div className="flex items-center justify-between gap-2">
