@@ -716,4 +716,65 @@ test('practice session backward/forward navigation helpers clamp bounds and pres
   assert.deepEqual(legacyAnswers, { [mcqSubset[1].id]: 2 });
 });
 
+import {
+  hasExamPaperAnswerContent,
+  isExamQuestionAnswered,
+} from './examLogic.ts';
 
+test('exam essay paper answers count as answered, score accurately, and roundtrip in saved drafts', () => {
+  const essayQ: Question = {
+    ...SAMPLE_QUESTIONS[2],
+    id: 'q_essay_paper_1',
+    type: 'essay',
+  };
+  const emptyEssayQ: Question = {
+    ...SAMPLE_QUESTIONS[2],
+    id: 'q_essay_paper_2',
+    type: 'essay',
+  };
+
+  const paperAnswers = {
+    [essayQ.id]: {
+      paperStyle: 'paper-khmer-notebook' as const,
+      paperBackground: {
+        presetId: 'aurora-dream' as const,
+        colors: ['#e0f2fe', '#f3e8ff', '#fce7f3'],
+        angleDeg: 135,
+      },
+      pageCount: 2,
+      pageDrawings: {
+        0: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk',
+      },
+      updatedAtMs: 5555,
+    },
+  };
+
+  assert.equal(hasExamPaperAnswerContent(paperAnswers[essayQ.id]), true);
+  assert.equal(hasExamPaperAnswerContent(undefined), false);
+  assert.equal(isExamQuestionAnswered(essayQ, undefined, paperAnswers[essayQ.id]), true);
+  assert.equal(isExamQuestionAnswered(emptyEssayQ, '   ', undefined), false);
+
+  const summary = scoreMixedExam([SAMPLE_QUESTIONS[0], essayQ, emptyEssayQ], {
+    [SAMPLE_QUESTIONS[0].id]: SAMPLE_QUESTIONS[0].correctIndex,
+  }, paperAnswers);
+  assert.equal(summary.totalQuestions, 3);
+  assert.equal(summary.correctCount, 2);
+  assert.equal(summary.wrongCount, 1);
+  assert.equal(summary.details[1].isCorrect, true);
+  assert.equal(summary.details[1].paperAnswer?.pageCount, 2);
+  assert.equal(summary.details[2].isCorrect, false);
+
+  const savedExam = upsertSavedSession({}, {
+    mode: 'exam',
+    questionIds: [essayQ.id],
+    answers: {},
+    paperAnswers,
+    remainingSeconds: 900,
+    savedAtMs: 7777,
+  });
+  const roundtripped = parseSavedSessionsMap(JSON.stringify(savedExam));
+  assert.equal(roundtripped.exam?.paperAnswers?.[essayQ.id]?.paperStyle, 'paper-khmer-notebook');
+  assert.equal(roundtripped.exam?.paperAnswers?.[essayQ.id]?.paperBackground?.presetId, 'aurora-dream');
+  assert.equal(roundtripped.exam?.paperAnswers?.[essayQ.id]?.pageCount, 2);
+  assert.ok(roundtripped.exam?.paperAnswers?.[essayQ.id]?.pageDrawings?.[0]?.startsWith('data:image/png'));
+});

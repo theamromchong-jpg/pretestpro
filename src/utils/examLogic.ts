@@ -1,8 +1,10 @@
 import type {
   Category,
   ExamAnswerDetail,
+  ExamPaperAnswer,
   ExamResultSummary,
   OverallProgressSummary,
+  PaperStyle,
   ProgressBucket,
   Question,
   QuestionStatus,
@@ -371,6 +373,57 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       out.pen_general = parsedGeneralPen;
     }
 
+    const validPaperStyles = new Set<PaperStyle>([
+      'paper-exam',
+      'paper-khmer-notebook',
+      'paper-grid',
+      'paper-lined',
+      'paper-dotted',
+      'paper-blank',
+    ]);
+
+    const sanitizeExamPaperAnswers = (
+      rawMap: unknown
+    ): Record<string, ExamPaperAnswer> | undefined => {
+      if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+        return undefined;
+      }
+      const outMap: Record<string, ExamPaperAnswer> = {};
+      for (const [qId, rawVal] of Object.entries(rawMap as Record<string, unknown>)) {
+        if (!rawVal || typeof rawVal !== 'object') continue;
+        const item = rawVal as Partial<ExamPaperAnswer>;
+        const rawDrawings =
+          item.pageDrawings && typeof item.pageDrawings === 'object'
+            ? item.pageDrawings
+            : {};
+        const cleanDrawings: Record<number, string> = {};
+        for (const [pKey, dataUrl] of Object.entries(rawDrawings)) {
+          const idx = Number(pKey);
+          if (
+            Number.isInteger(idx) &&
+            idx >= 0 &&
+            typeof dataUrl === 'string' &&
+            dataUrl.startsWith('data:image/')
+          ) {
+            cleanDrawings[idx] = dataUrl;
+          }
+        }
+        const style: PaperStyle = validPaperStyles.has(item.paperStyle as PaperStyle)
+          ? (item.paperStyle as PaperStyle)
+          : 'paper-lined';
+        const paperBackground = sanitizePaperBackgroundConfig(item.paperBackground);
+        const pageCount = Math.max(1, Math.min(20, Math.floor(Number(item.pageCount) || 1)));
+        outMap[qId] = {
+          paperStyle: style,
+          ...(paperBackground ? { paperBackground } : {}),
+          pageCount,
+          pageDrawings: cleanDrawings,
+          updatedAtMs: Number(item.updatedAtMs) || Date.now(),
+        };
+      }
+      return Object.keys(outMap).length > 0 ? outMap : undefined;
+    };
+
     const examRaw = parsed.exam as Partial<SavedExamSession> | undefined;
     if (
       examRaw &&
@@ -379,11 +432,13 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
       examRaw.questionIds.length > 0
     ) {
       const optionOrders = sanitizeOptionOrders(examRaw.optionOrders);
+      const paperAnswers = sanitizeExamPaperAnswers(examRaw.paperAnswers);
       out.exam = {
         mode: 'exam',
         questionIds: examRaw.questionIds.map((id) => String(id)),
         answers:
           examRaw.answers && typeof examRaw.answers === 'object' ? examRaw.answers : {},
+        ...(paperAnswers ? { paperAnswers } : {}),
         ...(typeof examRaw.shuffleOptions === 'boolean'
           ? { shuffleOptions: examRaw.shuffleOptions }
           : {}),
@@ -901,15 +956,39 @@ export function sortQuestions(
   return indexed.map((item) => item.q);
 }
 
+export function hasExamPaperAnswerContent(paperAnswer?: ExamPaperAnswer): boolean {
+  if (!paperAnswer || !paperAnswer.pageDrawings) return false;
+  return Object.values(paperAnswer.pageDrawings).some(
+    (src) => typeof src === 'string' && src.trim().length > 0
+  );
+}
+
+export function isExamQuestionAnswered(
+  question: Question,
+  userAnswer: number | string | undefined,
+  paperAnswer?: ExamPaperAnswer
+): boolean {
+  if (question.type === 'mcq') {
+    return (
+      typeof userAnswer === 'number' ||
+      (typeof userAnswer === 'string' && userAnswer.trim() !== '')
+    );
+  }
+  const hasText = typeof userAnswer === 'string' && userAnswer.trim().length > 0;
+  return hasText || hasExamPaperAnswerContent(paperAnswer);
+}
+
 export function scoreMixedExam(
   examQuestions: Question[],
-  answers: Record<string, number | string | undefined>
+  answers: Record<string, number | string | undefined>,
+  paperAnswers?: Record<string, ExamPaperAnswer>
 ): ExamResultSummary {
   let correctCount = 0;
   let wrongCount = 0;
 
   const details: ExamAnswerDetail[] = examQuestions.map((question) => {
     const userAnswer = answers[question.id];
+    const paperAnswer = paperAnswers?.[question.id];
     let isCorrect = false;
 
     if (question.type === 'mcq') {
@@ -921,7 +1000,8 @@ export function scoreMixedExam(
             : NaN;
       isCorrect = !Number.isNaN(parsed) && parsed === question.correctIndex;
     } else {
-      isCorrect = typeof userAnswer === 'string' && userAnswer.trim().length > 0;
+      const hasText = typeof userAnswer === 'string' && userAnswer.trim().length > 0;
+      isCorrect = hasText || hasExamPaperAnswerContent(paperAnswer);
     }
 
     if (isCorrect) {
@@ -933,6 +1013,7 @@ export function scoreMixedExam(
     return {
       question,
       userAnswer,
+      ...(paperAnswer ? { paperAnswer } : {}),
       isCorrect,
     };
   });

@@ -7,6 +7,7 @@ import {
   Edit2,
   FileClock,
   ListOrdered,
+  PenTool,
   Play,
   Printer,
   Send,
@@ -14,10 +15,12 @@ import {
   Shuffle,
   Trash2,
   Trophy,
+  Type,
   XCircle,
 } from 'lucide-react';
 import type {
   Category,
+  ExamPaperAnswer,
   ExamResultSummary,
   Question,
   QuestionStatus,
@@ -34,11 +37,17 @@ import {
   formatClock,
   getUniqueGradeLevels,
   getUniqueSubjects,
+  hasExamPaperAnswerContent,
+  isExamQuestionAnswered,
   resolveCanonicalQuestion,
   resolveSavedQuestions,
   scoreMixedExam,
   updateQuestionInSessionList,
 } from '../utils/examLogic';
+import {
+  isPaperBackgroundDark,
+  resolvePaperBackgroundCss,
+} from '../utils/paperBackgrounds';
 import type { SoundEffect } from '../utils/sound';
 import {
   QuestionPickerPanel,
@@ -46,6 +55,8 @@ import {
 } from './QuestionPickerPanel';
 import { EditQuestionModal } from './EditQuestionModal';
 import type { PdfBookInitialPreset } from './PdfBookStudioModal';
+import { ExamEssayPaperSection } from './ExamEssayPaperSection';
+import { ExamEssayPaperModal } from './ExamEssayPaperModal';
 
 export interface ActiveExamSessionHandle {
   mode: SessionMode;
@@ -118,6 +129,12 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   const [answers, setAnswers] = useState<Record<string, number | string | undefined>>(
     {}
   );
+  const [paperAnswers, setPaperAnswers] = useState<Record<string, ExamPaperAnswer>>({});
+  const [essayInputModes, setEssayInputModes] = useState<Record<string, 'text' | 'paper'>>({});
+  const [fullscreenPaperTarget, setFullscreenPaperTarget] = useState<{
+    question: Question;
+    index: number;
+  } | null>(null);
   const [result, setResult] = useState<ExamResultSummary | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
 
@@ -126,6 +143,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     sessionShuffled,
     sessionOptionOrders,
     answers,
+    paperAnswers,
     result,
   });
   latestRef.current = {
@@ -133,6 +151,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     sessionShuffled,
     sessionOptionOrders,
     answers,
+    paperAnswers,
     result,
   };
 
@@ -142,6 +161,9 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setSessionShuffled(false);
     setSessionOptionOrders({});
     setAnswers({});
+    setPaperAnswers({});
+    setEssayInputModes({});
+    setFullscreenPaperTarget(null);
     setResult(null);
     setEditingQuestion(null);
   }, [onStopAndHideTimer]);
@@ -164,6 +186,9 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           mode: 'exam',
           questionIds: cur.examQuestions.map((q) => q.id),
           answers: { ...cur.answers },
+          ...(Object.keys(cur.paperAnswers).length > 0
+            ? { paperAnswers: { ...cur.paperAnswers } }
+            : {}),
           shuffleOptions: cur.sessionShuffled,
           optionOrders: cur.sessionShuffled ? cur.sessionOptionOrders : undefined,
           remainingSeconds: Math.max(1, Math.floor(remainingSeconds)),
@@ -195,7 +220,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       if (!examQuestions) return;
       onStopAndHideTimer();
       onClearSavedDraft();
-      const summary = scoreMixedExam(examQuestions, answers);
+      setFullscreenPaperTarget(null);
+      const summary = scoreMixedExam(examQuestions, answers, paperAnswers);
       setResult(summary);
       onCompleteExam(summary);
       onPlaySound('finish');
@@ -209,6 +235,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     [
       examQuestions,
       answers,
+      paperAnswers,
       onStopAndHideTimer,
       onClearSavedDraft,
       onCompleteExam,
@@ -261,6 +288,9 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setSessionOptionOrders(orders);
     setExamQuestions(prepared);
     setAnswers({});
+    setPaperAnswers({});
+    setEssayInputModes({});
+    setFullscreenPaperTarget(null);
     setResult(null);
     onStartExamTimer(mins);
   };
@@ -278,12 +308,25 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     const restored = applySessionOptionOrders(baseRestored, orders);
     const secs = Math.max(1, savedDraft.remainingSeconds);
     const mins = Math.max(1, Math.ceil(secs / 60));
+    const restoredPaperAnswers = savedDraft.paperAnswers || {};
+    const restoredModes: Record<string, 'text' | 'paper'> = {};
+    for (const rq of restored) {
+      if (rq.type === 'essay' && hasExamPaperAnswerContent(restoredPaperAnswers[rq.id])) {
+        const txt = savedDraft.answers?.[rq.id];
+        if (typeof txt !== 'string' || !txt.trim()) {
+          restoredModes[rq.id] = 'paper';
+        }
+      }
+    }
     onClearSavedDraft();
     setShuffleOptions(useShuffle);
     setSessionShuffled(useShuffle);
     setSessionOptionOrders(orders);
     setExamQuestions(restored);
     setAnswers(savedDraft.answers || {});
+    setPaperAnswers(restoredPaperAnswers);
+    setEssayInputModes(restoredModes);
+    setFullscreenPaperTarget(null);
     setResult(null);
     onStartExamTimer(mins, secs);
   };
@@ -300,6 +343,13 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     });
   };
 
+  const handleUpdatePaperAnswer = (qId: string, nextPaper: ExamPaperAnswer) => {
+    setPaperAnswers((prev) => ({
+      ...prev,
+      [qId]: nextPaper,
+    }));
+  };
+
   const handleConfirmSubmit = () => {
     onRequestConfirm(
       'បញ្ជាក់ការបញ្ជូនសន្លឹកកិច្ចការ',
@@ -313,6 +363,9 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     onStopAndHideTimer();
     setExamQuestions(null);
     setAnswers({});
+    setPaperAnswers({});
+    setEssayInputModes({});
+    setFullscreenPaperTarget(null);
     setResult(null);
     setEditingQuestion(null);
   };
@@ -339,7 +392,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
         sessionShuffled ? sessionOptionOrders : undefined
       );
       if (result) {
-        setResult(scoreMixedExam(next, answers));
+        setResult(scoreMixedExam(next, answers, paperAnswers));
       }
       return next;
     });
@@ -478,6 +531,14 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
               typeof item.userAnswer === 'string' && item.userAnswer.trim()
                 ? item.userAnswer
                 : '';
+            const hasPaper = hasExamPaperAnswerContent(item.paperAnswer);
+            const paperBgCss = resolvePaperBackgroundCss(item.paperAnswer?.paperBackground);
+            const isDarkPaperBg = isPaperBackgroundDark(item.paperAnswer?.paperBackground);
+            const paperPages = item.paperAnswer
+              ? Object.entries(item.paperAnswer.pageDrawings)
+                  .filter(([, src]) => typeof src === 'string' && src.trim().length > 0)
+                  .sort((a, b) => Number(a[0]) - Number(b[0]))
+              : [];
 
             return (
               <div
@@ -499,12 +560,51 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                     </button>
                   )}
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mb-2">
-                  ចម្លើយរបស់អ្នក៖{' '}
-                  <span className="italic">
-                    {essayText || 'មិនបានសរសេរ'}
-                  </span>
-                </p>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mb-2 space-y-2">
+                  <div>
+                    ចម្លើយរបស់អ្នក៖{' '}
+                    <span className="italic text-slate-700 dark:text-slate-200">
+                      {essayText || (!hasPaper ? 'មិនបានសរសេរ' : 'បានសរសេរលើក្រដាស')}
+                    </span>
+                  </div>
+                  {paperPages.length > 0 && item.paperAnswer && (
+                    <div
+                      data-testid={`exam-result-paper-${q.id}`}
+                      className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                    >
+                      {paperPages.map(([pageIdx, dataUrl]) => (
+                        <div
+                          key={pageIdx}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden bg-slate-50 dark:bg-slate-900"
+                        >
+                          <div className="px-2.5 py-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+                            ក្រដាសចម្លើយ · ទំព័រទី {Number(pageIdx) + 1}
+                          </div>
+                          <div
+                            style={paperBgCss ? { backgroundImage: paperBgCss } : undefined}
+                            className={`relative aspect-[16/10] w-full overflow-hidden ${
+                              paperBgCss ? '' : 'bg-white'
+                            } ${isDarkPaperBg ? 'paper-bg-dark' : ''}`}
+                          >
+                            <div
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute inset-0 z-0 ${item.paperAnswer!.paperStyle} ${
+                                paperBgCss ? 'paper-pattern-transparent' : ''
+                              }`}
+                            />
+                            <img
+                              src={dataUrl}
+                              alt={`ចម្លើយក្រដាស ទំព័រទី ${Number(pageIdx) + 1}`}
+                              className={`relative z-10 w-full h-full object-contain ${
+                                isDarkPaperBg ? 'mix-blend-normal' : 'mix-blend-multiply'
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="text-xs bg-amber-50 dark:bg-amber-950/40 p-3 rounded-xl text-slate-700 dark:text-slate-200 whitespace-pre-line">
                   <b>អត្រាកំណែគំរូ៖</b>
                   {'\n'}
@@ -521,7 +621,9 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   }
 
   if (examQuestions) {
-    const answeredCount = Object.keys(answers).length;
+    const answeredCount = examQuestions.filter((qItem) =>
+      isExamQuestionAnswered(qItem, answers[qItem.id], paperAnswers[qItem.id])
+    ).length;
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         {/* Exam Top Bar */}
@@ -564,10 +666,11 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             </span>
             <div className="flex items-center gap-1.5">
               {examQuestions.map((qItem, idx) => {
-                const rawAns = answers[qItem.id];
-                const isAnswered =
-                  typeof rawAns === 'number' ||
-                  (typeof rawAns === 'string' && rawAns.trim().length > 0);
+                const isAnswered = isExamQuestionAnswered(
+                  qItem,
+                  answers[qItem.id],
+                  paperAnswers[qItem.id]
+                );
                 return (
                   <button
                     key={qItem.id}
@@ -660,25 +763,37 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
               );
             }
 
+            const essayMode = essayInputModes[q.id] || 'text';
+            const currentPaper = paperAnswers[q.id];
+            const hasPaperContent = hasExamPaperAnswerContent(currentPaper);
+            const paperFilledPages = currentPaper
+              ? Object.values(currentPaper.pageDrawings).filter(
+                  (src) => typeof src === 'string' && src.trim().length > 0
+                ).length
+              : 0;
+
             return (
               <div
                 key={q.id}
                 id={`exam-question-${q.id}`}
-                className="bg-white dark:bg-slate-800 p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
+                className="bg-white dark:bg-slate-800 p-5 sm:p-6 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-bold text-purple-600 dark:text-purple-400">
-                      សំណួរទី {index + 1} • {q.subject}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-purple-600 dark:text-purple-400">
+                    <span>សំណួរទី {index + 1}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{q.subject}</span>
                     {q.gradeLevel && (
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
-                        {q.gradeLevel}
-                      </span>
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-amber-700 dark:text-amber-300">
+                          {q.gradeLevel}
+                        </span>
+                      </>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-700">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
                       សំណួរសរសេរ
                     </span>
                     {onEditQuestion && (
@@ -694,17 +809,131 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
                   </div>
                 </div>
                 <p className="font-bold text-base mb-4">{q.question}</p>
-                <textarea
-                  rows={4}
-                  value={typeof answers[q.id] === 'string' ? (answers[q.id] as string) : ''}
-                  onChange={(e) => handleRecordAnswer(q.id, e.target.value)}
-                  placeholder="សរសេរចម្លើយរបស់អ្នកនៅទីនេះ..."
-                  className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
-                />
+
+                {/* Essay Input Switcher: Typing vs Paper Writing */}
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div
+                    role="tablist"
+                    aria-label="វិធីសាស្ត្រឆ្លើយសំណួរសរសេរ"
+                    className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900/70"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={essayMode === 'text'}
+                      data-testid={`exam-essay-mode-text-${q.id}`}
+                      onClick={() =>
+                        setEssayInputModes((prev) => ({ ...prev, [q.id]: 'text' }))
+                      }
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
+                        essayMode === 'text'
+                          ? 'bg-white dark:bg-slate-800 text-indigo-600 dark:text-indigo-300 shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Type className="w-3.5 h-3.5 shrink-0" />
+                      <span>វាយអក្សរ</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={essayMode === 'paper'}
+                      data-testid={`exam-essay-mode-paper-${q.id}`}
+                      onClick={() =>
+                        setEssayInputModes((prev) => ({ ...prev, [q.id]: 'paper' }))
+                      }
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition ${
+                        essayMode === 'paper'
+                          ? 'bg-purple-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        សរសេរលើក្រដាស
+                        {hasPaperContent ? ` (${paperFilledPages})` : ''}
+                      </span>
+                    </button>
+                  </div>
+
+                  {essayMode === 'text' && (
+                    <button
+                      type="button"
+                      data-testid={`exam-open-paper-shortcut-${q.id}`}
+                      onClick={() => {
+                        setEssayInputModes((prev) => ({ ...prev, [q.id]: 'paper' }));
+                        setFullscreenPaperTarget({ question: q, index });
+                      }}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-900/30 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                    >
+                      <PenTool className="w-3.5 h-3.5 shrink-0" />
+                      <span>បើកក្រដាសសរសេរពេញអេក្រង់</span>
+                    </button>
+                  )}
+                </div>
+
+                {essayMode === 'text' ? (
+                  <div className="space-y-2">
+                    <textarea
+                      rows={4}
+                      value={typeof answers[q.id] === 'string' ? (answers[q.id] as string) : ''}
+                      onChange={(e) => handleRecordAnswer(q.id, e.target.value)}
+                      placeholder="សរសេរចម្លើយរបស់អ្នកនៅទីនេះ..."
+                      className="w-full p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    {hasPaperContent && (
+                      <div className="flex items-center justify-between text-xs text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/30 px-3 py-2 rounded-xl border border-purple-200/80 dark:border-purple-800/60">
+                        <span>មានចម្លើយសរសេរលើក្រដាសចំនួន {paperFilledPages} ទំព័រ</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEssayInputModes((prev) => ({ ...prev, [q.id]: 'paper' }))
+                          }
+                          className="font-bold underline hover:no-underline"
+                        >
+                          មើល / សរសេរបន្ត
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <ExamEssayPaperSection
+                    questionId={q.id}
+                    paperAnswer={currentPaper}
+                    onChangePaperAnswer={(nextPaper) =>
+                      handleUpdatePaperAnswer(q.id, nextPaper)
+                    }
+                    onOpenFullscreen={() =>
+                      setFullscreenPaperTarget({ question: q, index })
+                    }
+                  />
+                )}
               </div>
             );
           })}
         </div>
+
+        <ExamEssayPaperModal
+          open={Boolean(fullscreenPaperTarget)}
+          question={fullscreenPaperTarget?.question || null}
+          questionNumber={(fullscreenPaperTarget?.index ?? 0) + 1}
+          initialPaperAnswer={
+            fullscreenPaperTarget
+              ? paperAnswers[fullscreenPaperTarget.question.id]
+              : undefined
+          }
+          onSaveAndClose={(nextPaper) => {
+            if (fullscreenPaperTarget) {
+              handleUpdatePaperAnswer(fullscreenPaperTarget.question.id, nextPaper);
+              setEssayInputModes((prev) => ({
+                ...prev,
+                [fullscreenPaperTarget.question.id]: 'paper',
+              }));
+            }
+            setFullscreenPaperTarget(null);
+          }}
+          onClose={() => setFullscreenPaperTarget(null)}
+        />
 
         {editModalElement}
       </div>
@@ -715,7 +944,13 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     ? resolveSavedQuestions(savedDraft.questionIds, questions)
     : [];
   const savedAnsweredCount = savedDraft
-    ? Object.keys(savedDraft.answers || {}).length
+    ? resolvedDraftQuestions.filter((rq) =>
+        isExamQuestionAnswered(
+          rq,
+          savedDraft.answers?.[rq.id],
+          savedDraft.paperAnswers?.[rq.id]
+        )
+      ).length
     : 0;
 
   return (

@@ -255,9 +255,18 @@ export interface ConfirmDialogState {
   onConfirm: (() => void) | null;
 }
 
+export interface ExamPaperAnswer {
+  paperStyle: PaperStyle;
+  paperBackground?: PaperBackgroundConfig;
+  pageCount: number;
+  pageDrawings: Record<number, string>;
+  updatedAtMs: number;
+}
+
 export interface ExamAnswerDetail {
   question: Question;
   userAnswer: number | string | undefined;
+  paperAnswer?: ExamPaperAnswer;
   isCorrect: boolean;
 }
 
@@ -346,6 +355,7 @@ export interface SavedExamSession {
   mode: 'exam';
   questionIds: string[];
   answers: Record<string, number | string | undefined>;
+  paperAnswers?: Record<string, ExamPaperAnswer>;
   shuffleOptions?: boolean;
   optionOrders?: Record<string, number[]>;
   remainingSeconds: number;

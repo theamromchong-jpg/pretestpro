@@ -109,6 +109,7 @@ function persistSavedSessions(map: SavedSessionsMap): void {
         pen_general: map.pen_general
           ? { ...map.pen_general, pageDrawings: undefined }
           : undefined,
+        exam: map.exam ? { ...map.exam, paperAnswers: undefined } : undefined,
       };
       window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(lite));
     } catch {
