@@ -13,6 +13,7 @@ import type {
   SavedSessionsMap,
   SessionMode,
 } from '../types/exam';
+import { sanitizePaperBackgroundConfig } from './paperBackgrounds';
 
 export function formatClock(totalSeconds: number): string {
   const clamped = Math.max(0, Math.floor(totalSeconds));
@@ -334,6 +335,12 @@ export function parseSavedSessionsMap(raw: string | null): SavedSessionsMap {
           rawPen.paperSize === 'screen'
             ? rawPen.paperSize
             : undefined,
+        ...(rawPen.paperBackground
+          ? (() => {
+              const sanitizedBg = sanitizePaperBackgroundConfig(rawPen.paperBackground);
+              return sanitizedBg.presetId !== 'default' ? { paperBackground: sanitizedBg } : {};
+            })()
+          : {}),
         pageDrawings:
           rawPen.pageDrawings && typeof rawPen.pageDrawings === 'object'
             ? rawPen.pageDrawings

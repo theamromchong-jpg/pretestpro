@@ -88,6 +88,10 @@ import {
   wordBlocksHaveContent,
 } from '../utils/wordDocument';
 import {
+  isPaperBackgroundDark,
+  resolvePaperBackgroundCss,
+} from '../utils/paperBackgrounds';
+import {
   PaperWordEditor,
   type PaperWordEditorHandle,
   type WordSelectionState,
@@ -192,6 +196,8 @@ const SlideMiniPreview = memo<SlideMiniPreviewProps>(
       () => getPaperGridMetrics(slide.paperStyle, logicalW, 16, 1.5),
       [slide.paperStyle, logicalW]
     );
+    const slideBgCss = resolvePaperBackgroundCss(slide.paperBackground);
+    const slideBgDark = isPaperBackgroundDark(slide.paperBackground);
 
     return (
       <div
@@ -224,9 +230,26 @@ const SlideMiniPreview = memo<SlideMiniPreviewProps>(
 
           {/* Paper Surface */}
           <div
-            style={{ width: `${logicalW}px`, height: `${bodyH}px` }}
-            className={`relative presentation-paper-sheet ${slide.paperStyle}`}
+            style={{
+              width: `${logicalW}px`,
+              height: `${bodyH}px`,
+              ...(slideBgCss
+                ? {
+                    background: slideBgCss,
+                    color: slideBgDark ? '#f8fafc' : '#0f172a',
+                  }
+                : {}),
+            }}
+            className={`relative presentation-paper-sheet ${
+              slideBgCss ? (slideBgDark ? 'paper-bg-dark' : '') : slide.paperStyle
+            }`}
           >
+            {slideBgCss && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 z-0 ${slide.paperStyle} paper-pattern-transparent`}
+              />
+            )}
             {hasWordContent && (
               <div
                 style={{
@@ -309,7 +332,9 @@ const SlideMiniPreview = memo<SlideMiniPreviewProps>(
                 src={inkDataUrl}
                 alt=""
                 draggable={false}
-                className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+                className={`absolute inset-0 w-full h-full object-fill pointer-events-none ${
+                  slideBgDark ? 'mix-blend-normal' : 'mix-blend-multiply'
+                }`}
               />
             )}
           </div>
@@ -2141,13 +2166,36 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                   </div>
 
                   {/* Interactive Slide Paper Body */}
-                  <div
-                    style={{
-                      width: `${activeSlideTotalW}px`,
-                      height: `${activeSlideBodyH}px`,
-                    }}
-                    className={`relative presentation-paper-sheet ${activeSlide.paperStyle}`}
-                  >
+                  {(() => {
+                    const activeBgCss = resolvePaperBackgroundCss(activeSlide.paperBackground);
+                    const activeBgDark = isPaperBackgroundDark(activeSlide.paperBackground);
+                    return (
+                      <div
+                        style={{
+                          width: `${activeSlideTotalW}px`,
+                          height: `${activeSlideBodyH}px`,
+                          ...(activeBgCss
+                            ? {
+                                background: activeBgCss,
+                                color: activeBgDark ? '#f8fafc' : '#0f172a',
+                              }
+                            : {}),
+                        }}
+                        className={`relative presentation-paper-sheet ${
+                          activeBgCss
+                            ? activeBgDark
+                              ? 'paper-bg-dark'
+                              : ''
+                            : activeSlide.paperStyle
+                        }`}
+                      >
+                        {activeBgCss && (
+                          <div
+                            aria-hidden="true"
+                            data-testid="presentation-pattern-overlay"
+                            className={`pointer-events-none absolute inset-0 z-0 ${activeSlide.paperStyle} paper-pattern-transparent`}
+                          />
+                        )}
                     <PaperWordEditor
                       ref={wordEditorRef}
                       sheetKey={`present::${activeSlide.meta.key}`}
@@ -2207,12 +2255,18 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       onPointerCancel={handleInkPointerUp}
                       style={{ touchAction: 'none' }}
                       className={`absolute inset-0 w-full h-full block ${
+                        isPaperBackgroundDark(activeSlide.paperBackground)
+                          ? 'mix-blend-normal'
+                          : 'mix-blend-multiply'
+                      } ${
                         isDrawingTool
                           ? 'z-30 pointer-events-auto cursor-crosshair'
                           : 'z-15 pointer-events-none'
                       }`}
                     />
-                  </div>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             )}

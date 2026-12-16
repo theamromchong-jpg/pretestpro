@@ -231,6 +231,61 @@ canvas.drawing-surface {
   -webkit-backface-visibility: hidden;
 }
 
+/* Transparent Paper Pattern Overlay (used over Mixed Gradient Backgrounds) */
+.paper-pattern-transparent,
+.dark .paper-pattern-transparent,
+.presentation-paper-sheet.paper-pattern-transparent {
+  background-color: transparent !important;
+}
+
+.paper-khmer-notebook.paper-pattern-transparent,
+.dark .paper-khmer-notebook.paper-pattern-transparent,
+.presentation-paper-sheet.paper-khmer-notebook.paper-pattern-transparent {
+  background-image:
+    linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 86.5px, transparent 86.5px),
+    linear-gradient(to bottom, rgba(71, 85, 105, 0.55) 1px, transparent 1px),
+    linear-gradient(to right, rgba(71, 85, 105, 0.48) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.42) 1px, transparent 1px);
+  background-size:
+    100% 100%,
+    100% 40px,
+    40px 100%,
+    100% 10px;
+  background-position:
+    0 0,
+    0 0,
+    86px 0,
+    0 0;
+}
+
+.paper-bg-dark .paper-lined.paper-pattern-transparent {
+  background-image: linear-gradient(rgba(226, 232, 240, 0.28) 1px, transparent 1px);
+}
+
+.paper-bg-dark .paper-grid.paper-pattern-transparent {
+  background-image:
+    linear-gradient(to right, rgba(226, 232, 240, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(226, 232, 240, 0.25) 1px, transparent 1px);
+}
+
+.paper-bg-dark .paper-dotted.paper-pattern-transparent {
+  background-image: radial-gradient(rgba(226, 232, 240, 0.42) 1.5px, transparent 1.5px);
+}
+
+.paper-bg-dark .paper-exam.paper-pattern-transparent {
+  background-image:
+    linear-gradient(to right, transparent 48px, #f472b6 48px, #f472b6 50px, transparent 50px),
+    linear-gradient(to bottom, rgba(226, 232, 240, 0.28) 1px, transparent 1px);
+}
+
+.paper-bg-dark .paper-khmer-notebook.paper-pattern-transparent {
+  background-image:
+    linear-gradient(to right, transparent 84px, #f472b6 84px, #f472b6 86.5px, transparent 86.5px),
+    linear-gradient(to bottom, rgba(226, 232, 240, 0.38) 1px, transparent 1px),
+    linear-gradient(to right, rgba(226, 232, 240, 0.3) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(226, 232, 240, 0.18) 1px, transparent 1px);
+}
+
 /* Slideshow Animation Transitions (GPU compositor-only transform + opacity) */
 @keyframes slideFadeIn {
   from {

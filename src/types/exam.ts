@@ -45,6 +45,25 @@ export type PaperStyle =
   | 'paper-dotted'
   | 'paper-blank';
 
+export type PaperBackgroundPresetId =
+  | 'default'
+  | 'pastel-sunset'
+  | 'ocean-mint'
+  | 'aurora-dream'
+  | 'warm-peach'
+  | 'lavender-sky'
+  | 'emerald-breeze'
+  | 'rainbow-soft'
+  | 'royal-violet'
+  | 'midnight-nebula'
+  | 'custom';
+
+export interface PaperBackgroundConfig {
+  presetId: PaperBackgroundPresetId;
+  colors: string[];
+  angleDeg: number;
+}
+
 export type PaperSizeMode = 'screen' | 'a4-portrait' | 'a4-landscape';
 
 export type SlideshowTransition = 'fade' | 'slide' | 'zoom' | 'flip' | 'push' | 'none';
@@ -314,6 +333,7 @@ export interface SavedPenSession {
   pageCounts: Record<string, number>;
   activePageIndex: number;
   paperStyle: PaperStyle;
+  paperBackground?: PaperBackgroundConfig;
   paperSize?: PaperSizeMode;
   pageDrawings?: Record<string, Record<number, string>>;
   pageElements?: Record<string, PaperElement[]>;

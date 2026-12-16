@@ -16,6 +16,7 @@ import {
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import type {
+  PaperBackgroundConfig,
   PaperElement,
   PaperImageElement,
   PaperStyle,
@@ -23,6 +24,10 @@ import type {
   Question,
   WordParagraphBlock,
 } from '../types/exam';
+import {
+  drawPaperBackgroundGradientOnCtx,
+  isPaperBackgroundDark,
+} from './paperBackgrounds';
 import {
   clampImageBorderRadius,
   clampImageBorderWidth,
@@ -208,14 +213,23 @@ function drawPaperPattern(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  paperStyle: PaperStyle
+  paperStyle: PaperStyle,
+  transparentBase = false,
+  darkBg = false
 ): void {
   ctx.save();
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, width, height);
+  if (!transparentBase) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  const primaryLineColor = darkBg ? 'rgba(226, 232, 240, 0.30)' : '#e2e8f0';
+  const dotColor = darkBg ? 'rgba(226, 232, 240, 0.42)' : '#cbd5e1';
+  const examLineColor = darkBg ? 'rgba(226, 232, 240, 0.30)' : '#cbd5e1';
+  const examMarginColor = darkBg ? '#f472b6' : '#0f172a';
 
   if (paperStyle === 'paper-lined') {
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = primaryLineColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let y = 32; y < height; y += 32) {
@@ -224,7 +238,7 @@ function drawPaperPattern(
     }
     ctx.stroke();
   } else if (paperStyle === 'paper-grid') {
-    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeStyle = primaryLineColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = 24; x < width; x += 24) {
@@ -237,7 +251,7 @@ function drawPaperPattern(
     }
     ctx.stroke();
   } else if (paperStyle === 'paper-dotted') {
-    ctx.fillStyle = '#cbd5e1';
+    ctx.fillStyle = dotColor;
     for (let y = 10; y < height; y += 20) {
       for (let x = 10; x < width; x += 20) {
         ctx.beginPath();
@@ -246,7 +260,7 @@ function drawPaperPattern(
       }
     }
   } else if (paperStyle === 'paper-exam') {
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = examLineColor;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let y = 28; y < height; y += 30) {
@@ -255,7 +269,7 @@ function drawPaperPattern(
     }
     ctx.stroke();
 
-    ctx.fillStyle = '#0f172a';
+    ctx.fillStyle = examMarginColor;
     ctx.fillRect(48, 0, 2, height);
   } else if (paperStyle === 'paper-khmer-notebook') {
     const marginX = 84;
@@ -263,7 +277,7 @@ function drawPaperPattern(
     const subPitch = 10;
 
     // 1. Minor horizontal sub-lines (right of magenta margin only)
-    ctx.strokeStyle = '#cbd5e1';
+    ctx.strokeStyle = darkBg ? 'rgba(226, 232, 240, 0.18)' : 'rgba(148, 163, 184, 0.52)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let y = subPitch; y < height; y += subPitch) {
@@ -274,7 +288,7 @@ function drawPaperPattern(
     ctx.stroke();
 
     // 2. Vertical column lines (right of magenta margin)
-    ctx.strokeStyle = '#64748b';
+    ctx.strokeStyle = darkBg ? 'rgba(226, 232, 240, 0.32)' : 'rgba(71, 85, 105, 0.52)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let x = marginX + 2 + gridPitch; x < width; x += gridPitch) {
@@ -292,7 +306,7 @@ function drawPaperPattern(
     ctx.stroke();
 
     // 4. Bold pink/magenta margin line
-    ctx.fillStyle = '#ec4899';
+    ctx.fillStyle = darkBg ? '#f472b6' : '#ec4899';
     ctx.fillRect(marginX, 0, 2.5, height);
   }
   ctx.restore();
@@ -644,6 +658,7 @@ export async function renderPenSheetComposite(params: {
   elements?: PaperElement[];
   wordBlocks?: WordParagraphBlock[];
   paperStyle: PaperStyle;
+  paperBackground?: PaperBackgroundConfig;
   includePaperBackground: boolean;
   includeHeader: boolean;
   forceOpaqueBackground: boolean;
@@ -657,6 +672,7 @@ export async function renderPenSheetComposite(params: {
     elements,
     wordBlocks,
     paperStyle,
+    paperBackground,
     includePaperBackground,
     includeHeader,
     forceOpaqueBackground,
@@ -719,8 +735,11 @@ export async function renderPenSheetComposite(params: {
   ctx.save();
   ctx.translate(0, headerHeight);
 
+  let bgIsDark = false;
   if (includePaperBackground) {
-    drawPaperPattern(ctx, w, h, paperStyle);
+    const hasGradient = drawPaperBackgroundGradientOnCtx(ctx, w, h, paperBackground);
+    bgIsDark = hasGradient && isPaperBackgroundDark(paperBackground);
+    drawPaperPattern(ctx, w, h, paperStyle, hasGradient, bgIsDark);
   } else if (forceOpaqueBackground) {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, w, h);
@@ -738,16 +757,17 @@ export async function renderPenSheetComposite(params: {
     await drawPaperElementsOnCtx(ctx, elements);
   }
 
+  const inkBlendOp = bgIsDark ? 'source-over' : 'multiply';
   if (sourceCanvas && sourceCanvas.width > 0 && sourceCanvas.height > 0) {
     ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalCompositeOperation = inkBlendOp;
     ctx.drawImage(sourceCanvas, 0, 0, w, h);
     ctx.restore();
   } else if (sourceDataUrl) {
     const img = await loadDataUrlImage(sourceDataUrl);
     if (img) {
       ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalCompositeOperation = inkBlendOp;
       ctx.drawImage(img, 0, 0, w, h);
       ctx.restore();
     }

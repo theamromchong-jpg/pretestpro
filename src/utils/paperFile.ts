@@ -1,5 +1,6 @@
 import type {
   KhmerFontId,
+  PaperBackgroundConfig,
   PaperElement,
   PaperSizeMode,
   PaperStyle,
@@ -7,6 +8,11 @@ import type {
   Question,
   WordParagraphBlock,
 } from '../types/exam';
+import {
+  isPaperBackgroundDark,
+  resolvePaperBackgroundCss,
+  sanitizePaperBackgroundConfig,
+} from './paperBackgrounds';
 import {
   clampFontSize,
   clampImageBorderRadius,
@@ -53,6 +59,7 @@ export interface PaperWorkspaceFileV1 {
   exportedAt: string;
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  paperBackground?: PaperBackgroundConfig;
   questionIds: string[];
   activeQuestionIndex: number;
   activePageIndex: number;
@@ -269,6 +276,7 @@ export function buildPaperFileFilename(
 export function buildPaperWorkspacePayload(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  paperBackground?: PaperBackgroundConfig;
   workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
@@ -286,6 +294,10 @@ export function buildPaperWorkspacePayload(params: {
     pageCounts[sheet.questionId] = Math.max(prevCount, sheet.pageIndex + 1);
   }
 
+  const sanitizedBg = params.paperBackground
+    ? sanitizePaperBackgroundConfig(params.paperBackground)
+    : undefined;
+
   return {
     format: PAPER_FILE_FORMAT,
     version: PAPER_FILE_VERSION,
@@ -293,6 +305,9 @@ export function buildPaperWorkspacePayload(params: {
     exportedAt: params.nowIso || new Date().toISOString(),
     paperStyle: params.paperStyle,
     paperSize: params.paperSize,
+    ...(sanitizedBg && sanitizedBg.presetId !== 'default'
+      ? { paperBackground: sanitizedBg }
+      : {}),
     questionIds,
     activeQuestionIndex: Math.max(0, params.activeQuestionIndex),
     activePageIndex: Math.max(0, params.activePageIndex),
@@ -314,6 +329,7 @@ export function buildPaperWorkspacePayload(params: {
 export function serializePaperWorkspaceFile(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  paperBackground?: PaperBackgroundConfig;
   workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
@@ -491,6 +507,7 @@ function renderHtmlElementsLayer(elements: PaperElement[]): string {
 export function serializePaperWorkspaceHtmlFile(params: {
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  paperBackground?: PaperBackgroundConfig;
   workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
@@ -512,6 +529,8 @@ export function serializePaperWorkspaceHtmlFile(params: {
     params.pageHeight
   );
   const isGeneralMode = payload.workspaceMode === 'general';
+  const bgCss = resolvePaperBackgroundCss(payload.paperBackground);
+  const bgDark = isPaperBackgroundDark(payload.paperBackground);
 
   const sheetsHtml = payload.sheets
     .map((sheet, idx) => {
@@ -523,7 +542,7 @@ export function serializePaperWorkspaceHtmlFile(params: {
       const elementsHtml = renderHtmlElementsLayer(sheet.elements);
       const inkHtml =
         sheet.drawingDataUrl && isSafeImageSrc(sheet.drawingDataUrl)
-          ? `<img class="ink-layer" src="${escapeHtml(sheet.drawingDataUrl)}" alt="" />`
+          ? `<img class="ink-layer${bgDark ? ' ink-normal' : ''}" src="${escapeHtml(sheet.drawingDataUrl)}" alt="" />`
           : '';
       const gradeTag = sheet.gradeLevel
         ? `<span class="meta-badge">${escapeHtml(sheet.gradeLevel)}</span>`
@@ -531,6 +550,12 @@ export function serializePaperWorkspaceHtmlFile(params: {
       const metaLabel = isGeneralMode
         ? `ផ្នែកទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}`
         : `លំហាត់ទី ${sheet.questionIndex + 1} • ទំព័រ ${sheet.pageIndex + 1}`;
+      const sheetBgStyle = bgCss
+        ? `background:${bgCss};color:${bgDark ? '#f8fafc' : '#0f172a'};`
+        : '';
+      const patternOverlayHtml = bgCss
+        ? `<div class="paper-pattern-overlay ${payload.paperStyle} paper-pattern-transparent"></div>`
+        : '';
       return `
       <section class="sheet-card">
         <header class="sheet-header">
@@ -543,7 +568,8 @@ export function serializePaperWorkspaceHtmlFile(params: {
           <p class="sheet-question">${escapeHtml(sheet.questionText || '')}</p>
         </header>
         <div class="sheet-stage" data-paper-w="${dims.width}" data-paper-h="${dims.height}">
-          <div class="paper-sheet ${payload.paperStyle}" style="width:${dims.width}px;height:${dims.height}px;">
+          <div class="paper-sheet${bgCss ? (bgDark ? ' paper-bg-dark' : '') : ` ${payload.paperStyle}`}" style="width:${dims.width}px;height:${dims.height}px;${sheetBgStyle}">
+            ${patternOverlayHtml}
             ${wordHtml}
             ${elementsHtml}
             ${inkHtml}
@@ -742,6 +768,40 @@ export function serializePaperWorkspaceHtmlFile(params: {
         linear-gradient(to right, #475569 2px, transparent 2px),
         linear-gradient(to bottom, #94a3b8 2px, transparent 2px);
     }
+    .paper-pattern-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .paper-pattern-transparent {
+      background-color: transparent !important;
+    }
+    .paper-khmer-notebook.paper-pattern-transparent {
+      background-image:
+        linear-gradient(to right, transparent 84px, #ec4899 84px, #ec4899 86.5px, transparent 86.5px),
+        linear-gradient(to bottom, rgba(71, 85, 105, 0.55) 1.25px, transparent 1.25px),
+        linear-gradient(to right, rgba(71, 85, 105, 0.48) 1.25px, transparent 1.25px),
+        linear-gradient(to bottom, rgba(148, 163, 184, 0.42) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 40px, 40px 100%, 100% 10px;
+      background-position: 0 0, 0 0, 86px 0, 0 0;
+    }
+    .paper-bg-dark .paper-lined.paper-pattern-transparent {
+      background-image: linear-gradient(rgba(226, 232, 240, 0.28) 1.25px, transparent 1.25px);
+    }
+    .paper-bg-dark .paper-grid.paper-pattern-transparent {
+      background-image:
+        linear-gradient(to right, rgba(226, 232, 240, 0.25) 1.25px, transparent 1.25px),
+        linear-gradient(to bottom, rgba(226, 232, 240, 0.25) 1.25px, transparent 1.25px);
+    }
+    .paper-bg-dark .paper-dotted.paper-pattern-transparent {
+      background-image: radial-gradient(rgba(226, 232, 240, 0.42) 1.6px, transparent 1.6px);
+    }
+    .paper-bg-dark .paper-exam.paper-pattern-transparent {
+      background-image:
+        linear-gradient(to right, transparent 48px, #f472b6 48px, #f472b6 50px, transparent 50px),
+        linear-gradient(to bottom, rgba(226, 232, 240, 0.28) 1.25px, transparent 1.25px);
+    }
     .word-layer {
       position: absolute;
       overflow: hidden;
@@ -770,6 +830,9 @@ export function serializePaperWorkspaceHtmlFile(params: {
       pointer-events: none;
       mix-blend-mode: multiply;
       z-index: 20;
+    }
+    .ink-layer.ink-normal {
+      mix-blend-mode: normal;
     }
     @media print {
       body { background: #ffffff; }
@@ -967,6 +1030,10 @@ export function parsePaperWorkspaceFile(rawText: string): PaperWorkspaceFileV1 {
       ? obj.workspaceMode
       : undefined;
 
+  const parsedBg = obj.paperBackground
+    ? sanitizePaperBackgroundConfig(obj.paperBackground)
+    : undefined;
+
   return {
     format: PAPER_FILE_FORMAT,
     version: PAPER_FILE_VERSION,
@@ -975,6 +1042,7 @@ export function parsePaperWorkspaceFile(rawText: string): PaperWorkspaceFileV1 {
       typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     paperStyle,
     paperSize,
+    ...(parsedBg && parsedBg.presetId !== 'default' ? { paperBackground: parsedBg } : {}),
     questionIds,
     activeQuestionIndex:
       typeof obj.activeQuestionIndex === 'number' &&
@@ -998,6 +1066,7 @@ export interface HydratedPaperWorkspace {
   pageWordDocs: Record<string, WordParagraphBlock[]>;
   paperStyle: PaperStyle;
   paperSize: PaperSizeMode;
+  paperBackground?: PaperBackgroundConfig;
   workspaceMode?: PenWorkspaceMode;
   activeQuestionIndex: number;
   activePageIndex: number;
@@ -1083,6 +1152,7 @@ export function hydrateWorkspaceFromPaperFile(
     pageWordDocs,
     paperStyle: file.paperStyle,
     paperSize: file.paperSize,
+    ...(file.paperBackground ? { paperBackground: file.paperBackground } : {}),
     ...(file.workspaceMode ? { workspaceMode: file.workspaceMode } : {}),
     activeQuestionIndex: safeQIdx,
     activePageIndex: safePageIdx,

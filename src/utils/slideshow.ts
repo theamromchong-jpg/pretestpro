@@ -1,4 +1,5 @@
 import type {
+  PaperBackgroundConfig,
   PaperElement,
   PaperStyle,
   SlideshowTransition,
@@ -35,6 +36,7 @@ export type BigPointerSize = 'md' | 'lg' | 'xl';
 export interface SlideLiveEntry {
   meta: PenSheetMeta;
   paperStyle: PaperStyle;
+  paperBackground?: PaperBackgroundConfig;
   logicalWidth: number;
   logicalHeight: number;
   drawingDataUrl?: string;

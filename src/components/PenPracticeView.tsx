@@ -62,6 +62,7 @@ import {
   RotateCw,
   Ruler,
   Save,
+  Search,
   Sparkles,
   Spline,
   Square,
@@ -86,6 +87,7 @@ import type {
   ImageBorderStyle,
   KhmerFontId,
   OverlayState,
+  PaperBackgroundConfig,
   PaperElement,
   PaperSizeMode,
   PaperStyle,
@@ -176,6 +178,14 @@ import { PenSlideshowModal } from './PenSlideshowModal';
 import { EasyTouchFloatingMenu } from './EasyTouchFloatingMenu';
 import { EditQuestionModal } from './EditQuestionModal';
 import { ImageEditorModal } from './ImageEditorModal';
+import { PaperBackgroundPicker } from './PaperBackgroundPicker';
+import { QuickDocSwitcherModal } from './QuickDocSwitcherModal';
+import {
+  DEFAULT_PAPER_BACKGROUND,
+  isPaperBackgroundDark,
+  resolvePaperBackgroundCss,
+  sanitizePaperBackgroundConfig,
+} from '../utils/paperBackgrounds';
 import type { SlideLiveEntry } from '../utils/slideshow';
 import {
   buildSessionSheetMetas,
@@ -445,6 +455,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [showEasyTouch, setShowEasyTouch] = useState<boolean>(false);
   const activeGeneralDocIdRef = useRef<string | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
+  const [showDocSwitcherModal, setShowDocSwitcherModal] = useState<boolean>(false);
   const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
   const [slideshowSlides, setSlideshowSlides] = useState<SlideLiveEntry[]>([]);
   const [slideshowStartIndex, setSlideshowStartIndex] = useState<number>(0);
@@ -472,6 +483,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [highlighterColor, setHighlighterColor] = useState<string>('#fde047');
   const [penWidth, setPenWidth] = useState<number>(4);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
+  const [paperBackground, setPaperBackground] = useState<PaperBackgroundConfig>(
+    DEFAULT_PAPER_BACKGROUND
+  );
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
   const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
   const [rulerControlsHidden, setRulerControlsHidden] = useState<boolean>(false);
@@ -955,6 +969,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setActiveWorkspaceMode('study');
     setSetupMode('study');
     setPaperStyle('paper-exam');
+    setPaperBackground(DEFAULT_PAPER_BACKGROUND);
     paperSizeRef.current = 'screen';
     setPaperSize('screen');
     setSessionQuestions(overrideSession.questions);
@@ -1013,6 +1028,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setActiveWorkspaceMode('study');
     setSetupMode('study');
     setPaperStyle('paper-exam');
+    setPaperBackground(DEFAULT_PAPER_BACKGROUND);
     paperSizeRef.current = 'screen';
     setPaperSize('screen');
     setSessionQuestions(chosen);
@@ -1165,11 +1181,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setSelectedElementIds([]);
     setMultiSelectMode(false);
     setFormatPainterActive(false);
+    activeGeneralDocIdRef.current = doc.id;
     setActiveGeneralDocId(doc.id);
     setGeneralTargetFolderId(doc.folderId || DEFAULT_GENERAL_FOLDER_ID);
     setActiveWorkspaceMode('general');
     setSetupMode('general');
     setPaperStyle(draft.paperStyle || 'paper-lined');
+    setPaperBackground(sanitizePaperBackgroundConfig(draft.paperBackground));
     paperSizeRef.current = draft.paperSize || 'screen';
     setPaperSize(draft.paperSize || 'screen');
     setSessionQuestions(restoredDocs);
@@ -1219,6 +1237,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       session: initialSession,
     });
     commitGeneralLibrary(nextState);
+    activeGeneralDocIdRef.current = savedDoc.id;
     setActiveGeneralDocId(savedDoc.id);
 
     onClearOverride();
@@ -1238,6 +1257,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setActiveWorkspaceMode('general');
     setSetupMode('general');
     setPaperStyle(workspace.paperStyle);
+    setPaperBackground(DEFAULT_PAPER_BACKGROUND);
     paperSizeRef.current = workspace.paperSize;
     setPaperSize(workspace.paperSize);
     setSessionQuestions(workspace.documents);
@@ -1260,6 +1280,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     activePageIndex,
     paperStyle,
     paperSize,
+    paperBackground,
     pageElements,
     pageWordDocs,
     activeWorkspaceMode,
@@ -1274,6 +1295,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     activePageIndex,
     paperStyle,
     paperSize,
+    paperBackground,
     pageElements,
     pageWordDocs,
     activeWorkspaceMode,
@@ -1291,6 +1313,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setToolbarHidden(false);
     setShowEasyTouch(false);
     setShowExportModal(false);
+    setShowDocSwitcherModal(false);
     setSlideshowOpen(false);
     setEditingQuestion(null);
     setEditingGeneralTitle(false);
@@ -1298,6 +1321,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setSelectedElementIds([]);
     setMultiSelectMode(false);
     setFormatPainterActive(false);
+    setPaperBackground(DEFAULT_PAPER_BACKGROUND);
     activeGeneralDocIdRef.current = null;
     setActiveGeneralDocId(null);
     setGeneralLibrary(loadGeneralLibrary());
@@ -1326,7 +1350,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key !== 'Escape') return;
-      if (showExportModal || slideshowOpen || editingQuestion || editingGeneralTitle) return;
+      if (
+        showExportModal ||
+        showDocSwitcherModal ||
+        slideshowOpen ||
+        editingQuestion ||
+        editingGeneralTitle
+      ) {
+        return;
+      }
       const target = ev.target as HTMLElement | null;
       if (
         target &&
@@ -1359,6 +1391,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     sessionQuestions,
     pageLocked,
     showExportModal,
+    showDocSwitcherModal,
     slideshowOpen,
     editingQuestion,
     editingGeneralTitle,
@@ -1422,6 +1455,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           activePageIndex: cur.activePageIndex,
           paperStyle: cur.paperStyle,
           paperSize: cur.paperSize,
+          ...(cur.paperBackground.presetId !== 'default'
+            ? { paperBackground: cur.paperBackground }
+            : {}),
           pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
           pageElements:
             Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
@@ -1488,6 +1524,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         activePageIndex: cur.activePageIndex,
         paperStyle: cur.paperStyle,
         paperSize: cur.paperSize,
+        ...(cur.paperBackground.presetId !== 'default'
+          ? { paperBackground: cur.paperBackground }
+          : {}),
         pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
         pageElements:
           Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
@@ -1565,6 +1604,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       activePageIndex: cur.activePageIndex,
       paperStyle: cur.paperStyle,
       paperSize: cur.paperSize,
+      ...(cur.paperBackground.presetId !== 'default'
+        ? { paperBackground: cur.paperBackground }
+        : {}),
       pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
       pageElements:
         Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
@@ -1589,6 +1631,69 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   }, [saveCurrentPageSnapshot]);
 
+  const handleOpenDocSwitcher = useCallback(() => {
+    const cur = latestPenRef.current;
+    if (cur.sessionQuestions && cur.activeWorkspaceMode === 'general') {
+      persistGeneralDocSilently();
+    }
+    setGeneralLibrary(loadGeneralLibrary());
+    setShowDocSwitcherModal(true);
+  }, [persistGeneralDocSilently]);
+
+  const handleQuickSwitchGeneralDoc = (doc: GeneralWorkDocument) => {
+    if (activeWorkspaceMode === 'general' && doc.id !== activeGeneralDocId) {
+      persistGeneralDocSilently();
+    }
+    const latestLib = loadGeneralLibrary();
+    const freshDoc = latestLib.documents.find((d) => d.id === doc.id) || doc;
+    setGeneralLibrary(latestLib);
+    setShowDocSwitcherModal(false);
+    handleOpenSavedGeneralDoc(freshDoc);
+    onNotify(`បានបើកឯកសារ "${freshDoc.title}"`, 'success');
+  };
+
+  const handleQuickCreateNewGeneralDoc = (title?: string, folderId?: string) => {
+    if (activeWorkspaceMode === 'general') {
+      persistGeneralDocSilently();
+    }
+    const targetFolder = folderId || generalTargetFolderId || DEFAULT_GENERAL_FOLDER_ID;
+    const chosenTitle = (title || '').trim() || 'ឯកសារការងារទូទៅថ្មី';
+    const workspace = createGeneralWorkWorkspace({
+      title: chosenTitle,
+      initialPages: 1,
+      paperStyle: 'paper-lined',
+      paperSize: 'screen',
+    });
+    const initialSession: SavedPenSession = {
+      mode: 'pen_general',
+      workspaceMode: 'general',
+      folderId: targetFolder,
+      questionIds: workspace.documents.map((q) => q.id),
+      generalDocuments: workspace.documents,
+      generalTitle: chosenTitle,
+      currentIndex: 0,
+      showSolution: false,
+      pageCounts: { ...workspace.pageCounts },
+      activePageIndex: 0,
+      paperStyle: workspace.paperStyle,
+      paperSize: workspace.paperSize,
+      remainingSeconds: 1800,
+      savedAtMs: Date.now(),
+    };
+    const latestLib = loadGeneralLibrary();
+    const { nextState, savedDoc } = saveDocumentToGeneralLibrary(latestLib, {
+      folderId: targetFolder,
+      title: chosenTitle,
+      presetId: 'notes',
+      session: initialSession,
+    });
+    if (commitGeneralLibrary(nextState)) {
+      setShowDocSwitcherModal(false);
+      handleOpenSavedGeneralDoc(savedDoc);
+      onNotify(`បានបង្កើតឯកសារថ្មី "${savedDoc.title}"`, 'success');
+    }
+  };
+
   useEffect(() => {
     if (!sessionQuestions || activeWorkspaceMode !== 'general') return;
     const timer = window.setTimeout(() => {
@@ -1605,6 +1710,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pageWordDocs,
     paperStyle,
     paperSize,
+    paperBackground,
     generalTargetFolderId,
     persistGeneralDocSilently,
   ]);
@@ -1651,6 +1757,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setActiveWorkspaceMode('study');
     setSetupMode('study');
     setPaperStyle(savedDraft.paperStyle || 'paper-exam');
+    setPaperBackground(sanitizePaperBackgroundConfig(savedDraft.paperBackground));
     paperSizeRef.current = savedDraft.paperSize || 'screen';
     setPaperSize(savedDraft.paperSize || 'screen');
     setSessionQuestions(restored);
@@ -1708,6 +1815,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setActiveWorkspaceMode('general');
     setSetupMode('general');
     setPaperStyle(savedGeneralDraft.paperStyle || 'paper-lined');
+    setPaperBackground(sanitizePaperBackgroundConfig(savedGeneralDraft.paperBackground));
     paperSizeRef.current = savedGeneralDraft.paperSize || 'screen';
     setPaperSize(savedGeneralDraft.paperSize || 'screen');
     setSessionQuestions(restoredDocs);
@@ -2073,6 +2181,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       return {
         meta,
         paperStyle,
+        paperBackground,
         logicalWidth,
         logicalHeight,
         drawingDataUrl,
@@ -2206,6 +2315,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const content = serializePaperWorkspaceHtmlFile({
       paperStyle,
       paperSize,
+      paperBackground,
       workspaceMode: activeWorkspaceMode,
       activeQuestionIndex: currentIndex,
       activePageIndex,
@@ -2249,6 +2359,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setActiveWorkspaceMode(nextMode);
       setSetupMode(nextMode);
       setPaperStyle(hydrated.paperStyle);
+      setPaperBackground(sanitizePaperBackgroundConfig(hydrated.paperBackground));
       paperSizeRef.current = hydrated.paperSize;
       setPaperSize(hydrated.paperSize);
       setPaperZoom(1);
@@ -2306,6 +2417,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const content = serializePaperWorkspaceHtmlFile({
         paperStyle,
         paperSize,
+        paperBackground,
         workspaceMode: activeWorkspaceMode,
         activeQuestionIndex: currentIndex,
         activePageIndex,
@@ -2352,6 +2464,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             elements: sheetElements,
             wordBlocks: sheetWordBlocks,
             paperStyle,
+            paperBackground,
             includePaperBackground: req.includePaperBackground,
             includeHeader: req.includeHeader,
             forceOpaqueBackground: forceOpaque,
@@ -5242,6 +5355,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           )}
           <button
             type="button"
+            data-testid="open-doc-switcher-btn"
+            onClick={handleOpenDocSwitcher}
+            aria-label="ស្វែងរក និងបើកឯកសារពេលកំពុងធ្វើការងារ"
+            title="ស្វែងរក & បើកឯកសារផ្សេងទៀតភ្លាមៗ"
+            className="px-2.5 sm:px-3 py-2 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-200 border border-sky-200 dark:border-sky-800 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 transition whitespace-nowrap"
+          >
+            <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">ស្វែងរកឯកសារ</span>
+          </button>
+          <button
+            type="button"
             onClick={handleOpenSlideshow}
             aria-label="បញ្ចាំងស្លាយជាមួយ Animation"
             className="px-2.5 sm:px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1 sm:gap-1.5 shadow-sm transition"
@@ -5543,6 +5667,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              data-testid="fullpage-open-doc-btn"
+              onClick={handleOpenDocSwitcher}
+              aria-label="ស្វែងរក និងបើកឯកសារ"
+              title="ស្វែងរក & បើកឯកសារផ្សេងទៀត"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-200 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">ស្វែងរកឯកសារ</span>
+            </button>
 
             <button
               type="button"
@@ -6482,6 +6618,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </select>
             </div>
 
+            <PaperBackgroundPicker
+              value={paperBackground}
+              onChange={setPaperBackground}
+              disabled={pageLocked}
+            />
+
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -7374,31 +7516,58 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }`}
       >
 
-        <div
-          ref={surfaceRef}
-          id="paper-surface"
-          data-paper-size={paperSize}
-          style={{
-            width: paperSize === 'screen' ? '100%' : `${paperLogicalSize.width}px`,
-            height: paperSize === 'screen' ? '100%' : `${paperLogicalSize.height}px`,
-            transform: `translate3d(${paperPan.x}px, ${paperPan.y}px, 0) scale(${
-              paperBaseScale * paperZoom
-            })`,
-            transformOrigin: '0 0',
-          }}
-          className={`relative shadow-md ${paperStyle}`}
-        >
-          <canvas
-            ref={canvasRef}
-            id="drawing-canvas"
-            onPointerDown={handleCanvasPointerDown}
-            onPointerMove={handleCanvasPointerMove}
-            onPointerUp={handleCanvasPointerUp}
-            onPointerCancel={handleCanvasPointerUp}
-            onLostPointerCapture={handleCanvasPointerUp}
-            style={{ touchAction: 'none' }}
-            className="drawing-surface relative z-20 w-full h-full block mix-blend-multiply dark:mix-blend-normal"
-          />
+        {(() => {
+          const activePaperBgCss = resolvePaperBackgroundCss(paperBackground);
+          const activePaperBgDark = isPaperBackgroundDark(paperBackground);
+          return (
+            <div
+              ref={surfaceRef}
+              id="paper-surface"
+              data-paper-size={paperSize}
+              style={{
+                width: paperSize === 'screen' ? '100%' : `${paperLogicalSize.width}px`,
+                height: paperSize === 'screen' ? '100%' : `${paperLogicalSize.height}px`,
+                transform: `translate3d(${paperPan.x}px, ${paperPan.y}px, 0) scale(${
+                  paperBaseScale * paperZoom
+                })`,
+                transformOrigin: '0 0',
+                ...(activePaperBgCss
+                  ? {
+                      background: activePaperBgCss,
+                      color: activePaperBgDark ? '#f8fafc' : '#0f172a',
+                    }
+                  : {}),
+              }}
+              className={`relative shadow-md ${
+                activePaperBgCss
+                  ? activePaperBgDark
+                    ? 'paper-bg-dark'
+                    : ''
+                  : paperStyle
+              }`}
+            >
+              {activePaperBgCss && (
+                <div
+                  aria-hidden="true"
+                  data-testid="paper-pattern-overlay"
+                  className={`pointer-events-none absolute inset-0 z-0 ${paperStyle} paper-pattern-transparent`}
+                />
+              )}
+              <canvas
+                ref={canvasRef}
+                id="drawing-canvas"
+                onPointerDown={handleCanvasPointerDown}
+                onPointerMove={handleCanvasPointerMove}
+                onPointerUp={handleCanvasPointerUp}
+                onPointerCancel={handleCanvasPointerUp}
+                onLostPointerCapture={handleCanvasPointerUp}
+                style={{ touchAction: 'none' }}
+                className={`drawing-surface relative z-20 w-full h-full block ${
+                  activePaperBgDark
+                    ? 'mix-blend-normal'
+                    : 'mix-blend-multiply dark:mix-blend-normal'
+                }`}
+              />
 
           <PaperWordEditor
             ref={wordEditorRef}
@@ -7474,7 +7643,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             style={{ opacity: 0 }}
             className="pointer-events-none absolute z-30 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-blue-400/40"
           />
-        </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Footer Controls (Hidden during Full-Page Lock so canvas fills screen height) */}
@@ -7665,9 +7836,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }}
       />
 
+      <QuickDocSwitcherModal
+        open={showDocSwitcherModal}
+        workspaceMode={activeWorkspaceMode}
+        library={generalLibrary}
+        activeGeneralDocId={activeGeneralDocId}
+        sessionQuestions={sessionQuestions}
+        currentQuestionIndex={currentIndex}
+        pageLocked={pageLocked}
+        onClose={() => setShowDocSwitcherModal(false)}
+        onSelectGeneralDoc={handleQuickSwitchGeneralDoc}
+        onJumpToStudyQuestion={(idx) => {
+          setShowDocSwitcherModal(false);
+          switchQuestion(idx);
+        }}
+        onCreateNewGeneralDoc={handleQuickCreateNewGeneralDoc}
+      />
+
       {(showEasyTouch || toolbarHidden) &&
         !slideshowOpen &&
         !showExportModal &&
+        !showDocSwitcherModal &&
         !editingImageElement &&
         !editingQuestion && (
           <EasyTouchFloatingMenu
@@ -7722,6 +7911,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             totalSections={total}
             paperSize={paperSize}
             paperStyle={paperStyle}
+            paperBackground={paperBackground}
             showSolution={showSolution}
             generalFolders={generalLibrary.folders}
             generalTargetFolderId={generalTargetFolderId}
@@ -7831,8 +8021,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onAddGeneralSection={handleAddGeneralSection}
             onChangePaperSize={handleChangePaperSize}
             onChangePaperStyle={setPaperStyle}
+            onChangePaperBackground={setPaperBackground}
             onChangeGeneralFolder={setGeneralTargetFolderId}
             onSaveToFolder={() => handleSaveCurrentGeneralDocToFolder(false)}
+            onOpenDocSwitcher={handleOpenDocSwitcher}
             onToggleSolution={() => setShowSolution((prev) => !prev)}
             onOpenSlideshow={handleOpenSlideshow}
             onOpenExport={handleOpenExportModal}

@@ -41,6 +41,7 @@ import {
   RotateCcw,
   Ruler,
   Save,
+  Search,
   Sparkles,
   Spline,
   Square,
@@ -61,6 +62,7 @@ import type {
   GeoOverlayType,
   KhmerFontId,
   OverlayState,
+  PaperBackgroundConfig,
   PaperSizeMode,
   PaperStyle,
   PenToolType,
@@ -83,6 +85,7 @@ import {
   type EasyTouchPoint,
   type EasyTouchSize,
 } from '../utils/easyTouch';
+import { PaperBackgroundPicker } from './PaperBackgroundPicker';
 
 export type EasyTouchTabId = 'draw' | 'word' | 'geometry' | 'paper';
 
@@ -125,6 +128,7 @@ interface EasyTouchFloatingMenuProps {
   totalSections: number;
   paperSize: PaperSizeMode;
   paperStyle: PaperStyle;
+  paperBackground: PaperBackgroundConfig;
   showSolution: boolean;
   generalFolders: GeneralWorkFolder[];
   generalTargetFolderId: string;
@@ -167,8 +171,10 @@ interface EasyTouchFloatingMenuProps {
   onAddGeneralSection: () => void;
   onChangePaperSize: (size: PaperSizeMode) => void;
   onChangePaperStyle: (style: PaperStyle) => void;
+  onChangePaperBackground: (bg: PaperBackgroundConfig) => void;
   onChangeGeneralFolder: (folderId: string) => void;
   onSaveToFolder: () => void;
+  onOpenDocSwitcher: () => void;
   onToggleSolution: () => void;
   onOpenSlideshow: () => void;
   onOpenExport: () => void;
@@ -228,6 +234,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   totalSections,
   paperSize,
   paperStyle,
+  paperBackground,
   showSolution,
   generalFolders,
   generalTargetFolderId,
@@ -269,8 +276,10 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onAddGeneralSection,
   onChangePaperSize,
   onChangePaperStyle,
+  onChangePaperBackground,
   onChangeGeneralFolder,
   onSaveToFolder,
+  onOpenDocSwitcher,
   onToggleSolution,
   onOpenSlideshow,
   onOpenExport,
@@ -1352,6 +1361,26 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                   <option value="paper-blank">ក្រដាសទទេ</option>
                 </select>
               </div>
+
+              <PaperBackgroundPicker
+                value={paperBackground}
+                onChange={onChangePaperBackground}
+                disabled={pageLocked}
+                compact
+              />
+
+              <button
+                type="button"
+                data-testid="easy-touch-open-doc-btn"
+                onClick={() => {
+                  setIsOpen(false);
+                  onOpenDocSwitcher();
+                }}
+                className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-sky-700 dark:text-sky-200 border border-sky-200 dark:border-sky-800 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+              >
+                <Search className="w-3.5 h-3.5 shrink-0" />
+                <span>ស្វែងរក & បើកឯកសារ</span>
+              </button>
 
               {/* General Folder / Study Solution */}
               {workspaceMode === 'general' ? (
