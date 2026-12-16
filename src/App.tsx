@@ -590,23 +590,48 @@ export default function App() {
     []
   );
 
-  const handleRequestExitSession = useCallback((targetTab: TabId | null = null) => {
-    const active = activeSessionRef.current;
-    if (!active) {
+  const autoSaveAndExitGeneralSession = useCallback(
+    (active: ActiveSessionHandle, targetTab: TabId | null) => {
+      const draft = active.buildDraft(timerSecondsLeftRef.current);
+      if (draft) {
+        handleSaveDraft(draft);
+      }
+      active.exitNow();
+      setExitPrompt({ open: false, mode: null, targetTab: null });
       if (targetTab) setActiveTab(targetTab);
-      return;
-    }
-    setExitPrompt({
-      open: true,
-      mode: active.mode,
-      targetTab,
-    });
-  }, []);
+      notify('បានរក្សាទុកឯកសារស្វ័យប្រវត្តិក្នុង Folder!', 'success');
+    },
+    [handleSaveDraft, notify]
+  );
+
+  const handleRequestExitSession = useCallback(
+    (targetTab: TabId | null = null) => {
+      const active = activeSessionRef.current;
+      if (!active) {
+        if (targetTab) setActiveTab(targetTab);
+        return;
+      }
+      if (active.mode === 'pen_general') {
+        autoSaveAndExitGeneralSession(active, targetTab);
+        return;
+      }
+      setExitPrompt({
+        open: true,
+        mode: active.mode,
+        targetTab,
+      });
+    },
+    [autoSaveAndExitGeneralSession]
+  );
 
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
       playSound('click');
       if (tab !== activeTab && activeSessionRef.current) {
+        if (activeSessionRef.current.mode === 'pen_general') {
+          autoSaveAndExitGeneralSession(activeSessionRef.current, tab);
+          return;
+        }
         setExitPrompt({
           open: true,
           mode: activeSessionRef.current.mode,
@@ -616,7 +641,7 @@ export default function App() {
       }
       setActiveTab(tab);
     },
-    [activeTab, playSound]
+    [activeTab, playSound, autoSaveAndExitGeneralSession]
   );
 
   const handleSaveAndExitSession = useCallback(() => {

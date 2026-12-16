@@ -441,6 +441,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [pageLocked, setPageLocked] = useState<boolean>(false);
   const [zoomLocked, setZoomLocked] = useState<boolean>(false);
   const [toolbarHidden, setToolbarHidden] = useState<boolean>(false);
+  const [showEasyTouch, setShowEasyTouch] = useState<boolean>(false);
+  const activeGeneralDocIdRef = useRef<string | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
   const [slideshowSlides, setSlideshowSlides] = useState<SlideLiveEntry[]>([]);
@@ -1276,6 +1278,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     generalTargetFolderId,
     activeGeneralDocId,
   };
+  activeGeneralDocIdRef.current = activeGeneralDocId;
 
   const exitImmediately = useCallback(() => {
     onStopAndHideTimer();
@@ -1284,6 +1287,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPageLocked(false);
     setZoomLocked(false);
     setToolbarHidden(false);
+    setShowEasyTouch(false);
     setShowExportModal(false);
     setSlideshowOpen(false);
     setEditingQuestion(null);
@@ -1292,6 +1296,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setSelectedElementIds([]);
     setMultiSelectMode(false);
     setFormatPainterActive(false);
+    activeGeneralDocIdRef.current = null;
     setActiveGeneralDocId(null);
     setGeneralLibrary(loadGeneralLibrary());
     loadedSheetKeyRef.current = null;
@@ -1405,7 +1410,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 generalDocuments: cur.sessionQuestions,
                 generalTitle: cur.sessionQuestions[0]?.question,
                 folderId: cur.generalTargetFolderId,
-                generalDocId: cur.activeGeneralDocId || undefined,
+                generalDocId:
+                  activeGeneralDocIdRef.current || cur.activeGeneralDocId || undefined,
               }
             : {}),
           currentIndex: cur.currentIndex,
@@ -1498,6 +1504,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       });
 
       if (commitGeneralLibrary(nextState)) {
+        activeGeneralDocIdRef.current = savedDoc.id;
         setActiveGeneralDocId(savedDoc.id);
         const folderName =
           nextState.folders.find((f) => f.id === savedDoc.folderId)?.name || 'ទូទៅ';
@@ -1509,6 +1516,109 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     },
     [saveCurrentPageSnapshot, commitGeneralLibrary, onNotify]
   );
+
+  const persistGeneralDocSilently = useCallback(() => {
+    const cur = latestPenRef.current;
+    if (
+      !cur.sessionQuestions ||
+      cur.sessionQuestions.length === 0 ||
+      cur.activeWorkspaceMode !== 'general'
+    ) {
+      return;
+    }
+    const activeQ = cur.sessionQuestions[cur.currentIndex];
+    if (activeQ) {
+      saveCurrentPageSnapshot(activeQ.id, cur.activePageIndex);
+    }
+
+    const pageDrawings: Record<string, Record<number, string>> = {};
+    for (const [qId, pages] of Object.entries(resumedDrawingsRef.current)) {
+      pageDrawings[qId] = { ...pages };
+    }
+    for (const [qId, pages] of Object.entries(pageSnapshotsRef.current)) {
+      if (!pageDrawings[qId]) pageDrawings[qId] = {};
+      for (const [pIdxStr, snapCanvas] of Object.entries(pages)) {
+        if (!snapCanvas) continue;
+        try {
+          pageDrawings[qId][Number(pIdxStr)] = snapCanvas.toDataURL('image/png');
+        } catch {
+          // Ignore canvas export errors
+        }
+      }
+    }
+
+    const targetTitle = cur.sessionQuestions[0]?.question || 'ឯកសារការងារទូទៅ';
+    const docId = activeGeneralDocIdRef.current || cur.activeGeneralDocId || undefined;
+    const snapshotSession: SavedPenSession = {
+      mode: 'pen_general',
+      workspaceMode: 'general',
+      folderId: cur.generalTargetFolderId,
+      generalDocId: docId,
+      questionIds: cur.sessionQuestions.map((q) => q.id),
+      generalDocuments: cur.sessionQuestions,
+      generalTitle: targetTitle,
+      currentIndex: cur.currentIndex,
+      showSolution: cur.showSolution,
+      pageCounts: { ...cur.pageCounts },
+      activePageIndex: cur.activePageIndex,
+      paperStyle: cur.paperStyle,
+      paperSize: cur.paperSize,
+      pageDrawings: Object.keys(pageDrawings).length > 0 ? pageDrawings : undefined,
+      pageElements:
+        Object.keys(cur.pageElements).length > 0 ? cur.pageElements : undefined,
+      pageWordDocs:
+        Object.keys(cur.pageWordDocs).length > 0 ? cur.pageWordDocs : undefined,
+      remainingSeconds: 1800,
+      savedAtMs: Date.now(),
+    };
+
+    const latestLib = loadGeneralLibrary();
+    const { nextState, savedDoc } = saveDocumentToGeneralLibrary(latestLib, {
+      docId,
+      folderId: cur.generalTargetFolderId,
+      title: targetTitle,
+      session: snapshotSession,
+    });
+    if (persistGeneralLibrary(nextState)) {
+      activeGeneralDocIdRef.current = savedDoc.id;
+      if (cur.activeGeneralDocId !== savedDoc.id) {
+        setActiveGeneralDocId(savedDoc.id);
+      }
+    }
+  }, [saveCurrentPageSnapshot]);
+
+  useEffect(() => {
+    if (!sessionQuestions || activeWorkspaceMode !== 'general') return;
+    const timer = window.setTimeout(() => {
+      persistGeneralDocSilently();
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [
+    sessionQuestions,
+    activeWorkspaceMode,
+    currentIndex,
+    activePageIndex,
+    pageCounts,
+    pageElements,
+    pageWordDocs,
+    paperStyle,
+    paperSize,
+    generalTargetFolderId,
+    persistGeneralDocSilently,
+  ]);
+
+  useEffect(() => {
+    if (!sessionQuestions || activeWorkspaceMode !== 'general') return;
+    const handleUnloadSave = () => {
+      persistGeneralDocSilently();
+    };
+    window.addEventListener('pagehide', handleUnloadSave);
+    window.addEventListener('beforeunload', handleUnloadSave);
+    return () => {
+      window.removeEventListener('pagehide', handleUnloadSave);
+      window.removeEventListener('beforeunload', handleUnloadSave);
+    };
+  }, [sessionQuestions, activeWorkspaceMode, persistGeneralDocSilently]);
 
   useEffect(() => {
     return () => onActiveSessionChange(null);
@@ -1634,7 +1744,23 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (activeQ) {
       saveCurrentPageSnapshot(activeQ.id, activePageIndex);
     }
-    setToolbarHidden((prev) => !prev);
+    setToolbarHidden((prev) => {
+      const next = !prev;
+      if (next) {
+        setShowEasyTouch(true);
+      }
+      return next;
+    });
+  };
+
+  const handleToggleEasyTouch = () => {
+    setShowEasyTouch((prev) => {
+      const next = !prev;
+      if (!next && toolbarHidden) {
+        setToolbarHidden(false);
+      }
+      return next;
+    });
   };
 
   const handleToggleZoomLock = () => {
@@ -5384,6 +5510,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
             <button
               type="button"
+              data-testid="toggle-easy-touch-btn"
+              onClick={handleToggleEasyTouch}
+              aria-pressed={showEasyTouch}
+              aria-label={showEasyTouch ? 'លាក់ Easy Touch' : 'បង្ហាញ Easy Touch'}
+              title={showEasyTouch ? 'លាក់ Easy Touch' : 'បង្ហាញប៊ូតុងអណ្តែត Easy Touch'}
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                showEasyTouch
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">
+                {showEasyTouch ? 'លាក់ Easy Touch' : 'Easy Touch'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               data-testid="toggle-toolbar-btn"
               onClick={handleToggleToolbarHidden}
               aria-pressed={toolbarHidden}
@@ -5524,6 +5669,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               {pageLocked ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
               <span className="hidden sm:inline">
                 {pageLocked ? 'ដោះសោរ' : 'ទំព័រពេញ'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="toggle-easy-touch-btn"
+              onClick={handleToggleEasyTouch}
+              aria-pressed={showEasyTouch}
+              aria-label={showEasyTouch ? 'លាក់ Easy Touch' : 'បង្ហាញ Easy Touch'}
+              title={showEasyTouch ? 'លាក់ Easy Touch' : 'បង្ហាញប៊ូតុងអណ្តែត Easy Touch'}
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                showEasyTouch
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">
+                {showEasyTouch ? 'លាក់ Easy Touch' : 'Easy Touch'}
               </span>
             </button>
 
@@ -7311,11 +7475,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             )}
             <button
               type="button"
+              data-testid="general-exit-autosave-btn"
               onClick={handleExit}
               className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
             >
               <BookmarkCheck className="w-4 h-4" />
-              <span>រក្សាទុក & ចាកចេញ</span>
+              <span>ចាកចេញ (រក្សាទុកស្វ័យប្រវត្តិ)</span>
             </button>
           </div>
         </div>
@@ -7434,17 +7599,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }}
       />
 
-      {toolbarHidden &&
+      {(showEasyTouch || toolbarHidden) &&
         !slideshowOpen &&
         !showExportModal &&
         !editingImageElement &&
         !editingQuestion && (
           <EasyTouchFloatingMenu
+            workspaceMode={activeWorkspaceMode}
             tool={tool}
             penColor={penColor}
             highlighterColor={highlighterColor}
             penWidth={penWidth}
             palmRejection={palmRejection}
+            toolbarHidden={toolbarHidden}
             pageLocked={pageLocked}
             zoomLocked={zoomLocked}
             paperZoom={paperZoom}
@@ -7452,8 +7619,49 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             maxZoom={MAX_PAPER_ZOOM}
             penColors={COLOR_PRESETS}
             highlighterColors={HIGHLIGHTER_COLOR_PRESETS}
+            multiSelectMode={multiSelectMode}
+            selectedCount={selectedElementIds.length}
+            selectedElementType={selectedElement ? selectedElement.type : null}
+            copiedElementsCount={clipboardState.elements.length}
+            hasCopiedFormat={Boolean(clipboardState.copiedFormat)}
+            formatPainterActive={formatPainterActive}
+            activeFontId={activeFontId}
+            activeFontSize={activeFontSize}
+            activeBold={
+              selectedElement?.type === 'textbox'
+                ? selectedElement.bold
+                : wordSelection.bold
+            }
+            activeItalic={
+              selectedElement?.type === 'textbox'
+                ? selectedElement.italic
+                : wordSelection.italic
+            }
+            activeUnderline={
+              selectedElement?.type === 'textbox'
+                ? selectedElement.underline
+                : wordSelection.underline
+            }
+            activeAlign={
+              selectedElement?.type === 'textbox'
+                ? selectedElement.align
+                : wordSelection.align
+            }
+            snapToRuler={snapToRuler}
+            overlays={overlays}
+            activePageIndex={activePageIndex}
+            totalPages={totalPages}
+            currentSectionIndex={currentIndex}
+            totalSections={total}
+            paperSize={paperSize}
+            paperStyle={paperStyle}
+            showSolution={showSolution}
+            generalFolders={generalLibrary.folders}
+            generalTargetFolderId={generalTargetFolderId}
             onSelectTool={(nextTool) => {
-              setSelectedElementId(null);
+              if (nextTool !== 'select' && nextTool !== 'text') {
+                setSelectedElementId(null);
+              }
               setTool(nextTool);
             }}
             onActivateWord={activateWordPaperMode}
@@ -7463,10 +7671,112 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onTogglePalmRejection={handleTogglePalmRejection}
             onUndo={handleUndo}
             onClearCanvas={() => clearCanvasSurface(true)}
+            onAddTextBox={handleQuickAddTextBox}
+            onInsertTable={handleInsertTable}
+            onTriggerImageUpload={() => imageInputRef.current?.click()}
+            onToggleMultiSelect={() => {
+              setMultiSelectMode((prev) => {
+                const next = !prev;
+                if (next) setTool('select');
+                return next;
+              });
+            }}
+            onCopySelected={handleCopySelectedElements}
+            onPasteElements={handlePasteCopiedElements}
+            onCopyFormat={handleCopyFormat}
+            onApplyCopiedFormat={handleApplyCopiedFormat}
+            onDeleteSelected={handleDeleteSelectedElements}
+            onEditSelectedImage={() => {
+              if (selectedElement?.type === 'image') {
+                setEditingImageElementId(selectedElement.id);
+              }
+            }}
+            onChangeFontFamily={(nextFont) => {
+              setTextFont(nextFont);
+              if (selectedElementIds.length > 0) {
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' || el.type === 'table'
+                    ? { ...el, fontFamily: nextFont }
+                    : el
+                );
+              } else if (isWordMode) {
+                wordEditorRef.current?.applyInlineStyle(
+                  { fontFamily: nextFont },
+                  { focusEditor: false }
+                );
+              }
+            }}
+            onChangeFontSize={(nextSize) => applyFontSizeToSelectionOrDefault(nextSize, false)}
+            onToggleBold={() => {
+              if (selectedElement?.type === 'textbox') {
+                const nextB = !selectedElement.bold;
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' ? { ...el, bold: nextB } : el
+                );
+              } else {
+                wordEditorRef.current?.applyInlineStyle({ bold: !wordSelection.bold });
+              }
+            }}
+            onToggleItalic={() => {
+              if (selectedElement?.type === 'textbox') {
+                const nextI = !selectedElement.italic;
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' ? { ...el, italic: nextI } : el
+                );
+              } else {
+                wordEditorRef.current?.applyInlineStyle({ italic: !wordSelection.italic });
+              }
+            }}
+            onToggleUnderline={() => {
+              if (selectedElement?.type === 'textbox') {
+                const nextU = !selectedElement.underline;
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' ? { ...el, underline: nextU } : el
+                );
+              } else {
+                wordEditorRef.current?.applyInlineStyle({
+                  underline: !wordSelection.underline,
+                });
+              }
+            }}
+            onChangeAlign={(nextAlign) => {
+              if (selectedElement?.type === 'textbox') {
+                handleBatchUpdateSelectedElements((el) =>
+                  el.type === 'textbox' ? { ...el, align: nextAlign } : el
+                );
+              } else {
+                wordEditorRef.current?.applyBlockFormat({ align: nextAlign });
+              }
+            }}
+            onToggleSnapToRuler={() => setSnapToRuler((prev) => !prev)}
+            onToggleOverlay={toggleOverlay}
             onAdjustZoom={handleAdjustPaperZoom}
+            onResetZoom={handleResetPaperZoom}
+            onFitPaperPage={handleFitPaperPage}
             onToggleZoomLock={handleToggleZoomLock}
-            onShowToolbar={handleToggleToolbarHidden}
+            onSwitchPage={switchPage}
+            onAddPage={handleAddPage}
+            onDeleteCurrentPage={handleDeleteCurrentPage}
+            onSwitchSection={(delta) =>
+              switchQuestion(stepQuestionIndex(currentIndex, total, delta))
+            }
+            onAddGeneralSection={handleAddGeneralSection}
+            onChangePaperSize={handleChangePaperSize}
+            onChangePaperStyle={setPaperStyle}
+            onChangeGeneralFolder={setGeneralTargetFolderId}
+            onSaveToFolder={() => handleSaveCurrentGeneralDocToFolder(false)}
+            onToggleSolution={() => setShowSolution((prev) => !prev)}
+            onOpenSlideshow={handleOpenSlideshow}
+            onOpenExport={handleOpenExportModal}
+            onExportPaperFile={handleExportPaperFileNow}
+            onTriggerImportPaperFile={() => paperFileInputRef.current?.click()}
+            onToggleToolbarHidden={handleToggleToolbarHidden}
             onTogglePageLock={handleTogglePageLock}
+            onHideEasyTouch={() => {
+              setShowEasyTouch(false);
+              if (toolbarHidden) setToolbarHidden(false);
+            }}
+            onExit={handleExit}
           />
         )}
     </div>

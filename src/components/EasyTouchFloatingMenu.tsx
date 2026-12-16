@@ -1,24 +1,76 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Bold,
+  CheckSquare,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardPaste,
+  Compass,
+  Copy,
+  Crop,
+  Download,
   Eraser,
+  Eye,
+  FileCode2,
+  FilePlus2,
+  Gauge,
   Highlighter,
+  ImagePlus,
+  Italic,
   Lock,
+  LogOut,
   Maximize2,
   Minimize2,
+  Minus,
   MousePointer2,
+  Paintbrush,
+  PanelTopClose,
   PanelTopOpen,
   Pen,
   Pencil,
   PenTool,
+  Plus,
+  Presentation,
+  RotateCcw,
+  Ruler,
+  Save,
+  Sparkles,
+  Spline,
+  Square,
+  Table2,
   Trash2,
+  Triangle,
   Type,
+  Underline,
   Undo2,
   Unlock,
+  Upload,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import type { PenToolType } from '../types/exam';
+import type {
+  GeneralWorkFolder,
+  GeoOverlayType,
+  KhmerFontId,
+  OverlayState,
+  PaperSizeMode,
+  PaperStyle,
+  PenToolType,
+  PenWorkspaceMode,
+  WordAlign,
+} from '../types/exam';
+import {
+  KHMER_FONT_OPTIONS,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+} from '../utils/paperElements';
 import {
   EASY_TOUCH_MARGIN,
   EASY_TOUCH_ORB_SIZE,
@@ -31,12 +83,16 @@ import {
   type EasyTouchSize,
 } from '../utils/easyTouch';
 
+export type EasyTouchTabId = 'draw' | 'word' | 'geometry' | 'paper';
+
 interface EasyTouchFloatingMenuProps {
+  workspaceMode: PenWorkspaceMode;
   tool: PenToolType;
   penColor: string;
   highlighterColor: string;
   penWidth: number;
   palmRejection: boolean;
+  toolbarHidden: boolean;
   pageLocked: boolean;
   zoomLocked: boolean;
   paperZoom: number;
@@ -44,6 +100,33 @@ interface EasyTouchFloatingMenuProps {
   maxZoom: number;
   penColors: string[];
   highlighterColors: string[];
+  // Word, Elements & Clipboard
+  multiSelectMode: boolean;
+  selectedCount: number;
+  selectedElementType: 'textbox' | 'table' | 'image' | null;
+  copiedElementsCount: number;
+  hasCopiedFormat: boolean;
+  formatPainterActive: boolean;
+  activeFontId: KhmerFontId;
+  activeFontSize: number;
+  activeBold: boolean;
+  activeItalic: boolean;
+  activeUnderline: boolean;
+  activeAlign: WordAlign;
+  // Geometry Rulers
+  snapToRuler: boolean;
+  overlays: Record<GeoOverlayType, OverlayState>;
+  // Page / Section / Paper
+  activePageIndex: number;
+  totalPages: number;
+  currentSectionIndex: number;
+  totalSections: number;
+  paperSize: PaperSizeMode;
+  paperStyle: PaperStyle;
+  showSolution: boolean;
+  generalFolders: GeneralWorkFolder[];
+  generalTargetFolderId: string;
+  // Handlers
   onSelectTool: (tool: PenToolType) => void;
   onActivateWord: () => void;
   onSelectPenColor: (color: string) => void;
@@ -52,10 +135,46 @@ interface EasyTouchFloatingMenuProps {
   onTogglePalmRejection: () => void;
   onUndo: () => void;
   onClearCanvas: () => void;
+  onAddTextBox: () => void;
+  onInsertTable: (rows: number, cols: number) => void;
+  onTriggerImageUpload: () => void;
+  onToggleMultiSelect: () => void;
+  onCopySelected: () => void;
+  onPasteElements: () => void;
+  onCopyFormat: () => void;
+  onApplyCopiedFormat: () => void;
+  onDeleteSelected: () => void;
+  onEditSelectedImage: () => void;
+  onChangeFontFamily: (font: KhmerFontId) => void;
+  onChangeFontSize: (size: number) => void;
+  onToggleBold: () => void;
+  onToggleItalic: () => void;
+  onToggleUnderline: () => void;
+  onChangeAlign: (align: 'left' | 'center' | 'right') => void;
+  onToggleSnapToRuler: () => void;
+  onToggleOverlay: (type: GeoOverlayType) => void;
   onAdjustZoom: (delta: number) => void;
+  onResetZoom: () => void;
+  onFitPaperPage: () => void;
   onToggleZoomLock: () => void;
-  onShowToolbar: () => void;
+  onSwitchPage: (index: number) => void;
+  onAddPage: () => void;
+  onDeleteCurrentPage: () => void;
+  onSwitchSection: (delta: -1 | 1) => void;
+  onAddGeneralSection: () => void;
+  onChangePaperSize: (size: PaperSizeMode) => void;
+  onChangePaperStyle: (style: PaperStyle) => void;
+  onChangeGeneralFolder: (folderId: string) => void;
+  onSaveToFolder: () => void;
+  onToggleSolution: () => void;
+  onOpenSlideshow: () => void;
+  onOpenExport: () => void;
+  onExportPaperFile: () => void;
+  onTriggerImportPaperFile: () => void;
+  onToggleToolbarHidden: () => void;
   onTogglePageLock: () => void;
+  onHideEasyTouch: () => void;
+  onExit: () => void;
 }
 
 const PEN_WIDTH_OPTIONS = [2, 4, 8, 16];
@@ -71,11 +190,13 @@ function getViewportSize(): EasyTouchSize {
 }
 
 export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
+  workspaceMode,
   tool,
   penColor,
   highlighterColor,
   penWidth,
   palmRejection,
+  toolbarHidden,
   pageLocked,
   zoomLocked,
   paperZoom,
@@ -83,6 +204,29 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   maxZoom,
   penColors,
   highlighterColors,
+  multiSelectMode,
+  selectedCount,
+  selectedElementType,
+  copiedElementsCount,
+  hasCopiedFormat,
+  formatPainterActive,
+  activeFontId,
+  activeFontSize,
+  activeBold,
+  activeItalic,
+  activeUnderline,
+  activeAlign,
+  snapToRuler,
+  overlays,
+  activePageIndex,
+  totalPages,
+  currentSectionIndex,
+  totalSections,
+  paperSize,
+  paperStyle,
+  showSolution,
+  generalFolders,
+  generalTargetFolderId,
   onSelectTool,
   onActivateWord,
   onSelectPenColor,
@@ -91,20 +235,58 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onTogglePalmRejection,
   onUndo,
   onClearCanvas,
+  onAddTextBox,
+  onInsertTable,
+  onTriggerImageUpload,
+  onToggleMultiSelect,
+  onCopySelected,
+  onPasteElements,
+  onCopyFormat,
+  onApplyCopiedFormat,
+  onDeleteSelected,
+  onEditSelectedImage,
+  onChangeFontFamily,
+  onChangeFontSize,
+  onToggleBold,
+  onToggleItalic,
+  onToggleUnderline,
+  onChangeAlign,
+  onToggleSnapToRuler,
+  onToggleOverlay,
   onAdjustZoom,
+  onResetZoom,
+  onFitPaperPage,
   onToggleZoomLock,
-  onShowToolbar,
+  onSwitchPage,
+  onAddPage,
+  onDeleteCurrentPage,
+  onSwitchSection,
+  onAddGeneralSection,
+  onChangePaperSize,
+  onChangePaperStyle,
+  onChangeGeneralFolder,
+  onSaveToFolder,
+  onToggleSolution,
+  onOpenSlideshow,
+  onOpenExport,
+  onExportPaperFile,
+  onTriggerImportPaperFile,
+  onToggleToolbarHidden,
   onTogglePageLock,
+  onHideEasyTouch,
+  onExit,
 }) => {
   const [viewport, setViewport] = useState<EasyTouchSize>(() => getViewportSize());
   const [orbPos, setOrbPos] = useState<EasyTouchPoint>(() =>
     loadEasyTouchPosition(getViewportSize(), EASY_TOUCH_ORB_SIZE, EASY_TOUCH_MARGIN)
   );
   const [isOpen, setIsOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<EasyTouchTabId>('draw');
+  const [showTablePicker, setShowTablePicker] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [measuredMenuSize, setMeasuredMenuSize] = useState<EasyTouchSize>({
-    width: 320,
-    height: 430,
+    width: 336,
+    height: 470,
   });
 
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -152,7 +334,20 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
           : prev
       );
     }
-  }, [isOpen, tool, palmRejection, pageLocked, zoomLocked, viewport]);
+  }, [
+    isOpen,
+    activeTab,
+    showTablePicker,
+    tool,
+    palmRejection,
+    pageLocked,
+    zoomLocked,
+    toolbarHidden,
+    selectedCount,
+    selectedElementType,
+    hasCopiedFormat,
+    viewport,
+  ]);
 
   const handleOrbPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -160,7 +355,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Ignore synthetic pointer capture issues in automated test environments
+      // Ignore synthetic pointer capture errors
     }
     dragRef.current = {
       pointerId: e.pointerId,
@@ -230,7 +425,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     setIsOpen((prev) => !prev);
   };
 
-  const menuWidth = Math.min(332, Math.max(260, viewport.width - EASY_TOUCH_MARGIN * 2));
+  const menuWidth = Math.min(344, Math.max(272, viewport.width - EASY_TOUCH_MARGIN * 2));
   const anchor = computeEasyTouchMenuAnchor(
     orbPos,
     viewport,
@@ -242,54 +437,51 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   const activeAccentColor =
     tool === 'highlighter' ? highlighterColor : tool === 'eraser' ? '#94a3b8' : penColor;
 
-  const toolItems: Array<{
+  const freehandButtons: Array<{
     id: PenToolType;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
-    onClick: () => void;
-    activeClass?: string;
   }> = [
-    {
-      id: 'pen',
-      label: 'ប៊ិក',
-      icon: Pen,
-      onClick: () => onSelectTool('pen'),
-    },
-    {
-      id: 'pencil',
-      label: 'ខ្មៅដៃ',
-      icon: Pencil,
-      onClick: () => onSelectTool('pencil'),
-    },
-    {
-      id: 'highlighter',
-      label: 'ហាយឡាយ',
-      icon: Highlighter,
-      onClick: () => onSelectTool('highlighter'),
-    },
-    {
-      id: 'eraser',
-      label: 'ជ័រលុប',
-      icon: Eraser,
-      onClick: () => onSelectTool('eraser'),
-    },
-    {
-      id: 'text',
-      label: 'Word',
-      icon: Type,
-      onClick: onActivateWord,
-      activeClass: 'bg-indigo-600 text-white shadow-xs',
-    },
-    {
-      id: 'select',
-      label: 'រំកិល',
-      icon: MousePointer2,
-      onClick: () => onSelectTool('select'),
-    },
+    { id: 'pen', label: 'ប៊ិក', icon: Pen },
+    { id: 'pencil', label: 'ខ្មៅដៃ', icon: Pencil },
+    { id: 'highlighter', label: 'ហាយឡាយ', icon: Highlighter },
+    { id: 'eraser', label: 'ជ័រលុប', icon: Eraser },
+  ];
+
+  const shapeButtons: Array<{
+    id: PenToolType;
+    label: string;
+    icon?: React.ComponentType<{ className?: string }>;
+    rotate?: boolean;
+  }> = [
+    { id: 'line', label: 'បន្ទាត់', icon: Minus, rotate: true },
+    { id: 'dashed', label: 'ដាច់ៗ' },
+    { id: 'arrow', label: 'ព្រួញ', icon: ArrowUpRight },
+    { id: 'rect', label: 'ប្រអប់', icon: Square },
+    { id: 'compass', label: 'ដែកឈាន', icon: Compass },
+    { id: 'parabola', label: '∪ ប៉ារ៉ាបូល' },
   ];
 
   const activeSwatches = tool === 'highlighter' ? highlighterColors : penColors;
   const activeColorValue = tool === 'highlighter' ? highlighterColor : penColor;
+
+  const rulerItems: Array<{
+    type: GeoOverlayType;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { type: 'ruler', label: 'បន្ទាត់ម៉ែត្រ', icon: Ruler },
+    { type: 'setsquare', label: 'បន្ទាត់កែង', icon: Triangle },
+    { type: 'protractor', label: 'រ៉ាប័រទ័រ', icon: Gauge },
+    { type: 'frenchcurve', label: 'បន្ទាត់កោង', icon: Spline },
+  ];
+
+  const tabs: Array<{ id: EasyTouchTabId; label: string }> = [
+    { id: 'draw', label: 'គូស/ពណ៌' },
+    { id: 'word', label: 'Word/ធាតុ' },
+    { id: 'geometry', label: 'បន្ទាត់' },
+    { id: 'paper', label: 'ទំព័រ/ផ្សេងៗ' },
+  ];
 
   return (
     <>
@@ -330,12 +522,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             : 'opacity-85 hover:opacity-100 bg-slate-900/80 dark:bg-slate-800/85 ring-2 ring-white/85 dark:ring-slate-500/85 shadow-[0_8px_22px_rgba(15,23,42,0.32)] backdrop-blur-md'
         }`}
       >
-        <svg
-          viewBox="0 0 40 40"
-          className="w-8 h-8 pointer-events-none"
-          aria-hidden="true"
-        >
-          {/* Outer Easy Touch tactile ring */}
+        <svg viewBox="0 0 40 40" className="w-8 h-8 pointer-events-none" aria-hidden="true">
           <circle
             cx="20"
             cy="20"
@@ -345,7 +532,6 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             strokeOpacity={palmRejection ? 0.95 : 0.45}
             strokeWidth="2"
           />
-          {/* Inner subtle badge disc */}
           <circle
             cx="20"
             cy="20"
@@ -354,11 +540,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             stroke={activeAccentColor}
             strokeWidth="1.6"
           />
-          {/* Branded Pen Nib Logo */}
-          <path
-            d="M20 10.5L26.2 19.6L23.1 26.8H16.9L13.8 19.6L20 10.5Z"
-            fill="#ffffff"
-          />
+          <path d="M20 10.5L26.2 19.6L23.1 26.8H16.9L13.8 19.6L20 10.5Z" fill="#ffffff" />
           <line
             x1="20"
             y1="10.5"
@@ -372,7 +554,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         </svg>
       </button>
 
-      {/* Expanded Compact Floating Controls Popover */}
+      {/* Expanded Complete Easy Touch Command Center */}
       {isOpen && (
         <div
           ref={menuRef}
@@ -389,31 +571,45 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100 dark:border-slate-800">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                ម៉ឺនុយរហ័ស Easy Touch
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                Easy Touch
               </span>
-              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                · {Math.round(paperZoom * 100)}%
+              <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                · ទំព័រ {activePageIndex + 1}/{totalPages} · {Math.round(paperZoom * 100)}%
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsOpen(false)}
-              aria-label="បិទម៉ឺនុយរហ័ស"
-              className="min-h-[36px] min-w-[36px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="easy-touch-hide-orb-btn"
+                onClick={() => {
+                  setIsOpen(false);
+                  onHideEasyTouch();
+                }}
+                title="លាក់ Easy Touch"
+                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold whitespace-nowrap transition"
+              >
+                លាក់ Easy Touch
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsOpen(false)}
+                aria-label="បិទម៉ឺនុយរហ័ស"
+                className="min-h-[34px] min-w-[34px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Huawei Pen Mode Switch */}
+          {/* Persistent Huawei Pen Toggle */}
           <button
             type="button"
             data-testid="easy-touch-huawei-pen-btn"
             onClick={onTogglePalmRejection}
             aria-pressed={palmRejection}
-            className={`w-full min-h-[44px] px-3 py-2 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 transition ${
+            className={`w-full min-h-[42px] px-3 py-2 rounded-2xl text-xs font-bold flex items-center justify-between gap-2 transition ${
               palmRejection
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
                 : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700'
@@ -428,87 +624,18 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             </span>
           </button>
 
-          {/* Writing & Editing Tools Grid */}
+          {/* Persistent Quick Row: Undo / Clear / Zoom Lock */}
           <div className="grid grid-cols-3 gap-1.5">
-            {toolItems.map((item) => {
-              const Icon = item.icon;
-              const active = tool === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`easy-touch-tool-${item.id}`}
-                  onClick={() => {
-                    item.onClick();
-                    setIsOpen(false);
-                  }}
-                  aria-pressed={active}
-                  className={`min-h-[42px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
-                    active
-                      ? item.activeClass || 'bg-blue-600 text-white shadow-xs'
-                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Quick Colors + Pen Thickness */}
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
-            <div className="flex items-center gap-1.5">
-              {activeSwatches.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={`ជ្រើសពណ៌ ${color}`}
-                  onClick={() =>
-                    tool === 'highlighter'
-                      ? onSelectHighlighterColor(color)
-                      : onSelectPenColor(color)
-                  }
-                  style={{ backgroundColor: color }}
-                  className={`w-6 h-6 rounded-full border transition ${
-                    activeColorValue === color
-                      ? 'ring-2 ring-blue-500 border-white scale-110'
-                      : 'border-white dark:border-slate-600'
-                  }`}
-                />
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1">
-              {PEN_WIDTH_OPTIONS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => onSelectPenWidth(w)}
-                  aria-pressed={penWidth === w}
-                  className={`min-h-[32px] px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums transition ${
-                    penWidth === w
-                      ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                      : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  {w}px
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Undo / Clear / Zoom Controls */}
-          <div className="grid grid-cols-5 gap-1.5">
             <button
               type="button"
               data-testid="easy-touch-undo-btn"
               onClick={onUndo}
               title="ត្រឡប់ក្រោយ"
               aria-label="ត្រឡប់ក្រោយ"
-              className="min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition"
+              className="min-h-[38px] px-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
             >
-              <Undo2 className="w-4 h-4" />
+              <Undo2 className="w-3.5 h-3.5 shrink-0" />
+              <span>ត្រឡប់</span>
             </button>
             <button
               type="button"
@@ -519,60 +646,810 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               }}
               title="សម្អាតទឹកប៊ិក"
               aria-label="សម្អាតទឹកប៊ិកទាំងអស់"
-              className="min-h-[42px] rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 flex items-center justify-center transition"
+              className="min-h-[38px] px-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
             >
-              <Trash2 className="w-4 h-4" />
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>សម្អាត</span>
             </button>
             <button
               type="button"
-              onClick={() => onAdjustZoom(-0.25)}
-              disabled={zoomLocked || paperZoom <= minZoom}
-              title="បង្រួមក្រដាស"
-              aria-label="បង្រួមក្រដាស"
-              className="min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center disabled:opacity-40 transition"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onAdjustZoom(0.25)}
-              disabled={zoomLocked || paperZoom >= maxZoom}
-              title="ពង្រីកក្រដាស"
-              aria-label="ពង្រីកក្រដាស"
-              className="min-h-[42px] rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center disabled:opacity-40 transition"
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              data-testid="toggle-zoom-lock-btn"
+              data-testid="easy-touch-zoom-lock-btn"
               onClick={onToggleZoomLock}
               aria-pressed={zoomLocked}
               title={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
               aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
-              className={`min-h-[42px] rounded-xl flex items-center justify-center transition ${
+              className={`min-h-[38px] px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition ${
                 zoomLocked
                   ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
                   : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
               }`}
             >
-              {zoomLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+              {zoomLocked ? (
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Unlock className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{zoomLocked ? 'បានសោរពង្រីក' : 'សោរពង្រីក'}</span>
             </button>
           </div>
 
-          {/* Primary Bar Visibility & Full-Page Lock Controls */}
-          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+          {/* 4-Category Tab Switcher */}
+          <div
+            role="tablist"
+            aria-label="ប្រភេទមុខងារក្នុង Easy Touch"
+            className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800"
+          >
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  data-testid={`easy-touch-tab-${tab.id}`}
+                  aria-selected={active}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`py-1.5 px-1 rounded-lg text-[11px] font-bold truncate transition ${
+                    active
+                      ? 'bg-white dark:bg-slate-700 text-blue-700 dark:text-blue-200 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* TAB 1: Draw, Shapes, Colors & Sizes */}
+          {activeTab === 'draw' && (
+            <div data-testid="easy-touch-panel-draw" className="space-y-2">
+              <div className="grid grid-cols-4 gap-1.5">
+                {freehandButtons.map((btn) => {
+                  const Icon = btn.icon;
+                  const active = tool === btn.id;
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      data-testid={`easy-touch-tool-${btn.id}`}
+                      onClick={() => {
+                        onSelectTool(btn.id);
+                        setIsOpen(false);
+                      }}
+                      aria-pressed={active}
+                      className={`min-h-[40px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold flex flex-col items-center justify-center gap-0.5 transition ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span className="truncate max-w-full">{btn.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {shapeButtons.map((btn) => {
+                  const Icon = btn.icon;
+                  const active = tool === btn.id;
+                  return (
+                    <button
+                      key={btn.id}
+                      type="button"
+                      data-testid={`easy-touch-tool-${btn.id}`}
+                      onClick={() => {
+                        onSelectTool(btn.id);
+                        setIsOpen(false);
+                      }}
+                      aria-pressed={active}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      {Icon && (
+                        <Icon className={`w-3.5 h-3.5 shrink-0 ${btn.rotate ? '-rotate-45' : ''}`} />
+                      )}
+                      <span>{btn.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
+                <div className="flex items-center gap-1.5">
+                  {activeSwatches.map((color) => (
+                    <button
+                      key={color}
+                      type="button"
+                      aria-label={`ជ្រើសពណ៌ ${color}`}
+                      onClick={() =>
+                        tool === 'highlighter'
+                          ? onSelectHighlighterColor(color)
+                          : onSelectPenColor(color)
+                      }
+                      style={{ backgroundColor: color }}
+                      className={`w-6 h-6 rounded-full border transition ${
+                        activeColorValue === color
+                          ? 'ring-2 ring-blue-500 border-white scale-110'
+                          : 'border-white dark:border-slate-600'
+                      }`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="ជ្រើសពណ៌បន្ថែម"
+                    value={activeColorValue}
+                    onChange={(e) =>
+                      tool === 'highlighter'
+                        ? onSelectHighlighterColor(e.target.value)
+                        : onSelectPenColor(e.target.value)
+                    }
+                    className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
+                  />
+                </div>
+
+                <div className="flex items-center gap-1">
+                  {PEN_WIDTH_OPTIONS.map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => onSelectPenWidth(w)}
+                      aria-pressed={penWidth === w}
+                      className={`min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums transition ${
+                        penWidth === w
+                          ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {w}px
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: Word, Elements, Multi-Select, Copy & Format */}
+          {activeTab === 'word' && (
+            <div data-testid="easy-touch-panel-word" className="space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="easy-touch-tool-text"
+                  onClick={() => {
+                    onActivateWord();
+                    setIsOpen(false);
+                  }}
+                  aria-pressed={tool === 'text'}
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                    tool === 'text'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200'
+                  }`}
+                >
+                  <Type className="w-3.5 h-3.5 shrink-0" />
+                  <span>សរសេរ Word</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-tool-select"
+                  onClick={() => {
+                    onSelectTool('select');
+                    setIsOpen(false);
+                  }}
+                  aria-pressed={tool === 'select'}
+                  className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                    tool === 'select'
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>ជ្រើស & រំកិល</span>
+                </button>
+              </div>
+
+              {/* Insert Elements */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onAddTextBox();
+                    setIsOpen(false);
+                  }}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap"
+                >
+                  <Type className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                  <span>+ TextBox</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTablePicker((prev) => !prev)}
+                  aria-expanded={showTablePicker}
+                  className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    showTablePicker
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-slate-100 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <Table2 className="w-3.5 h-3.5" />
+                  <span>+ តារាង</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onTriggerImageUpload();
+                    setIsOpen(false);
+                  }}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-200 text-xs font-bold flex items-center justify-center gap-1 transition whitespace-nowrap"
+                >
+                  <ImagePlus className="w-3.5 h-3.5" />
+                  <span>+ រូបភាព</span>
+                </button>
+              </div>
+
+              {showTablePicker && (
+                <div className="grid grid-cols-4 gap-1.5 p-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                  {[
+                    [2, 2],
+                    [3, 3],
+                    [4, 3],
+                    [5, 4],
+                  ].map(([r, c]) => (
+                    <button
+                      key={`${r}x${c}`}
+                      type="button"
+                      onClick={() => {
+                        onInsertTable(r, c);
+                        setShowTablePicker(false);
+                        setIsOpen(false);
+                      }}
+                      className="py-1.5 rounded-lg bg-white dark:bg-slate-700 hover:bg-purple-600 hover:text-white text-xs font-bold tabular-nums transition"
+                    >
+                      {r}×{c}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Multi-Select & Clipboard Actions */}
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleMultiSelect}
+                  aria-pressed={multiSelectMode}
+                  className={`min-h-[38px] px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    multiSelectMode
+                      ? 'bg-purple-600 text-white'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  <span>ជ្រើសច្រើន</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCopySelected}
+                  disabled={selectedCount === 0}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 transition whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{selectedCount > 1 ? `ចម្លង (${selectedCount})` : 'ចម្លង'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onPasteElements}
+                  disabled={copiedElementsCount === 0}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 transition whitespace-nowrap"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>
+                    {copiedElementsCount > 0 ? `បិទភ្ជាប់ (${copiedElementsCount})` : 'បិទភ្ជាប់'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onCopyFormat}
+                  aria-pressed={formatPainterActive}
+                  className={`min-h-[38px] px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    formatPainterActive
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200'
+                  }`}
+                >
+                  <Paintbrush className="w-3.5 h-3.5" />
+                  <span>ចម្លងទម្រង់</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onApplyCopiedFormat}
+                  disabled={!hasCopiedFormat}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 transition whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>ដាក់ទម្រង់</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onDeleteSelected}
+                  disabled={selectedCount === 0}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 transition whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>លុបធាតុ</span>
+                </button>
+              </div>
+
+              {/* Typography & Image Editor Quick Controls */}
+              {selectedElementType === 'image' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onEditSelectedImage();
+                    setIsOpen(false);
+                  }}
+                  className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                >
+                  <Crop className="w-4 h-4" />
+                  <span>កាត់តម្រឹម បង្វិល & ស៊ុមរូបភាព</span>
+                </button>
+              ) : (
+                <div className="space-y-1.5 p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80">
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="ពុម្ពអក្សរក្នុង Easy Touch"
+                      value={activeFontId}
+                      onChange={(e) => onChangeFontFamily(e.target.value as KhmerFontId)}
+                      className="flex-1 min-w-0 px-2 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-[11px] font-semibold outline-none"
+                    >
+                      {KHMER_FONT_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-xl p-0.5">
+                      <button
+                        type="button"
+                        aria-label="បង្រួមទំហំអក្សរ"
+                        onClick={() =>
+                          onChangeFontSize(
+                            Math.max(MIN_FONT_SIZE, activeFontSize - (activeFontSize > 36 ? 4 : 2))
+                          )
+                        }
+                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="px-1 text-[11px] font-bold tabular-nums">
+                        {activeFontSize}px
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="ពង្រីកទំហំអក្សរ"
+                        onClick={() =>
+                          onChangeFontSize(
+                            Math.min(MAX_FONT_SIZE, activeFontSize + (activeFontSize >= 36 ? 4 : 2))
+                          )
+                        }
+                        className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-600"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    <button
+                      type="button"
+                      onClick={onToggleBold}
+                      aria-pressed={activeBold}
+                      aria-label="អក្សរដិត"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeBold
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Bold className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleItalic}
+                      aria-pressed={activeItalic}
+                      aria-label="អក្សរទ្រេត"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeItalic
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Italic className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onToggleUnderline}
+                      aria-pressed={activeUnderline}
+                      aria-label="គូសបន្ទាត់ពីក្រោម"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeUnderline
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Underline className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeAlign('left')}
+                      aria-pressed={activeAlign === 'left'}
+                      aria-label="តម្រឹមឆ្វេង"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeAlign === 'left'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <AlignLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeAlign('center')}
+                      aria-pressed={activeAlign === 'center'}
+                      aria-label="តម្រឹមកណ្តាល"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeAlign === 'center'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <AlignCenter className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeAlign('right')}
+                      aria-pressed={activeAlign === 'right'}
+                      aria-label="តម្រឹមស្តាំ"
+                      className={`min-h-[32px] rounded-lg flex items-center justify-center transition ${
+                        activeAlign === 'right'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <AlignRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: Geometry Rulers & Edge Snap */}
+          {activeTab === 'geometry' && (
+            <div data-testid="easy-touch-panel-geometry" className="space-y-2">
+              <button
+                type="button"
+                onClick={onToggleSnapToRuler}
+                aria-pressed={snapToRuler}
+                className={`w-full min-h-[40px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between transition ${
+                  snapToRuler
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <span>គូសរត់ត្រង់តាមគែមបន្ទាត់</span>
+                <span>{snapToRuler ? 'បើក' : 'បិទ'}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {rulerItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = overlays[item.type].open;
+                  return (
+                    <button
+                      key={item.type}
+                      type="button"
+                      onClick={() => onToggleOverlay(item.type)}
+                      aria-pressed={active}
+                      className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-500 text-white shadow-xs'
+                          : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 4: Zoom, Pages, Paper, Slideshow, Export, Folder & Exit */}
+          {activeTab === 'paper' && (
+            <div data-testid="easy-touch-panel-paper" className="space-y-2">
+              {/* Zoom row */}
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => onAdjustZoom(-0.25)}
+                  disabled={zoomLocked || paperZoom <= minZoom}
+                  aria-label="បង្រួមក្រដាស"
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onResetZoom}
+                  disabled={zoomLocked}
+                  className="flex-1 py-1 text-xs font-bold tabular-nums rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-50"
+                >
+                  {Math.round(paperZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAdjustZoom(0.25)}
+                  disabled={zoomLocked || paperZoom >= maxZoom}
+                  aria-label="ពង្រីកក្រដាស"
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                {paperSize !== 'screen' && (
+                  <button
+                    type="button"
+                    onClick={onFitPaperPage}
+                    disabled={zoomLocked}
+                    className="px-2 py-1 text-[11px] font-bold text-indigo-600 dark:text-indigo-300 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    សមល្មម
+                  </button>
+                )}
+              </div>
+
+              {/* Pages row */}
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => onSwitchPage(Math.max(0, activePageIndex - 1))}
+                  disabled={pageLocked || activePageIndex === 0}
+                  aria-label="ទំព័រមុន"
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="flex-1 text-center text-xs font-bold tabular-nums">
+                  ទំព័រ {activePageIndex + 1}/{totalPages}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSwitchPage(Math.min(totalPages - 1, activePageIndex + 1))}
+                  disabled={pageLocked || activePageIndex >= totalPages - 1}
+                  aria-label="ទំព័របន្ទាប់"
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onAddPage}
+                  disabled={pageLocked}
+                  className="px-2 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5" />
+                  <span>+ ទំព័រ</span>
+                </button>
+                {totalPages > 1 && (
+                  <button
+                    type="button"
+                    onClick={onDeleteCurrentPage}
+                    disabled={pageLocked}
+                    aria-label="លុបទំព័របច្ចុប្បន្ន"
+                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-100 dark:hover:bg-rose-900/40 disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Section / Question Nav */}
+              <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => onSwitchSection(-1)}
+                  disabled={pageLocked || currentSectionIndex === 0}
+                  aria-label={workspaceMode === 'general' ? 'ផ្នែកមុន' : 'លំហាត់មុន'}
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                </button>
+                <span className="flex-1 text-center text-xs font-bold tabular-nums">
+                  {workspaceMode === 'general' ? 'ផ្នែក' : 'លំហាត់'} {currentSectionIndex + 1}/
+                  {totalSections}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onSwitchSection(1)}
+                  disabled={pageLocked || currentSectionIndex >= totalSections - 1}
+                  aria-label={workspaceMode === 'general' ? 'ផ្នែកបន្ទាប់' : 'លំហាត់បន្ទាប់'}
+                  className="p-2 rounded-lg hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                {workspaceMode === 'general' && (
+                  <button
+                    type="button"
+                    onClick={onAddGeneralSection}
+                    disabled={pageLocked}
+                    className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 disabled:opacity-40"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>ផ្នែកថ្មី</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Paper Size & Pattern */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  aria-label="ទំហំក្រដាសក្នុង Easy Touch"
+                  disabled={pageLocked}
+                  value={paperSize}
+                  onChange={(e) => onChangePaperSize(e.target.value as PaperSizeMode)}
+                  className="w-full p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold outline-none disabled:opacity-50"
+                >
+                  <option value="screen">ពេញអេក្រង់</option>
+                  <option value="a4-portrait">A4 បញ្ឈរ</option>
+                  <option value="a4-landscape">A4 ផ្តេក</option>
+                </select>
+                <select
+                  aria-label="ប្រភេទក្រដាសក្នុង Easy Touch"
+                  disabled={pageLocked}
+                  value={paperStyle}
+                  onChange={(e) => onChangePaperStyle(e.target.value as PaperStyle)}
+                  className="w-full p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold outline-none disabled:opacity-50"
+                >
+                  <option value="paper-exam">ក្រដាសប្រឡង</option>
+                  <option value="paper-khmer-notebook">ក្រឡា ៤ ជាន់</option>
+                  <option value="paper-grid">ក្រឡាការ៉ូ</option>
+                  <option value="paper-lined">បន្ទាត់ផ្តេក</option>
+                  <option value="paper-dotted">ក្រឡាចំណុច</option>
+                  <option value="paper-blank">ក្រដាសទទេ</option>
+                </select>
+              </div>
+
+              {/* General Folder / Study Solution */}
+              {workspaceMode === 'general' ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    aria-label="Folder ក្នុង Easy Touch"
+                    value={generalTargetFolderId}
+                    onChange={(e) => onChangeGeneralFolder(e.target.value)}
+                    className="w-full p-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold outline-none"
+                  >
+                    {generalFolders.map((folder) => (
+                      <option key={folder.id} value={folder.id}>
+                        {folder.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={onSaveToFolder}
+                    className="min-h-[36px] px-2 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>រក្សាទុក Folder</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleSolution();
+                    setIsOpen(false);
+                  }}
+                  aria-pressed={showSolution}
+                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                  <span>{showSolution ? 'លាក់អត្រាកំណែគំរូ' : 'មើលអត្រាកំណែគំរូ'}</span>
+                </button>
+              )}
+
+              {/* Slideshow, Export, Paper File, Exit */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenSlideshow();
+                  }}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                >
+                  <Presentation className="w-3.5 h-3.5" />
+                  <span>បញ្ចាំងស្លាយ</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onOpenExport();
+                  }}
+                  className="min-h-[38px] px-2 py-1.5 rounded-xl bg-purple-100 hover:bg-purple-200 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>ទាញយក</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onExportPaperFile();
+                  }}
+                  className="min-h-[36px] px-2 py-1.5 rounded-xl bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 text-sky-700 dark:text-sky-200 text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  <span>នាំចេញ File</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsOpen(false);
+                    onTriggerImportPaperFile();
+                  }}
+                  className="min-h-[36px] px-2 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-200 text-[11px] font-bold flex items-center justify-center gap-1 transition"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>នាំចូល File</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                data-testid="easy-touch-exit-btn"
+                onClick={() => {
+                  setIsOpen(false);
+                  onExit();
+                }}
+                className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>
+                  {workspaceMode === 'general' ? 'ចាកចេញ (រក្សាទុកស្វ័យប្រវត្តិ)' : 'ចាកចេញ'}
+                </span>
+              </button>
+            </div>
+          )}
+
+          {/* Bottom Bar Visibility & Full-Page Lock Footer */}
+          <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
               data-testid="toggle-toolbar-btn"
               onClick={() => {
                 setIsOpen(false);
-                onShowToolbar();
+                onToggleToolbarHidden();
               }}
-              className="min-h-[44px] px-3 py-2 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition whitespace-nowrap"
+              className="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition whitespace-nowrap"
             >
-              <PanelTopOpen className="w-4 h-4 shrink-0" />
-              <span>បង្ហាញរបា</span>
+              {toolbarHidden ? (
+                <>
+                  <PanelTopOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>បង្ហាញរបា</span>
+                </>
+              ) : (
+                <>
+                  <PanelTopClose className="w-3.5 h-3.5 shrink-0" />
+                  <span>លាក់របា</span>
+                </>
+              )}
             </button>
 
             <button
@@ -583,7 +1460,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                 onTogglePageLock();
               }}
               aria-pressed={pageLocked}
-              className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition whitespace-nowrap ${
+              className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs transition whitespace-nowrap ${
                 pageLocked
                   ? 'bg-amber-500 hover:bg-amber-600 text-white'
                   : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100'
@@ -591,12 +1468,12 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             >
               {pageLocked ? (
                 <>
-                  <Minimize2 className="w-4 h-4 shrink-0" />
+                  <Minimize2 className="w-3.5 h-3.5 shrink-0" />
                   <span>ដោះសោរ</span>
                 </>
               ) : (
                 <>
-                  <Maximize2 className="w-4 h-4 shrink-0" />
+                  <Maximize2 className="w-3.5 h-3.5 shrink-0" />
                   <span>ទំព័រពេញ</span>
                 </>
               )}
