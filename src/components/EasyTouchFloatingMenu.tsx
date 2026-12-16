@@ -13,6 +13,7 @@ import {
   ClipboardPaste,
   Compass,
   Copy,
+  CopyPlus,
   Crop,
   Download,
   Eraser,
@@ -41,6 +42,7 @@ import {
   RotateCcw,
   Ruler,
   Save,
+  Scissors,
   Search,
   Sparkles,
   Spline,
@@ -167,6 +169,11 @@ interface EasyTouchFloatingMenuProps {
   onSwitchPage: (index: number) => void;
   onAddPage: () => void;
   onDeleteCurrentPage: () => void;
+  hasCopiedPage: boolean;
+  onCopyPage: () => void;
+  onDuplicatePage: () => void;
+  onCutPage: () => void;
+  onPastePage: () => void;
   onSwitchSection: (delta: -1 | 1) => void;
   onAddGeneralSection: () => void;
   onChangePaperSize: (size: PaperSizeMode) => void;
@@ -272,6 +279,11 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onSwitchPage,
   onAddPage,
   onDeleteCurrentPage,
+  hasCopiedPage,
+  onCopyPage,
+  onDuplicatePage,
+  onCutPage,
+  onPastePage,
   onSwitchSection,
   onAddGeneralSection,
   onChangePaperSize,
@@ -1294,6 +1306,56 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 )}
+              </div>
+
+              {/* Page Copy / Duplicate / Cut / Paste row */}
+              <div
+                data-testid="easy-touch-page-clipboard-row"
+                className="grid grid-cols-4 gap-1"
+              >
+                <button
+                  type="button"
+                  data-testid="easy-touch-page-copy-btn"
+                  onClick={onCopyPage}
+                  className="py-1.5 px-1 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-100 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap"
+                >
+                  <Copy className="w-3 h-3 shrink-0" />
+                  <span>ចម្លង</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-page-duplicate-btn"
+                  onClick={onDuplicatePage}
+                  disabled={pageLocked}
+                  className="py-1.5 px-1 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <CopyPlus className="w-3 h-3 shrink-0" />
+                  <span>ស្ទួន</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-page-cut-btn"
+                  onClick={onCutPage}
+                  disabled={pageLocked}
+                  className="py-1.5 px-1 rounded-xl bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-200 text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap"
+                >
+                  <Scissors className="w-3 h-3 shrink-0" />
+                  <span>កាត់</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-page-paste-btn"
+                  onClick={onPastePage}
+                  disabled={!hasCopiedPage || pageLocked}
+                  className={`py-1.5 px-1 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 disabled:opacity-40 whitespace-nowrap ${
+                    hasCopiedPage
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                  }`}
+                >
+                  <ClipboardPaste className="w-3 h-3 shrink-0" />
+                  <span>បិទភ្ជាប់</span>
+                </button>
               </div>
 
               {/* Section / Question Nav */}

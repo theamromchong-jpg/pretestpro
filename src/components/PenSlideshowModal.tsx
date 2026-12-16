@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardPaste,
   Copy,
+  CopyPlus,
   Crop,
   Edit3,
   Eraser,
@@ -26,6 +27,7 @@ import {
   Presentation,
   RotateCcw,
   RotateCw,
+  Scissors,
   Sparkles,
   Trash2,
   Type,
@@ -122,7 +124,10 @@ interface PenSlideshowModalProps {
   open: boolean;
   slides: SlideLiveEntry[];
   initialIndex: number;
+  slideFocusRequest?: { token: number; index: number } | null;
   loading?: boolean;
+  pageLocked?: boolean;
+  hasCopiedPage?: boolean;
   clipboard?: PaperClipboardState;
   onClipboardChange?: (next: PaperClipboardState) => void;
   onClose: () => void;
@@ -138,6 +143,10 @@ interface PenSlideshowModalProps {
     elements: PaperElement[]
   ) => void;
   onSyncQuestionText?: (questionId: string, newQuestionText: string) => void;
+  onCopySlidePage?: (questionId: string, pageIndex: number) => void;
+  onDuplicateSlidePage?: (questionId: string, pageIndex: number) => void;
+  onCutSlidePage?: (questionId: string, pageIndex: number) => void;
+  onPasteSlidePage?: (questionId: string, afterPageIndex: number) => void;
 }
 
 function isEditableElementFocused(): boolean {
@@ -350,7 +359,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   open,
   slides,
   initialIndex,
+  slideFocusRequest = null,
   loading = false,
+  pageLocked = false,
+  hasCopiedPage = false,
   clipboard,
   onClipboardChange,
   onClose,
@@ -358,6 +370,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   onSyncSlideWordBlocks,
   onSyncSlideElements,
   onSyncQuestionText,
+  onCopySlidePage,
+  onDuplicateSlidePage,
+  onCutSlidePage,
+  onPasteSlidePage,
 }) => {
   const [viewMode, setViewMode] = useState<PresentationViewMode>('preview');
   const [slideIdx, setSlideIdx] = useState<number>(initialIndex);
@@ -592,6 +608,56 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     setUndoCounts({});
   }, [open, loading, initialIndex, slides]);
 
+  const prevSlidesPropRef = useRef<SlideLiveEntry[]>(slides);
+  useEffect(() => {
+    if (!open || loading || !hydratedSessionRef.current) {
+      prevSlidesPropRef.current = slides;
+      return;
+    }
+    if (prevSlidesPropRef.current === slides) return;
+    prevSlidesPropRef.current = slides;
+
+    const nextInk: Record<string, string> = {};
+    const nextWords: Record<string, WordParagraphBlock[]> = {};
+    const nextEls: Record<string, PaperElement[]> = {};
+    const nextQTexts: Record<string, string> = {};
+    for (const s of slides) {
+      if (s.drawingDataUrl) nextInk[s.meta.key] = s.drawingDataUrl;
+      nextWords[s.meta.key] = s.wordBlocks;
+      nextEls[s.meta.key] = s.elements;
+      nextQTexts[s.meta.questionId] = s.meta.questionText;
+    }
+    setInkMap(nextInk);
+    setWordMap(nextWords);
+    setElementsMap(nextEls);
+    setQuestionTextMap(nextQTexts);
+    undoStacksRef.current = {};
+    loadedSlideKeyRef.current = null;
+    setUndoCounts({});
+    setSelectedElIds([]);
+    setEditingSlideImageId(null);
+    setEditingHeaderQId(null);
+    setSlideIdx((prev) => Math.max(0, Math.min(Math.max(0, slides.length - 1), prev)));
+  }, [open, loading, slides]);
+
+  const lastAppliedFocusTokenRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!open || !slideFocusRequest) return;
+    if (lastAppliedFocusTokenRef.current === slideFocusRequest.token) return;
+    lastAppliedFocusTokenRef.current = slideFocusRequest.token;
+    const clamped = Math.max(
+      0,
+      Math.min(Math.max(0, slides.length - 1), slideFocusRequest.index)
+    );
+    setSelectedElIds([]);
+    setMultiSelectMode(false);
+    setFormatPainterActive(false);
+    setEditingSlideImageId(null);
+    setEditingHeaderQId(null);
+    setSlideIdx(clamped);
+    setAnimSeq((prev) => prev + 1);
+  }, [open, slideFocusRequest, slides.length]);
+
   const activeSlide = slides[slideIdx];
   const nextSlideIdx = slides.length > 1 ? stepSlideIndex(slideIdx, 1, slides.length, true) : 0;
   const nextSlide = slides.length > 1 ? slides[nextSlideIdx] : undefined;
@@ -766,6 +832,34 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const switchToPreviewMode = () => {
     flushPendingInkSync();
     setViewMode('preview');
+  };
+
+  const handleCopyActiveSlide = () => {
+    if (!activeSlide || !onCopySlidePage) return;
+    flushPendingInkSync();
+    onCopySlidePage(activeSlide.meta.questionId, activeSlide.meta.pageIndex);
+    showSlideToast(`បានចម្លងស្លាយទី ${slideIdx + 1}`);
+  };
+
+  const handleDuplicateActiveSlide = () => {
+    if (!activeSlide || !onDuplicateSlidePage || pageLocked) return;
+    flushPendingInkSync();
+    onDuplicateSlidePage(activeSlide.meta.questionId, activeSlide.meta.pageIndex);
+    showSlideToast(`បានស្ទួនស្លាយទី ${slideIdx + 1}`);
+  };
+
+  const handleCutActiveSlide = () => {
+    if (!activeSlide || !onCutSlidePage || pageLocked) return;
+    flushPendingInkSync();
+    onCutSlidePage(activeSlide.meta.questionId, activeSlide.meta.pageIndex);
+    showSlideToast(`បានកាត់ស្លាយទី ${slideIdx + 1} ទៅក្នុង Clipboard`);
+  };
+
+  const handlePasteAfterActiveSlide = () => {
+    if (!activeSlide || !onPasteSlidePage || !hasCopiedPage || pageLocked) return;
+    flushPendingInkSync();
+    onPasteSlidePage(activeSlide.meta.questionId, activeSlide.meta.pageIndex);
+    showSlideToast('បានបិទភ្ជាប់ស្លាយថ្មី!');
   };
 
   const enterFullscreenPresentation = useCallback(
@@ -1641,6 +1735,63 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               </div>
             ) : (
               <>
+                {/* Compact Slide Copy / Duplicate / Cut / Paste inside Presentation Header */}
+                {activeSlide && (
+                  <div className="hidden md:flex items-center gap-1 bg-slate-800/90 border border-slate-700 p-0.5 rounded-lg shrink-0">
+                    <button
+                      type="button"
+                      data-testid="present-slide-copy-btn"
+                      onClick={handleCopyActiveSlide}
+                      title="ចម្លងស្លាយនេះ"
+                      aria-label="ចម្លងស្លាយនេះ"
+                      className="min-h-[30px] px-2 rounded-md hover:bg-slate-700 text-slate-200 text-[11px] font-bold flex items-center gap-1 whitespace-nowrap"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">ចម្លង</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="present-slide-duplicate-btn"
+                      onClick={handleDuplicateActiveSlide}
+                      disabled={pageLocked}
+                      title="ស្ទួនស្លាយនេះ"
+                      aria-label="ស្ទួនស្លាយនេះ"
+                      className="min-h-[30px] px-2 rounded-md hover:bg-indigo-600/40 text-indigo-200 text-[11px] font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">ស្ទួន</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="present-slide-cut-btn"
+                      onClick={handleCutActiveSlide}
+                      disabled={pageLocked}
+                      title="កាត់ស្លាយនេះ"
+                      aria-label="កាត់ស្លាយនេះ"
+                      className="min-h-[30px] px-2 rounded-md hover:bg-amber-600/30 text-amber-200 text-[11px] font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Scissors className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">កាត់</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="present-slide-paste-btn"
+                      onClick={handlePasteAfterActiveSlide}
+                      disabled={!hasCopiedPage || pageLocked}
+                      title="បិទភ្ជាប់ស្លាយ"
+                      aria-label="បិទភ្ជាប់ស្លាយ"
+                      className={`min-h-[30px] px-2 rounded-md text-[11px] font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap ${
+                        hasCopiedPage
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">បិទភ្ជាប់</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Auto-play quick button */}
                 <button
                   type="button"
@@ -1882,6 +2033,56 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                         ))}
                       </select>
                     </div>
+                  </div>
+
+                  {/* Slide Copy / Duplicate / Cut / Paste Bar in Preview */}
+                  <div
+                    data-testid="slideshow-slide-clipboard-bar"
+                    className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 pt-2 border-t border-slate-800/80"
+                  >
+                    <button
+                      type="button"
+                      data-testid="slideshow-slide-copy-btn"
+                      onClick={handleCopyActiveSlide}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="w-3.5 h-3.5 shrink-0" />
+                      <span>ចម្លងស្លាយ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="slideshow-slide-duplicate-btn"
+                      onClick={handleDuplicateActiveSlide}
+                      disabled={pageLocked}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                      <span>ស្ទួនស្លាយ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="slideshow-slide-cut-btn"
+                      onClick={handleCutActiveSlide}
+                      disabled={pageLocked}
+                      className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      <Scissors className="w-3.5 h-3.5 shrink-0" />
+                      <span>កាត់ស្លាយ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="slideshow-slide-paste-btn"
+                      onClick={handlePasteAfterActiveSlide}
+                      disabled={!hasCopiedPage || pageLocked}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                        hasCopiedPage
+                          ? 'bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white'
+                          : 'bg-slate-800/70 border-slate-700 text-slate-500'
+                      }`}
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                      <span>បិទភ្ជាប់ស្លាយ</span>
+                    </button>
                   </div>
                 </div>
 

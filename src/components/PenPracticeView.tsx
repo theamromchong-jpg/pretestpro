@@ -20,6 +20,7 @@ import {
   Clock,
   Compass,
   Copy,
+  CopyPlus,
   Crop,
   Download,
   Edit2,
@@ -62,6 +63,7 @@ import {
   RotateCw,
   Ruler,
   Save,
+  Scissors,
   Search,
   Sparkles,
   Spline,
@@ -203,6 +205,18 @@ import {
   triggerPaperFileDownload,
   type PaperFileSheetV1,
 } from '../utils/paperFile';
+import {
+  clearKeyedPageEntry,
+  clearPageRecordAt,
+  clonePageElementsList,
+  clonePagePayload,
+  cloneVectorInkOps,
+  cloneWordBlocks,
+  insertPageRecordAt,
+  removePageRecordAt,
+  shiftKeyedPageMapOnInsert,
+  type CopiedPagePayload,
+} from '../utils/pageClipboard';
 import {
   FONT_SIZE_PRESETS,
   IMAGE_BORDER_COLOR_PRESETS,
@@ -459,7 +473,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [slideshowOpen, setSlideshowOpen] = useState<boolean>(false);
   const [slideshowSlides, setSlideshowSlides] = useState<SlideLiveEntry[]>([]);
   const [slideshowStartIndex, setSlideshowStartIndex] = useState<number>(0);
+  const [slideshowTargetIndex, setSlideshowTargetIndex] = useState<{
+    token: number;
+    index: number;
+  } | null>(null);
   const [slideshowLoading, setSlideshowLoading] = useState<boolean>(false);
+  const [copiedPage, setCopiedPage] = useState<CopiedPagePayload | null>(null);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   const paperZoomRef = useRef<number>(1);
   const paperBaseScaleRef = useRef<number>(1);
@@ -2017,6 +2036,495 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onNotify('បានលុបទំព័រក្រដាសបច្ចុប្បន្ន', 'info');
   };
 
+  const renderPageDrawingPreviewDataUrl = useCallback(
+    (questionId: string, pageIdx: number, isLiveActive = false): string | undefined => {
+      const snapCanvas = isLiveActive
+        ? canvasRef.current
+        : pageSnapshotsRef.current[questionId]?.[pageIdx];
+      const baseUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
+      const ops = pageInkOpsRef.current[questionId]?.[pageIdx] || [];
+      const hasOps = ops.length > 0;
+
+      if (snapCanvas && snapCanvas.width > 0 && snapCanvas.height > 0 && (hasOps || baseUrl)) {
+        try {
+          return snapCanvas.toDataURL('image/png');
+        } catch {
+          // Fall through to offscreen render or baseUrl
+        }
+      }
+
+      if (hasOps && !baseUrl) {
+        const { width: logW, height: logH } = logicalSizeRef.current;
+        const bScale = backingScaleRef.current || 1;
+        const offscreen = document.createElement('canvas');
+        offscreen.width = Math.max(1, Math.round(logW * bScale));
+        offscreen.height = Math.max(1, Math.round(logH * bScale));
+        const ctx = offscreen.getContext('2d');
+        if (ctx) {
+          replayVectorInkOpsOnCtx(
+            ctx,
+            offscreen.width,
+            offscreen.height,
+            logW,
+            logH,
+            bScale,
+            ops,
+            null
+          );
+          try {
+            return offscreen.toDataURL('image/png');
+          } catch {
+            // Keep baseUrl undefined
+          }
+        }
+      }
+
+      return baseUrl;
+    },
+    []
+  );
+
+  const buildSlideshowEntriesFromSnapshot = useCallback(
+    (params?: {
+      counts?: Record<string, number>;
+      elements?: Record<string, PaperElement[]>;
+      wordDocs?: Record<string, WordParagraphBlock[]>;
+      useLiveCanvas?: boolean;
+    }): SlideLiveEntry[] => {
+      if (!sessionQuestions) return [];
+      const counts = params?.counts ?? pageCounts;
+      const elsMap = params?.elements ?? pageElements;
+      const wordsMap = params?.wordDocs ?? pageWordDocs;
+      const useLiveCanvas = params?.useLiveCanvas ?? true;
+      const sheets = buildSessionSheetMetas(sessionQuestions, counts, activeWorkspaceMode);
+      const activeQ = sessionQuestions[currentIndex];
+      const { width: logicalWidth, height: logicalHeight } = logicalSizeRef.current;
+
+      return sheets.map((meta) => {
+        const isLiveActive = Boolean(
+          useLiveCanvas &&
+            activeQ &&
+            meta.questionId === activeQ.id &&
+            meta.pageIndex === activePageIndex
+        );
+        const drawingDataUrl = renderPageDrawingPreviewDataUrl(
+          meta.questionId,
+          meta.pageIndex,
+          isLiveActive
+        );
+        const sheetKey = makePageElementsKey(meta.questionId, meta.pageIndex);
+        return {
+          meta,
+          paperStyle,
+          paperBackground,
+          logicalWidth,
+          logicalHeight,
+          drawingDataUrl,
+          wordBlocks: wordsMap[sheetKey] || [],
+          elements: elsMap[sheetKey] || [],
+        };
+      });
+    },
+    [
+      sessionQuestions,
+      pageCounts,
+      pageElements,
+      pageWordDocs,
+      activeWorkspaceMode,
+      currentIndex,
+      activePageIndex,
+      paperStyle,
+      paperBackground,
+      renderPageDrawingPreviewDataUrl,
+    ]
+  );
+
+  const extractPagePayload = useCallback(
+    (questionId: string, pageIdx: number, mode: 'copy' | 'cut'): CopiedPagePayload | null => {
+      if (!sessionQuestions) return null;
+      const currentQ = sessionQuestions[currentIndex];
+      const isLiveActive = Boolean(currentQ && currentQ.id === questionId && activePageIndex === pageIdx);
+      if (isLiveActive) {
+        saveCurrentPageSnapshot(questionId, pageIdx);
+      }
+      const inkOps = cloneVectorInkOps(pageInkOpsRef.current[questionId]?.[pageIdx]);
+      const baseDrawingDataUrl = resumedDrawingsRef.current[questionId]?.[pageIdx];
+      const previewDrawingDataUrl = renderPageDrawingPreviewDataUrl(
+        questionId,
+        pageIdx,
+        isLiveActive
+      );
+      const sheetKey = makePageElementsKey(questionId, pageIdx);
+      const elements = clonePageElementsList(pageElements[sheetKey]);
+      const wordBlocks = cloneWordBlocks(pageWordDocs[sheetKey]);
+      const qTitle = sessionQuestions.find((q) => q.id === questionId)?.question;
+
+      return {
+        id: `pgclip_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        mode,
+        sourceQuestionId: questionId,
+        sourcePageIndex: pageIdx,
+        sourceTitle: qTitle,
+        paperStyle,
+        paperBackground,
+        baseDrawingDataUrl,
+        previewDrawingDataUrl,
+        inkOps,
+        elements,
+        wordBlocks,
+        copiedAtMs: Date.now(),
+      };
+    },
+    [
+      sessionQuestions,
+      currentIndex,
+      activePageIndex,
+      saveCurrentPageSnapshot,
+      renderPageDrawingPreviewDataUrl,
+      pageElements,
+      pageWordDocs,
+      paperStyle,
+      paperBackground,
+    ]
+  );
+
+  const insertPagePayloadAt = useCallback(
+    (
+      targetQuestionId: string,
+      insertIndex: number,
+      rawPayload: CopiedPagePayload,
+      options?: { switchToInserted?: boolean; fromSlideshow?: boolean }
+    ): { nextTotal: number; insertedIndex: number } | null => {
+      if (!sessionQuestions) return null;
+      const currentQ = sessionQuestions[currentIndex];
+      if (currentQ) {
+        saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+      }
+      const currentTotal = pageCounts[targetQuestionId] ?? 1;
+      const safeInsert = Math.max(0, Math.min(currentTotal, Math.round(insertIndex)));
+      const cloned = clonePagePayload(rawPayload);
+
+      pageSnapshotsRef.current[targetQuestionId] = insertPageRecordAt(
+        pageSnapshotsRef.current[targetQuestionId],
+        currentTotal,
+        safeInsert,
+        undefined
+      );
+      pageInkOpsRef.current[targetQuestionId] = insertPageRecordAt(
+        pageInkOpsRef.current[targetQuestionId],
+        currentTotal,
+        safeInsert,
+        cloned.inkOps.length > 0 ? cloned.inkOps : undefined
+      );
+      const insertedBaseUrl =
+        cloned.baseDrawingDataUrl ??
+        (cloned.inkOps.length === 0 ? cloned.previewDrawingDataUrl : undefined);
+      resumedDrawingsRef.current[targetQuestionId] = insertPageRecordAt(
+        resumedDrawingsRef.current[targetQuestionId],
+        currentTotal,
+        safeInsert,
+        insertedBaseUrl
+      );
+
+      const nextTotal = currentTotal + 1;
+      const nextCounts = { ...pageCounts, [targetQuestionId]: nextTotal };
+      const nextElements = shiftKeyedPageMapOnInsert(
+        pageElements,
+        targetQuestionId,
+        safeInsert,
+        currentTotal,
+        cloned.elements
+      );
+      const nextWordDocs = shiftKeyedPageMapOnInsert(
+        pageWordDocs,
+        targetQuestionId,
+        safeInsert,
+        currentTotal,
+        cloned.wordBlocks
+      );
+
+      setPageCounts(nextCounts);
+      setPageElements(nextElements);
+      setPageWordDocs(nextWordDocs);
+      setSelectedElementIds([]);
+      setShowTableMenu(false);
+
+      if (options?.switchToInserted !== false) {
+        if (currentQ?.id === targetQuestionId) {
+          loadedSheetKeyRef.current = null;
+          setActivePageIndex(safeInsert);
+        }
+      } else if (currentQ?.id === targetQuestionId && activePageIndex >= safeInsert) {
+        loadedSheetKeyRef.current = null;
+        setActivePageIndex(activePageIndex + 1);
+      }
+
+      if (options?.fromSlideshow || slideshowOpen) {
+        const nextSlides = buildSlideshowEntriesFromSnapshot({
+          counts: nextCounts,
+          elements: nextElements,
+          wordDocs: nextWordDocs,
+          useLiveCanvas: false,
+        });
+        setSlideshowSlides(nextSlides);
+        const insertedGlobalIdx = nextSlides.findIndex(
+          (s) => s.meta.questionId === targetQuestionId && s.meta.pageIndex === safeInsert
+        );
+        if (insertedGlobalIdx >= 0) {
+          setSlideshowTargetIndex({ token: Date.now(), index: insertedGlobalIdx });
+        }
+      }
+
+      return { nextTotal, insertedIndex: safeInsert };
+    },
+    [
+      sessionQuestions,
+      currentIndex,
+      activePageIndex,
+      saveCurrentPageSnapshot,
+      pageCounts,
+      pageElements,
+      pageWordDocs,
+      slideshowOpen,
+      buildSlideshowEntriesFromSnapshot,
+    ]
+  );
+
+  const handleCopyPage = useCallback(
+    (targetQId?: string, targetPageIdx?: number, fromSlideshow = false) => {
+      if (!sessionQuestions) return;
+      const qId = targetQId ?? sessionQuestions[currentIndex]?.id;
+      const pIdx = targetPageIdx ?? activePageIndex;
+      if (!qId) return;
+      const payload = extractPagePayload(qId, pIdx, 'copy');
+      if (!payload) return;
+      setCopiedPage(payload);
+      onNotify(
+        fromSlideshow
+          ? `បានចម្លងស្លាយទី ${pIdx + 1} (រួមទាំង Word, ធាតុ និងគំនូស)`
+          : `បានចម្លងទំព័រទី ${pIdx + 1} (រួមទាំង Word, ធាតុ និងគំនូស)`,
+        'success'
+      );
+    },
+    [sessionQuestions, currentIndex, activePageIndex, extractPagePayload, onNotify]
+  );
+
+  const handleDuplicatePage = useCallback(
+    (targetQId?: string, targetPageIdx?: number, fromSlideshow = false) => {
+      if (!sessionQuestions) return;
+      if (!canModifyPageStructure(pageLocked)) {
+        onNotify('សូមដោះសោរទំព័រជាមុនសិន', 'warning');
+        return;
+      }
+      const qId = targetQId ?? sessionQuestions[currentIndex]?.id;
+      const pIdx = targetPageIdx ?? activePageIndex;
+      if (!qId) return;
+      const payload = extractPagePayload(qId, pIdx, 'copy');
+      if (!payload) return;
+      const res = insertPagePayloadAt(qId, pIdx + 1, payload, {
+        switchToInserted: !fromSlideshow,
+        fromSlideshow,
+      });
+      if (res) {
+        onNotify(
+          fromSlideshow
+            ? `បានស្ទួនស្លាយទី ${pIdx + 1} ទៅស្លាយទី ${res.insertedIndex + 1}`
+            : `បានស្ទួនទំព័រទី ${pIdx + 1} ទៅទំព័រទី ${res.insertedIndex + 1}`,
+          'success'
+        );
+      }
+    },
+    [
+      sessionQuestions,
+      pageLocked,
+      currentIndex,
+      activePageIndex,
+      extractPagePayload,
+      insertPagePayloadAt,
+      onNotify,
+    ]
+  );
+
+  const handleCutPage = useCallback(
+    (targetQId?: string, targetPageIdx?: number, fromSlideshow = false) => {
+      if (!sessionQuestions) return;
+      if (!canModifyPageStructure(pageLocked)) {
+        onNotify('សូមដោះសោរទំព័រជាមុនសិន', 'warning');
+        return;
+      }
+      const currentQ = sessionQuestions[currentIndex];
+      const qId = targetQId ?? currentQ?.id;
+      const pIdx = targetPageIdx ?? activePageIndex;
+      if (!qId) return;
+
+      const payload = extractPagePayload(qId, pIdx, 'cut');
+      if (!payload) return;
+      setCopiedPage(payload);
+
+      const currentTotal = pageCounts[qId] ?? 1;
+      if (currentTotal <= 1) {
+        pageSnapshotsRef.current[qId] = clearPageRecordAt(pageSnapshotsRef.current[qId], 0);
+        pageInkOpsRef.current[qId] = clearPageRecordAt(pageInkOpsRef.current[qId], 0);
+        resumedDrawingsRef.current[qId] = clearPageRecordAt(resumedDrawingsRef.current[qId], 0);
+        const nextElements = clearKeyedPageEntry(pageElements, qId, 0);
+        const nextWordDocs = clearKeyedPageEntry(pageWordDocs, qId, 0);
+        setPageElements(nextElements);
+        setPageWordDocs(nextWordDocs);
+        setSelectedElementIds([]);
+        setShowTableMenu(false);
+
+        if (currentQ?.id === qId && activePageIndex === 0) {
+          undoStackRef.current = [];
+          loadedSheetKeyRef.current = null;
+          clearCanvasSurface(false);
+        }
+
+        if (fromSlideshow || slideshowOpen) {
+          const nextSlides = buildSlideshowEntriesFromSnapshot({
+            counts: pageCounts,
+            elements: nextElements,
+            wordDocs: nextWordDocs,
+            useLiveCanvas: false,
+          });
+          setSlideshowSlides(nextSlides);
+          const stayedIdx = nextSlides.findIndex(
+            (s) => s.meta.questionId === qId && s.meta.pageIndex === 0
+          );
+          if (stayedIdx >= 0) {
+            setSlideshowTargetIndex({ token: Date.now(), index: stayedIdx });
+          }
+        }
+
+        onNotify(
+          fromSlideshow
+            ? 'បានកាត់ស្លាយទៅក្នុង Clipboard (សម្អាតស្លាយដើម)'
+            : 'បានកាត់ទំព័រទៅក្នុង Clipboard (សម្អាតទំព័រដើម)',
+          'info'
+        );
+        return;
+      }
+
+      if (currentQ) {
+        saveCurrentPageSnapshot(currentQ.id, activePageIndex);
+      }
+
+      pageSnapshotsRef.current[qId] = removePageRecordAt(
+        pageSnapshotsRef.current[qId],
+        currentTotal,
+        pIdx
+      );
+      pageInkOpsRef.current[qId] = removePageRecordAt(
+        pageInkOpsRef.current[qId],
+        currentTotal,
+        pIdx
+      );
+      resumedDrawingsRef.current[qId] = removePageRecordAt(
+        resumedDrawingsRef.current[qId],
+        currentTotal,
+        pIdx
+      );
+
+      const nextElements = shiftPageElementsOnDelete(pageElements, qId, pIdx, currentTotal);
+      const nextWordDocs = shiftPageWordDocsOnDelete(pageWordDocs, qId, pIdx, currentTotal);
+      const nextTotal = currentTotal - 1;
+      const nextCounts = { ...pageCounts, [qId]: nextTotal };
+
+      setPageElements(nextElements);
+      setPageWordDocs(nextWordDocs);
+      setPageCounts(nextCounts);
+      setSelectedElementIds([]);
+      setShowTableMenu(false);
+
+      const nextIdxForQ = Math.min(pIdx, nextTotal - 1);
+      if (currentQ?.id === qId) {
+        loadedSheetKeyRef.current = null;
+        if (activePageIndex === pIdx) {
+          setActivePageIndex(nextIdxForQ);
+        } else if (activePageIndex > pIdx) {
+          setActivePageIndex(activePageIndex - 1);
+        }
+      }
+
+      if (fromSlideshow || slideshowOpen) {
+        const nextSlides = buildSlideshowEntriesFromSnapshot({
+          counts: nextCounts,
+          elements: nextElements,
+          wordDocs: nextWordDocs,
+          useLiveCanvas: false,
+        });
+        setSlideshowSlides(nextSlides);
+        const focusIdx = nextSlides.findIndex(
+          (s) => s.meta.questionId === qId && s.meta.pageIndex === nextIdxForQ
+        );
+        if (focusIdx >= 0) {
+          setSlideshowTargetIndex({ token: Date.now(), index: focusIdx });
+        }
+      }
+
+      onNotify(
+        fromSlideshow ? 'បានកាត់ស្លាយទៅក្នុង Clipboard' : 'បានកាត់ទំព័រទៅក្នុង Clipboard',
+        'info'
+      );
+    },
+    [
+      sessionQuestions,
+      pageLocked,
+      currentIndex,
+      activePageIndex,
+      extractPagePayload,
+      pageCounts,
+      pageElements,
+      pageWordDocs,
+      clearCanvasSurface,
+      slideshowOpen,
+      buildSlideshowEntriesFromSnapshot,
+      saveCurrentPageSnapshot,
+      onNotify,
+    ]
+  );
+
+  const handlePastePage = useCallback(
+    (targetQId?: string, afterPageIdx?: number, fromSlideshow = false) => {
+      if (!sessionQuestions) return;
+      if (!copiedPage) {
+        onNotify('មិនទាន់មានទំព័រ ឬស្លាយដែលបានចម្លងទុកទេ', 'warning');
+        return;
+      }
+      if (!canModifyPageStructure(pageLocked)) {
+        onNotify('សូមដោះសោរទំព័រជាមុនសិន', 'warning');
+        return;
+      }
+      const qId = targetQId ?? sessionQuestions[currentIndex]?.id;
+      const baseIdx = afterPageIdx ?? activePageIndex;
+      if (!qId) return;
+
+      const res = insertPagePayloadAt(qId, baseIdx + 1, copiedPage, {
+        switchToInserted: !fromSlideshow,
+        fromSlideshow,
+      });
+      if (res) {
+        if (copiedPage.mode === 'cut') {
+          setCopiedPage((prev) => (prev ? { ...prev, mode: 'copy' } : null));
+        }
+        onNotify(
+          fromSlideshow
+            ? `បានបិទភ្ជាប់ស្លាយថ្មីនៅទីតាំងទី ${res.insertedIndex + 1}`
+            : `បានបិទភ្ជាប់ទំព័រថ្មីនៅទំព័រទី ${res.insertedIndex + 1}`,
+          'success'
+        );
+      }
+    },
+    [
+      sessionQuestions,
+      copiedPage,
+      pageLocked,
+      currentIndex,
+      activePageIndex,
+      insertPagePayloadAt,
+      onNotify,
+    ]
+  );
+
   const handleAdjustPaperZoom = (delta: number) => {
     if (!canChangePaperZoom(zoomLockedRef.current)) return;
     const wrapper = wrapperRef.current;
@@ -2160,37 +2668,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       0,
       allSessionSheets.findIndex((s) => s.key === activeKey)
     );
-    const { width: logicalWidth, height: logicalHeight } = logicalSizeRef.current;
-
-    const entries: SlideLiveEntry[] = allSessionSheets.map((meta) => {
-      const isLiveActive =
-        meta.questionId === currentQ.id && meta.pageIndex === activePageIndex;
-      const snapCanvas = isLiveActive
-        ? canvasRef.current
-        : pageSnapshotsRef.current[meta.questionId]?.[meta.pageIndex];
-      let drawingDataUrl =
-        resumedDrawingsRef.current[meta.questionId]?.[meta.pageIndex];
-      if (snapCanvas && snapCanvas.width > 0 && snapCanvas.height > 0) {
-        try {
-          drawingDataUrl = snapCanvas.toDataURL('image/png');
-        } catch {
-          // Keep existing drawing data URL if canvas export fails
-        }
-      }
-      const sheetKey = makePageElementsKey(meta.questionId, meta.pageIndex);
-      return {
-        meta,
-        paperStyle,
-        paperBackground,
-        logicalWidth,
-        logicalHeight,
-        drawingDataUrl,
-        wordBlocks: pageWordDocs[sheetKey] || [],
-        elements: pageElements[sheetKey] || [],
-      };
-    });
+    const entries = buildSlideshowEntriesFromSnapshot({ useLiveCanvas: true });
 
     setSlideshowStartIndex(startIdx);
+    setSlideshowTargetIndex(null);
     setSlideshowSlides(entries);
     setSlideshowLoading(false);
     setSlideshowOpen(true);
@@ -3012,7 +3493,21 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       if (inEditable) return;
 
       const isMod = e.ctrlKey || e.metaKey;
-      if (isMod && e.key.toLowerCase() === 'c' && selectedElementIds.length > 0) {
+      if (isMod && e.shiftKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        handleCopyPage();
+      } else if (isMod && e.shiftKey && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        handleCutPage();
+      } else if (isMod && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicatePage();
+      } else if (isMod && e.shiftKey && e.key.toLowerCase() === 'v') {
+        if (copiedPage) {
+          e.preventDefault();
+          handlePastePage();
+        }
+      } else if (isMod && e.key.toLowerCase() === 'c' && selectedElementIds.length > 0) {
         e.preventDefault();
         handleCopySelectedElements();
       } else if (isMod && e.key.toLowerCase() === 'v' && clipboardState.elements.length > 0) {
@@ -3054,6 +3549,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     clipboardState.elements.length,
     currentSheetElements,
     activeSheetKey,
+    copiedPage,
+    handleCopyPage,
+    handleCutPage,
+    handleDuplicatePage,
+    handlePastePage,
     handleCopySelectedElements,
     handlePasteCopiedElements,
     handleDeleteSelectedElements,
@@ -6589,6 +7089,67 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               </div>
             </div>
 
+            {/* Page Copy / Duplicate / Cut / Paste Controls */}
+            <div
+              data-testid="paper-page-clipboard-bar"
+              className="flex flex-wrap items-center gap-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-1 rounded-xl"
+            >
+              <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 px-1.5 whitespace-nowrap">
+                ទំព័រ៖
+              </span>
+              <button
+                type="button"
+                data-testid="paper-page-copy-btn"
+                onClick={() => handleCopyPage()}
+                aria-label="ចម្លងទំព័របច្ចុប្បន្ន"
+                title="ចម្លងទំព័រទាំងមូល (Ctrl+Shift+C)"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 text-xs font-bold flex items-center gap-1 transition whitespace-nowrap shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span>ចម្លង</span>
+              </button>
+              <button
+                type="button"
+                data-testid="paper-page-duplicate-btn"
+                onClick={() => handleDuplicatePage()}
+                disabled={pageLocked}
+                aria-label="ស្ទួនទំព័របច្ចុប្បន្ន"
+                title="ស្ទួនទំព័របច្ចុប្បន្ន (Ctrl+Shift+D)"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 text-xs font-bold flex items-center gap-1 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>ស្ទួន</span>
+              </button>
+              <button
+                type="button"
+                data-testid="paper-page-cut-btn"
+                onClick={() => handleCutPage()}
+                disabled={pageLocked}
+                aria-label="កាត់ទំព័របច្ចុប្បន្ន"
+                title="កាត់ទំព័រទៅ Clipboard (Ctrl+Shift+X)"
+                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-200 text-xs font-bold flex items-center gap-1 transition disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <Scissors className="w-3.5 h-3.5 shrink-0" />
+                <span>កាត់</span>
+              </button>
+              <button
+                type="button"
+                data-testid="paper-page-paste-btn"
+                onClick={() => handlePastePage()}
+                disabled={!copiedPage || pageLocked}
+                aria-label="បិទភ្ជាប់ទំព័រ"
+                title="បិទភ្ជាប់ទំព័រដែលបានចម្លង ឬកាត់ (Ctrl+Shift+V)"
+                className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                  copiedPage
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                    : 'bg-slate-100 dark:bg-slate-700 text-slate-400'
+                }`}
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                <span>បិទភ្ជាប់</span>
+              </button>
+            </div>
+
             <div className="grid grid-cols-2 gap-1.5">
               <select
                 aria-label="ទំហំក្រដាស (A4 ផ្តេក/បញ្ឈរ)"
@@ -7480,6 +8041,69 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </button>
           )}
 
+          {isWordMode && (
+            <div
+              data-testid="word-page-clipboard-group"
+              className="flex items-center gap-1 pl-1 border-l border-indigo-200 dark:border-indigo-700"
+            >
+              <button
+                type="button"
+                data-testid="word-page-copy-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handleCopyPage()}
+                title="ចម្លងទំព័រ Word ទាំងមូល"
+                aria-label="ចម្លងទំព័រ Word"
+                className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-600 text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0"
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">ចម្លងទំព័រ</span>
+              </button>
+              <button
+                type="button"
+                data-testid="word-page-duplicate-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handleDuplicatePage()}
+                disabled={pageLocked}
+                title="ស្ទួនទំព័រ Word បច្ចុប្បន្ន"
+                aria-label="ស្ទួនទំព័រ Word"
+                className="px-2 py-1.5 rounded-xl bg-indigo-100 hover:bg-indigo-200 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-200 text-xs font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">ស្ទួនទំព័រ</span>
+              </button>
+              <button
+                type="button"
+                data-testid="word-page-cut-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handleCutPage()}
+                disabled={pageLocked}
+                title="កាត់ទំព័រ Word"
+                aria-label="កាត់ទំព័រ Word"
+                className="px-2 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap shrink-0"
+              >
+                <Scissors className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">កាត់ទំព័រ</span>
+              </button>
+              <button
+                type="button"
+                data-testid="word-page-paste-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handlePastePage()}
+                disabled={!copiedPage || pageLocked}
+                title="បិទភ្ជាប់ទំព័រ Word"
+                aria-label="បិទភ្ជាប់ទំព័រ Word"
+                className={`px-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 disabled:opacity-40 whitespace-nowrap shrink-0 ${
+                  copiedPage
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-400'
+                }`}
+              >
+                <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline">បិទភ្ជាប់ទំព័រ</span>
+              </button>
+            </div>
+          )}
+
           {(tool === 'text' || tool === 'select') && (
             <button
               type="button"
@@ -7798,7 +8422,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         open={slideshowOpen}
         slides={slideshowSlides}
         initialIndex={slideshowStartIndex}
+        slideFocusRequest={slideshowTargetIndex}
         loading={slideshowLoading}
+        pageLocked={pageLocked}
+        hasCopiedPage={Boolean(copiedPage)}
         clipboard={clipboardState}
         onClipboardChange={setClipboardState}
         onClose={() => setSlideshowOpen(false)}
@@ -7806,6 +8433,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onSyncSlideWordBlocks={handleSyncSlideWordBlocks}
         onSyncSlideElements={handleSyncSlideElements}
         onSyncQuestionText={handleSyncSlideQuestionText}
+        onCopySlidePage={(qId, pIdx) => handleCopyPage(qId, pIdx, true)}
+        onDuplicateSlidePage={(qId, pIdx) => handleDuplicatePage(qId, pIdx, true)}
+        onCutSlidePage={(qId, pIdx) => handleCutPage(qId, pIdx, true)}
+        onPasteSlidePage={(qId, afterIdx) => handlePastePage(qId, afterIdx, true)}
       />
 
       <EditQuestionModal
@@ -8015,6 +8646,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onSwitchPage={switchPage}
             onAddPage={handleAddPage}
             onDeleteCurrentPage={handleDeleteCurrentPage}
+            hasCopiedPage={Boolean(copiedPage)}
+            onCopyPage={() => handleCopyPage()}
+            onDuplicatePage={() => handleDuplicatePage()}
+            onCutPage={() => handleCutPage()}
+            onPastePage={() => handlePastePage()}
             onSwitchSection={(delta) =>
               switchQuestion(stepQuestionIndex(currentIndex, total, delta))
             }
