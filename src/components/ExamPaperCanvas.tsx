@@ -4,6 +4,7 @@ import React, {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
 } from 'react';
 import type { PaperBackgroundConfig, PaperStyle } from '../types/exam';
 import {
@@ -11,11 +12,24 @@ import {
   computeSafeBackingScale,
   computeStrokeWidth,
   drawArrowGeometryOnCtx,
+  drawSmartShapeGeometryOnCtx,
+  type Point2D,
 } from '../utils/inkEngine';
+import {
+  analyzeStrokeForStraightLine,
+  getSmartShapeCandidates,
+  rebuildSmartShapeForType,
+  recognizeSmartShapeFromPoints,
+  snapLineEndpointAngle,
+  type SmartPoint2D,
+  type SmartShapeBounds,
+  type SmartShapeKind,
+} from '../utils/smartShape';
 import {
   isPaperBackgroundDark,
   resolvePaperBackgroundCss,
 } from '../utils/paperBackgrounds';
+import { SmartShapeAssistBar } from './SmartShapeAssistBar';
 
 export type ExamPaperTool =
   | 'pen'
@@ -42,6 +56,7 @@ interface ExamPaperCanvasProps {
   color: string;
   lineWidth: number;
   palmRejection: boolean;
+  smartShapeEnabled?: boolean;
   zoom?: number;
   className?: string;
   testId?: string;
@@ -62,6 +77,7 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       color,
       lineWidth,
       palmRejection,
+      smartShapeEnabled = true,
       zoom = 1,
       className = 'w-full h-[320px] sm:h-[380px]',
       testId,
@@ -87,6 +103,27 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
     const lastMidRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
     const movedRef = useRef<boolean>(false);
 
+    const smartSnapCanvasRef = useRef<HTMLCanvasElement | null>(null);
+    const smartRawPtsRef = useRef<SmartPoint2D[]>([]);
+    const smartHoldTimerRef = useRef<number | null>(null);
+    const smartHoldAnchorRef = useRef<SmartPoint2D>({ x: 0, y: 0 });
+    const smartSnapModeRef = useRef<'none' | 'line' | 'closed'>('none');
+    const smartSnapPayloadRef = useRef<{
+      shapeType: SmartShapeKind;
+      points: Point2D[];
+      bounds: SmartShapeBounds;
+    } | null>(null);
+    const [examSmartAssist, setExamSmartAssist] = useState<{
+      activeShapeType: SmartShapeKind;
+      candidates: SmartShapeKind[];
+      bounds: SmartShapeBounds;
+      color: string;
+      width: number;
+      alpha: number;
+      preSnapUrl: string;
+      points: Point2D[];
+    } | null>(null);
+
     const onChangeDataUrlRef = useRef(onChangeDataUrl);
     onChangeDataUrlRef.current = onChangeDataUrl;
     const onUndoCountChangeRef = useRef(onUndoCountChange);
@@ -97,9 +134,10 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       color,
       lineWidth,
       palmRejection,
+      smartShapeEnabled,
       zoom,
     });
-    latestConfigRef.current = { tool, color, lineWidth, palmRejection, zoom };
+    latestConfigRef.current = { tool, color, lineWidth, palmRejection, smartShapeEnabled, zoom };
 
     const bgCss = resolvePaperBackgroundCss(paperBackground);
     const isDarkBg = isPaperBackgroundDark(paperBackground);
@@ -241,6 +279,7 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
           if (undoStackRef.current.length === 0) return;
           const prevUrl = undoStackRef.current.pop() || '';
           notifyUndoCount();
+          setExamSmartAssist(null);
           currentDataUrlRef.current = prevUrl;
           hasInkRef.current = Boolean(prevUrl);
           drawDataUrlToCanvas(prevUrl);
@@ -254,6 +293,7 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
             }
             notifyUndoCount();
           }
+          setExamSmartAssist(null);
           const canvas = canvasRef.current;
           if (canvas) {
             const ctx = canvas.getContext('2d');
@@ -326,6 +366,106 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       ctx.restore();
     };
 
+    const clearSmartHold = () => {
+      if (smartHoldTimerRef.current !== null) {
+        window.clearTimeout(smartHoldTimerRef.current);
+        smartHoldTimerRef.current = null;
+      }
+    };
+
+    const drawSmartShapeOnExamCanvas = (
+      shapeType: SmartShapeKind,
+      points: Point2D[],
+      bounds: SmartShapeBounds,
+      strokeColor: string,
+      strokeW: number,
+      alpha: number
+    ) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (smartSnapCanvasRef.current) {
+        ctx.drawImage(smartSnapCanvasRef.current, 0, 0, canvas.width, canvas.height);
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = strokeColor;
+      ctx.fillStyle = strokeColor;
+      ctx.lineWidth = strokeW;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      drawSmartShapeGeometryOnCtx(ctx, shapeType, points, bounds);
+      ctx.restore();
+      hasInkRef.current = true;
+    };
+
+    const scheduleSmartHold = (cfg: {
+      tool: ExamPaperTool;
+      color: string;
+      lineWidth: number;
+      smartShapeEnabled: boolean;
+    }) => {
+      clearSmartHold();
+      if (!cfg.smartShapeEnabled || (cfg.tool !== 'pen' && cfg.tool !== 'pencil')) return;
+      smartHoldTimerRef.current = window.setTimeout(() => {
+        smartHoldTimerRef.current = null;
+        if (!drawingRef.current || smartSnapModeRef.current !== 'none') return;
+        const pts = smartRawPtsRef.current;
+        if (pts.length < 3) return;
+        const uniformW = computeStrokeWidth(cfg.tool, cfg.lineWidth, 'mouse', 0.5);
+        const alpha = cfg.tool === 'pencil' ? 0.78 : 1;
+
+        const closed = recognizeSmartShapeFromPoints(pts);
+        if (closed) {
+          smartSnapModeRef.current = 'closed';
+          smartSnapPayloadRef.current = {
+            shapeType: closed.shapeType,
+            points: closed.points,
+            bounds: closed.bounds,
+          };
+          drawSmartShapeOnExamCanvas(
+            closed.shapeType,
+            closed.points,
+            closed.bounds,
+            cfg.color,
+            uniformW,
+            alpha
+          );
+          return;
+        }
+
+        const line = analyzeStrokeForStraightLine(pts);
+        if (line) {
+          smartSnapModeRef.current = 'line';
+          smartSnapPayloadRef.current = {
+            shapeType: 'line',
+            points: [line.from, line.to],
+            bounds: line.bounds,
+          };
+          startPtRef.current = line.from;
+          lastPtRef.current = line.to;
+          drawSmartShapeOnExamCanvas(
+            'line',
+            [line.from, line.to],
+            line.bounds,
+            cfg.color,
+            uniformW,
+            alpha
+          );
+        }
+      }, 390);
+    };
+
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       const cfg = latestConfigRef.current;
@@ -341,6 +481,23 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
         // Ignore capture failure on synthetic events
       }
 
+      clearSmartHold();
+      smartRawPtsRef.current = [];
+      smartSnapModeRef.current = 'none';
+      smartSnapPayloadRef.current = null;
+      setExamSmartAssist(null);
+
+      if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && cfg.smartShapeEnabled && canvas.width > 0 && canvas.height > 0) {
+        const snap = document.createElement('canvas');
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        const sCtx = snap.getContext('2d');
+        sCtx?.drawImage(canvas, 0, 0);
+        smartSnapCanvasRef.current = snap;
+      } else {
+        smartSnapCanvasRef.current = null;
+      }
+
       undoStackRef.current.push(currentDataUrlRef.current || '');
       if (undoStackRef.current.length > MAX_UNDO_STEPS) {
         undoStackRef.current.shift();
@@ -354,6 +511,11 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       startPtRef.current = pt;
       lastPtRef.current = pt;
       lastMidRef.current = pt;
+
+      if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && cfg.smartShapeEnabled) {
+        smartRawPtsRef.current = [pt];
+        smartHoldAnchorRef.current = pt;
+      }
 
       if (cfg.tool === 'pen' || cfg.tool === 'pencil' || cfg.tool === 'highlighter' || cfg.tool === 'eraser') {
         const ctx = canvas.getContext('2d');
@@ -390,6 +552,32 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       e.preventDefault();
 
       const pt = getLocalPoint(e);
+
+      if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && smartSnapModeRef.current === 'line') {
+        const endPt = snapLineEndpointAngle(startPtRef.current, pt, 3.5);
+        const bounds: SmartShapeBounds = {
+          x: Math.min(startPtRef.current.x, endPt.x),
+          y: Math.min(startPtRef.current.y, endPt.y),
+          width: Math.max(1, Math.abs(endPt.x - startPtRef.current.x)),
+          height: Math.max(1, Math.abs(endPt.y - startPtRef.current.y)),
+        };
+        const uniformW = computeStrokeWidth(cfg.tool, cfg.lineWidth, 'mouse', 0.5);
+        const alpha = cfg.tool === 'pencil' ? 0.78 : 1;
+        smartSnapPayloadRef.current = {
+          shapeType: 'line',
+          points: [{ ...startPtRef.current }, endPt],
+          bounds,
+        };
+        lastPtRef.current = endPt;
+        movedRef.current = true;
+        drawSmartShapeOnExamCanvas('line', smartSnapPayloadRef.current.points, bounds, cfg.color, uniformW, alpha);
+        return;
+      }
+
+      if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && smartSnapModeRef.current === 'closed') {
+        return;
+      }
+
       const dx = pt.x - lastPtRef.current.x;
       const dy = pt.y - lastPtRef.current.y;
       if (dx * dx + dy * dy < 0.25) return;
@@ -434,12 +622,25 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
       ctx.stroke();
       ctx.restore();
 
+      if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && cfg.smartShapeEnabled) {
+        smartRawPtsRef.current.push(pt);
+        const moveFromHold = Math.hypot(
+          pt.x - smartHoldAnchorRef.current.x,
+          pt.y - smartHoldAnchorRef.current.y
+        );
+        if (moveFromHold > 4.5 || smartHoldTimerRef.current === null) {
+          smartHoldAnchorRef.current = { ...pt };
+          scheduleSmartHold(cfg);
+        }
+      }
+
       lastPtRef.current = pt;
       lastMidRef.current = mid;
       hasInkRef.current = true;
     };
 
     const finishStroke = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      clearSmartHold();
       if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
       const cfg = latestConfigRef.current;
       const canvas = canvasRef.current;
@@ -469,45 +670,160 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
           hasInkRef.current = true;
         }
       } else if (canvas && movedRef.current && (cfg.tool === 'pen' || cfg.tool === 'pencil' || cfg.tool === 'highlighter' || cfg.tool === 'eraser')) {
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          const strokeW = computeStrokeWidth(
-            cfg.tool,
-            cfg.lineWidth,
-            e.pointerType,
-            e.pressure || 0.5
-          );
-          ctx.save();
-          ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.lineWidth = strokeW;
-          if (cfg.tool === 'eraser') {
-            ctx.globalCompositeOperation = 'destination-out';
-            ctx.globalAlpha = 1;
-            ctx.strokeStyle = '#000000';
+        const uniformW = computeStrokeWidth(cfg.tool, cfg.lineWidth, 'mouse', 0.5);
+        const alpha = cfg.tool === 'pencil' ? 0.78 : 1;
+
+        if ((cfg.tool === 'pen' || cfg.tool === 'pencil') && smartSnapModeRef.current !== 'none' && smartSnapPayloadRef.current) {
+          const payload = smartSnapPayloadRef.current;
+          drawSmartShapeOnExamCanvas(payload.shapeType, payload.points, payload.bounds, cfg.color, uniformW, alpha);
+          setExamSmartAssist({
+            activeShapeType: payload.shapeType,
+            candidates: getSmartShapeCandidates(payload.shapeType),
+            bounds: payload.bounds,
+            color: cfg.color,
+            width: uniformW,
+            alpha,
+            preSnapUrl: undoStackRef.current[undoStackRef.current.length - 1] || '',
+            points: payload.points,
+          });
+        } else {
+          const closedOnRelease =
+            (cfg.tool === 'pen' || cfg.tool === 'pencil') &&
+            cfg.smartShapeEnabled &&
+            smartRawPtsRef.current.length >= 8
+              ? recognizeSmartShapeFromPoints(smartRawPtsRef.current)
+              : null;
+          if (closedOnRelease) {
+            drawSmartShapeOnExamCanvas(
+              closedOnRelease.shapeType,
+              closedOnRelease.points,
+              closedOnRelease.bounds,
+              cfg.color,
+              uniformW,
+              alpha
+            );
+            setExamSmartAssist({
+              activeShapeType: closedOnRelease.shapeType,
+              candidates: closedOnRelease.candidates,
+              bounds: closedOnRelease.bounds,
+              color: cfg.color,
+              width: uniformW,
+              alpha,
+              preSnapUrl: undoStackRef.current[undoStackRef.current.length - 1] || '',
+              points: closedOnRelease.points,
+            });
           } else {
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.globalAlpha =
-              cfg.tool === 'highlighter' ? 0.32 : cfg.tool === 'pencil' ? 0.78 : 1;
-            ctx.strokeStyle = cfg.color;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              const strokeW = computeStrokeWidth(
+                cfg.tool,
+                cfg.lineWidth,
+                e.pointerType,
+                e.pressure || 0.5
+              );
+              ctx.save();
+              ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.lineWidth = strokeW;
+              if (cfg.tool === 'eraser') {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.globalAlpha = 1;
+                ctx.strokeStyle = '#000000';
+              } else {
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.globalAlpha =
+                  cfg.tool === 'highlighter' ? 0.32 : cfg.tool === 'pencil' ? 0.78 : 1;
+                ctx.strokeStyle = cfg.color;
+              }
+              ctx.beginPath();
+              ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
+              ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
+              ctx.stroke();
+              ctx.restore();
+            }
           }
-          ctx.beginPath();
-          ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
-          ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
-          ctx.stroke();
-          ctx.restore();
         }
       }
 
       drawingRef.current = false;
       activePointerIdRef.current = null;
+      smartRawPtsRef.current = [];
+      smartSnapModeRef.current = 'none';
+      smartSnapPayloadRef.current = null;
+      smartSnapCanvasRef.current = null;
       try {
         canvas?.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore release errors
       }
       commitCurrentSurface();
+    };
+
+    const handleSwitchExamSmartShape = (nextShapeType: SmartShapeKind) => {
+      if (!examSmartAssist) return;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const lineSeg =
+        examSmartAssist.points.length >= 2
+          ? {
+              from: examSmartAssist.points[0],
+              to: examSmartAssist.points[examSmartAssist.points.length - 1],
+            }
+          : undefined;
+      const rebuilt = rebuildSmartShapeForType(nextShapeType, examSmartAssist.bounds, lineSeg);
+
+      const applyDraw = () => {
+        ctx.save();
+        ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = examSmartAssist.alpha;
+        ctx.strokeStyle = examSmartAssist.color;
+        ctx.fillStyle = examSmartAssist.color;
+        ctx.lineWidth = examSmartAssist.width;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([]);
+        drawSmartShapeGeometryOnCtx(ctx, nextShapeType, rebuilt.points, rebuilt.bounds);
+        ctx.restore();
+        hasInkRef.current = true;
+        commitCurrentSurface();
+      };
+
+      const { w, h } = logicalSizeRef.current;
+      if (!examSmartAssist.preSnapUrl) {
+        ctx.save();
+        ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        ctx.restore();
+        applyDraw();
+      } else {
+        const img = new Image();
+        img.onload = () => {
+          ctx.save();
+          ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          ctx.restore();
+          applyDraw();
+        };
+        img.src = examSmartAssist.preSnapUrl;
+      }
+
+      setExamSmartAssist((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeShapeType: nextShapeType,
+              candidates: getSmartShapeCandidates(nextShapeType),
+              bounds: rebuilt.bounds,
+              points: rebuilt.points,
+            }
+          : null
+      );
     };
 
     return (
@@ -539,6 +855,17 @@ export const ExamPaperCanvas = forwardRef<ExamPaperCanvasHandle, ExamPaperCanvas
           ref={previewCanvasRef}
           className="pointer-events-none absolute inset-0 z-20 w-full h-full block"
         />
+        {examSmartAssist && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-2 z-30 flex justify-center px-2">
+            <SmartShapeAssistBar
+              activeShapeType={examSmartAssist.activeShapeType}
+              candidates={examSmartAssist.candidates}
+              canRevert={false}
+              onSelectShape={handleSwitchExamSmartShape}
+              onDismiss={() => setExamSmartAssist(null)}
+            />
+          </div>
+        )}
       </div>
     );
   }

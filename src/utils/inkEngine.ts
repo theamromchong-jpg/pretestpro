@@ -1,4 +1,5 @@
 import type { PaperSizeMode, PenToolType } from '../types/exam';
+import type { SmartShapeBounds, SmartShapeKind } from './smartShape';
 
 export const MIN_PAPER_ZOOM = 0.4;
 export const MAX_PAPER_ZOOM = 3.0;
@@ -132,7 +133,116 @@ export type VectorInkOp =
       from: Point2D;
       to: Point2D;
       clips?: RulerClipPolygonSnapshot[];
+    }
+  | {
+      kind: 'smart-shape';
+      shapeType: SmartShapeKind;
+      color: string;
+      width: number;
+      alpha: number;
+      points: Point2D[];
+      bounds: SmartShapeBounds;
+      clips?: RulerClipPolygonSnapshot[];
     };
+
+export function drawSmartShapeGeometryOnCtx(
+  ctx: CanvasRenderingContext2D,
+  shapeType: SmartShapeKind,
+  points: Point2D[],
+  bounds: SmartShapeBounds
+): void {
+  const { x, y, width: w, height: h, rotation = 0 } = bounds;
+  const cx = x + w * 0.5;
+  const cy = y + h * 0.5;
+
+  if (shapeType === 'line') {
+    if (points.length >= 2) {
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      ctx.lineTo(points[points.length - 1].x, points[points.length - 1].y);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  if (shapeType === 'circle') {
+    const r = Math.max(4, Math.min(w, h) * 0.5);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+
+  if (shapeType === 'ellipse') {
+    const rx = Math.max(4, w * 0.5);
+    const ry = Math.max(4, h * 0.5);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, rotation, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+
+  if (shapeType === 'heart') {
+    const bx = (nx: number) => x + nx * w;
+    const by = (ny: number) => y + ny * h;
+    ctx.beginPath();
+    ctx.moveTo(bx(0.5), by(0.95));
+    ctx.bezierCurveTo(bx(0.18), by(0.75), bx(0.03), by(0.52), bx(0.04), by(0.32));
+    ctx.bezierCurveTo(bx(0.05), by(0.06), bx(0.38), by(0.03), bx(0.5), by(0.27));
+    ctx.bezierCurveTo(bx(0.62), by(0.03), bx(0.95), by(0.06), bx(0.96), by(0.32));
+    ctx.bezierCurveTo(bx(0.97), by(0.52), bx(0.82), by(0.75), bx(0.5), by(0.95));
+    ctx.closePath();
+    ctx.stroke();
+    return;
+  }
+
+  if (shapeType === 'thought-bubble') {
+    // Cloud body occupies top 78% height, trailing 2 circles in bottom-left 22%
+    const cloudH = h * 0.78;
+    const cloudCx = cx;
+    const cloudCy = y + cloudH * 0.52;
+    const rx = Math.max(12, w * 0.42);
+    const ry = Math.max(10, cloudH * 0.38);
+    const lobes = 8;
+
+    ctx.beginPath();
+    for (let i = 0; i < lobes; i += 1) {
+      const a0 = -Math.PI + (i * Math.PI * 2) / lobes;
+      const a1 = -Math.PI + ((i + 1) * Math.PI * 2) / lobes;
+      const aMid = (a0 + a1) * 0.5;
+      const p0x = cloudCx + Math.cos(a0) * rx * 0.92;
+      const p0y = cloudCy + Math.sin(a0) * ry * 0.92;
+      const p1x = cloudCx + Math.cos(a1) * rx * 0.92;
+      const p1y = cloudCy + Math.sin(a1) * ry * 0.92;
+      const cpx = cloudCx + Math.cos(aMid) * rx * 1.24;
+      const cpy = cloudCy + Math.sin(aMid) * ry * 1.28;
+      if (i === 0) ctx.moveTo(p0x, p0y);
+      ctx.quadraticCurveTo(cpx, cpy, p1x, p1y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+
+    const r1 = Math.max(2.5, Math.min(w, h) * 0.055);
+    const r2 = Math.max(1.8, Math.min(w, h) * 0.033);
+    ctx.beginPath();
+    ctx.arc(x + w * 0.25, y + h * 0.83, r1, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x + w * 0.14, y + h * 0.94, r2, 0, Math.PI * 2);
+    ctx.stroke();
+    return;
+  }
+
+  if (points.length >= 3) {
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i += 1) {
+      ctx.lineTo(points[i].x, points[i].y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  }
+}
 
 export function applyClipSnapshotsOnCtx(
   ctx: CanvasRenderingContext2D,
@@ -333,6 +443,18 @@ export function renderVectorInkOpOnCtx(
     if (hasStroke) {
       ctx.stroke();
     }
+    ctx.restore();
+    return;
+  }
+
+  if (op.kind === 'smart-shape') {
+    applyClipSnapshotsOnCtx(ctx, logicalWidth, logicalHeight, op.clips);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = op.alpha;
+    ctx.strokeStyle = op.color;
+    ctx.fillStyle = op.color;
+    ctx.lineWidth = op.width;
+    drawSmartShapeGeometryOnCtx(ctx, op.shapeType, op.points, op.bounds);
     ctx.restore();
     return;
   }

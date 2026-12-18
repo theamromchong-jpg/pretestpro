@@ -142,6 +142,15 @@ test('replayVectorInkOpsOnCtx replays freehand, highlighter, eraser, and shapes 
     arc() {
       opsLog.push('arc');
     },
+    ellipse() {
+      opsLog.push('ellipse');
+    },
+    closePath() {
+      opsLog.push('closePath');
+    },
+    bezierCurveTo() {
+      opsLog.push('bezier');
+    },
     stroke() {
       opsLog.push('stroke');
     },
@@ -179,6 +188,30 @@ test('replayVectorInkOpsOnCtx replays freehand, highlighter, eraser, and shapes 
       from: { x: 40, y: 40 },
       to: { x: 100, y: 80 },
     },
+    {
+      kind: 'smart-shape',
+      shapeType: 'heart',
+      color: '#e11d48',
+      width: 3,
+      alpha: 1,
+      points: [
+        { x: 120, y: 120 },
+        { x: 220, y: 220 },
+      ],
+      bounds: { x: 120, y: 120, width: 100, height: 100, rotation: 0 },
+    },
+    {
+      kind: 'smart-shape',
+      shapeType: 'circle',
+      color: '#2563eb',
+      width: 3,
+      alpha: 1,
+      points: [
+        { x: 240, y: 120 },
+        { x: 320, y: 200 },
+      ],
+      bounds: { x: 240, y: 120, width: 80, height: 80, rotation: 0 },
+    },
   ];
 
   replayVectorInkOpsOnCtx(fakeCtx, 3600, 2100, 1000, 583, 3.6, sampleOps, null);
@@ -186,4 +219,6 @@ test('replayVectorInkOpsOnCtx replays freehand, highlighter, eraser, and shapes 
   assert.ok(opsLog.includes('transform:3.6'));
   assert.ok(opsLog.includes('quad'));
   assert.ok(opsLog.includes('rect'));
+  assert.ok(opsLog.includes('bezier'));
+  assert.ok(opsLog.includes('ellipse'));
 });

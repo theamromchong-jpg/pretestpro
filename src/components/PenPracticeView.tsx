@@ -148,13 +148,25 @@ import {
   computeStrokeWidth,
   drawArrowGeometryOnCtx,
   drawParabolaGeometryOnCtx,
+  drawSmartShapeGeometryOnCtx,
   replayVectorInkOpsOnCtx,
   resolvePaperDimensions,
   shouldFlushStrokeBatch,
   type FreehandInkSegment,
+  type Point2D,
   type RulerClipPolygonSnapshot,
   type VectorInkOp,
 } from '../utils/inkEngine';
+import {
+  analyzeStrokeForStraightLine,
+  getSmartShapeCandidates,
+  rebuildSmartShapeForType,
+  recognizeSmartShapeFromPoints,
+  snapLineEndpointAngle,
+  type SmartPoint2D,
+  type SmartShapeBounds,
+  type SmartShapeKind,
+} from '../utils/smartShape';
 import {
   PIXELS_PER_CM,
   RULER_DEFAULT_CM,
@@ -182,6 +194,7 @@ import { EditQuestionModal } from './EditQuestionModal';
 import { ImageEditorModal } from './ImageEditorModal';
 import { PaperBackgroundPicker } from './PaperBackgroundPicker';
 import { QuickDocSwitcherModal } from './QuickDocSwitcherModal';
+import { SmartShapeAssistBar } from './SmartShapeAssistBar';
 import {
   DEFAULT_PAPER_BACKGROUND,
   isPaperBackgroundDark,
@@ -506,6 +519,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     DEFAULT_PAPER_BACKGROUND
   );
   const [palmRejection, setPalmRejection] = useState<boolean>(false);
+  const [smartShapeEnabled, setSmartShapeEnabled] = useState<boolean>(true);
+  const [smartShapeAssist, setSmartShapeAssist] = useState<{
+    questionId: string;
+    pageIndex: number;
+    opIndex: number;
+    activeShapeType: SmartShapeKind;
+    candidates: SmartShapeKind[];
+    bounds: SmartShapeBounds;
+    originalFreehandOp: VectorInkOp;
+  } | null>(null);
   const [snapToRuler, setSnapToRuler] = useState<boolean>(true);
   const [rulerControlsHidden, setRulerControlsHidden] = useState<boolean>(false);
   const [activeSnapOverlay, setActiveSnapOverlay] = useState<GeoOverlayType | null>(null);
@@ -611,6 +634,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const activeStrokeOpRef = useRef<VectorInkOp | null>(null);
   const activeFreehandSegRef = useRef<FreehandInkSegment | null>(null);
   const loadedSheetKeyRef = useRef<string | null>(null);
+
+  // Draw-and-hold straight line & closed-loop smart shape recognition refs
+  const smartShapeEnabledRef = useRef<boolean>(smartShapeEnabled);
+  smartShapeEnabledRef.current = smartShapeEnabled;
+  const smartRawPtsRef = useRef<SmartPoint2D[]>([]);
+  const smartHoldTimerRef = useRef<number | null>(null);
+  const smartHoldAnchorRef = useRef<SmartPoint2D>({ x: 0, y: 0 });
+  const smartSnapModeRef = useRef<'none' | 'line' | 'closed'>('none');
+  const smartSnapPayloadRef = useRef<{
+    shapeType: SmartShapeKind;
+    points: Point2D[];
+    bounds: SmartShapeBounds;
+  } | null>(null);
 
   // Two-finger pinch-to-zoom & pan tracking (works even in Huawei Pen / Stylus Only mode)
   const activeTouchesRef = useRef<Map<number, { x: number; y: number }>>(new Map());
@@ -843,6 +879,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
     }
 
+    setSmartShapeAssist(null);
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -956,6 +993,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (loadedSheetKeyRef.current === nextKey) return;
     loadedSheetKeyRef.current = nextKey;
     undoStackRef.current = [];
+    setSmartShapeAssist(null);
     const id = window.setTimeout(() => {
       resizeCanvas();
       restorePageSnapshot(qId, activePageIndex);
@@ -2639,6 +2677,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         resumedDrawingsRef.current[activeQ.id][activePageIndex] = entry.baseDataUrl;
       }
     }
+    setSmartShapeAssist(null);
     restorePageSnapshot(activeQ.id, activePageIndex);
     saveCurrentPageSnapshot(activeQ.id, activePageIndex);
   };
@@ -2994,6 +3033,67 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       onNotify('អនុញ្ញាតទាំងប៊ិក Stylus និងម្រាមដៃ', 'info');
     }
   };
+
+  const handleToggleSmartShape = () => {
+    const next = !smartShapeEnabled;
+    setSmartShapeEnabled(next);
+    if (!next) {
+      setSmartShapeAssist(null);
+    }
+    onNotify(
+      next
+        ? 'បានបើកគូសបន្ទាត់ & កែរូបរាងស្វ័យប្រវត្តិ (គូសឈប់បន្តិច ឬគូសជុំវិញដល់ចំណុចផ្តើម)'
+        : 'បានបិទគូសកែរូបរាងស្វ័យប្រវត្តិ',
+      next ? 'success' : 'info'
+    );
+  };
+
+  const handleChangeLastSmartShape = useCallback(
+    (nextShapeType: SmartShapeKind) => {
+      if (!smartShapeAssist) return;
+      const { questionId, pageIndex, opIndex, bounds } = smartShapeAssist;
+      const ops = pageInkOpsRef.current[questionId]?.[pageIndex];
+      const targetOp = ops?.[opIndex];
+      if (!ops || !targetOp || targetOp.kind !== 'smart-shape') return;
+
+      const lineSeg =
+        targetOp.points.length >= 2
+          ? { from: targetOp.points[0], to: targetOp.points[targetOp.points.length - 1] }
+          : undefined;
+      const rebuilt = rebuildSmartShapeForType(nextShapeType, bounds, lineSeg);
+      ops[opIndex] = {
+        ...targetOp,
+        shapeType: nextShapeType,
+        points: rebuilt.points,
+        bounds: rebuilt.bounds,
+      };
+      restorePageSnapshot(questionId, pageIndex);
+      saveCurrentPageSnapshot(questionId, pageIndex);
+      setSmartShapeAssist((prev) =>
+        prev
+          ? {
+              ...prev,
+              activeShapeType: nextShapeType,
+              candidates: getSmartShapeCandidates(nextShapeType),
+              bounds: rebuilt.bounds,
+            }
+          : null
+      );
+    },
+    [smartShapeAssist, restorePageSnapshot, saveCurrentPageSnapshot]
+  );
+
+  const handleRevertSmartShapeToFreehand = useCallback(() => {
+    if (!smartShapeAssist) return;
+    const { questionId, pageIndex, opIndex, originalFreehandOp } = smartShapeAssist;
+    const ops = pageInkOpsRef.current[questionId]?.[pageIndex];
+    if (!ops || opIndex < 0 || opIndex >= ops.length) return;
+
+    ops[opIndex] = originalFreehandOp;
+    restorePageSnapshot(questionId, pageIndex);
+    saveCurrentPageSnapshot(questionId, pageIndex);
+    setSmartShapeAssist(null);
+  }, [smartShapeAssist, restorePageSnapshot, saveCurrentPageSnapshot]);
 
   const activeSheetKey = sessionQuestions?.[currentIndex]
     ? makePageElementsKey(sessionQuestions[currentIndex].id, activePageIndex)
@@ -3604,11 +3704,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activeTouchesRef.current.size === 2) {
+      if (smartHoldTimerRef.current !== null) {
+        window.clearTimeout(smartHoldTimerRef.current);
+        smartHoldTimerRef.current = null;
+      }
       if (isDrawingRef.current) {
         isDrawingRef.current = false;
         activeStrokeOpRef.current = null;
         activeFreehandSegRef.current = null;
         highlighterPtsRef.current = [];
+        smartRawPtsRef.current = [];
+        smartSnapModeRef.current = 'none';
+        smartSnapPayloadRef.current = null;
         penClippedRef.current = false;
         snapshotRef.current = null;
         lockedSnapRef.current = null;
@@ -3812,6 +3919,126 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     ctx.restore();
   };
 
+  const clearSmartHoldTimer = useCallback(() => {
+    if (smartHoldTimerRef.current !== null) {
+      window.clearTimeout(smartHoldTimerRef.current);
+      smartHoldTimerRef.current = null;
+    }
+  }, []);
+
+  const renderSmartShapePreviewOnCanvas = useCallback(
+    (
+      canvas: HTMLCanvasElement,
+      ctx: CanvasRenderingContext2D,
+      shapeType: SmartShapeKind,
+      points: Point2D[],
+      bounds: SmartShapeBounds,
+      strokeTool: 'pen' | 'pencil',
+      strokeColor: string,
+      strokeW: number
+    ) => {
+      if (snapshotRef.current) {
+        restoreCanvasFromSnapshot(canvas, snapshotRef.current, backingScaleRef.current);
+      } else {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+      applyOpenRulersExclusionClip(
+        ctx,
+        logicalSizeRef.current.width,
+        logicalSizeRef.current.height,
+        overlays
+      );
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = strokeTool === 'pencil' ? 0.75 : 1.0;
+      ctx.strokeStyle = strokeColor;
+      ctx.fillStyle = strokeColor;
+      ctx.lineWidth = strokeW;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([]);
+      drawSmartShapeGeometryOnCtx(ctx, shapeType, points, bounds);
+      ctx.restore();
+    },
+    [overlays]
+  );
+
+  const scheduleSmartHoldCheck = useCallback(
+    (
+      strokeTool: 'pen' | 'pencil',
+      strokeColor: string,
+      baseWidth: number
+    ) => {
+      clearSmartHoldTimer();
+      smartHoldTimerRef.current = window.setTimeout(() => {
+        smartHoldTimerRef.current = null;
+        if (
+          !isDrawingRef.current ||
+          !smartShapeEnabledRef.current ||
+          lockedSnapRef.current ||
+          smartSnapModeRef.current !== 'none'
+        ) {
+          return;
+        }
+        const pts = smartRawPtsRef.current;
+        if (pts.length < 3) return;
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const ctx = ctxRef.current || getFast2DContext(canvas);
+        if (!ctx) return;
+
+        const uniformW = computeStrokeWidth(strokeTool, baseWidth, 'mouse', 0.5);
+        const closedRes = recognizeSmartShapeFromPoints(pts);
+        if (closedRes) {
+          smartSnapModeRef.current = 'closed';
+          smartSnapPayloadRef.current = {
+            shapeType: closedRes.shapeType,
+            points: closedRes.points,
+            bounds: closedRes.bounds,
+          };
+          renderSmartShapePreviewOnCanvas(
+            canvas,
+            ctx,
+            closedRes.shapeType,
+            closedRes.points,
+            closedRes.bounds,
+            strokeTool,
+            strokeColor,
+            uniformW
+          );
+          return;
+        }
+
+        const lineRes = analyzeStrokeForStraightLine(pts);
+        if (lineRes) {
+          smartSnapModeRef.current = 'line';
+          smartSnapPayloadRef.current = {
+            shapeType: 'line',
+            points: [lineRes.from, lineRes.to],
+            bounds: lineRes.bounds,
+          };
+          startPtRef.current = lineRes.from;
+          lastPtRef.current = lineRes.to;
+          renderSmartShapePreviewOnCanvas(
+            canvas,
+            ctx,
+            'line',
+            [lineRes.from, lineRes.to],
+            lineRes.bounds,
+            strokeTool,
+            strokeColor,
+            uniformW
+          );
+        }
+      }, 390);
+    },
+    [clearSmartHoldTimer, renderSmartShapePreviewOnCanvas]
+  );
+
   const beginCanvasStroke = (params: {
     clientX: number;
     clientY: number;
@@ -3827,6 +4054,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (tool === 'select') return;
     if (params.pointerType === 'touch' && activeTouchesRef.current.size >= 2) return;
     if (palmRejection && params.pointerType === 'touch') return;
+
+    clearSmartHoldTimer();
+    smartRawPtsRef.current = [];
+    smartSnapModeRef.current = 'none';
+    smartSnapPayloadRef.current = null;
+    setSmartShapeAssist(null);
 
     // Ensure backing resolution matches current zoom synchronously before starting stroke
     if (resizeCanvas()) {
@@ -3864,7 +4097,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       tool === 'rect' ||
       tool === 'arrow' ||
       tool === 'compass' ||
-      tool === 'parabola';
+      tool === 'parabola' ||
+      ((tool === 'pen' || tool === 'pencil') && smartShapeEnabledRef.current);
     snapshotRef.current = needsPreviewSnapshot ? cloneCanvasSnapshot(canvas) : null;
 
     const rawPos = getPointerPosFromRect(
@@ -3951,6 +4185,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         };
         op.segments.push(seg);
         activeFreehandSegRef.current = seg;
+        if ((tool === 'pen' || tool === 'pencil') && smartShapeEnabledRef.current && !lockedSnapRef.current) {
+          smartRawPtsRef.current = [{ x: pos.x, y: pos.y }];
+          smartHoldAnchorRef.current = { x: pos.x, y: pos.y };
+        }
       } else {
         activeFreehandSegRef.current = null;
       }
@@ -4090,6 +4328,46 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
 
     if (tool === 'eraser' || tool === 'pen' || tool === 'pencil') {
+      if ((tool === 'pen' || tool === 'pencil') && smartSnapModeRef.current === 'line') {
+        const rawPos = getPointerPosFromRect(
+          e.clientX,
+          e.clientY,
+          e.pointerType,
+          e.pressure,
+          rect
+        );
+        const endPt = snapLineEndpointAngle(startPtRef.current, { x: rawPos.x, y: rawPos.y }, 3.5);
+        const bounds = {
+          x: Math.min(startPtRef.current.x, endPt.x),
+          y: Math.min(startPtRef.current.y, endPt.y),
+          width: Math.max(1, Math.abs(endPt.x - startPtRef.current.x)),
+          height: Math.max(1, Math.abs(endPt.y - startPtRef.current.y)),
+        };
+        const uniformW = computeStrokeWidth(tool, penWidth, 'mouse', 0.5);
+        smartSnapPayloadRef.current = {
+          shapeType: 'line',
+          points: [{ ...startPtRef.current }, endPt],
+          bounds,
+        };
+        lastPtRef.current = endPt;
+        hasMovedRef.current = true;
+        renderSmartShapePreviewOnCanvas(
+          canvas,
+          ctx,
+          'line',
+          smartSnapPayloadRef.current.points,
+          bounds,
+          tool,
+          penColor,
+          uniformW
+        );
+        return;
+      }
+
+      if ((tool === 'pen' || tool === 'pencil') && smartSnapModeRef.current === 'closed') {
+        return;
+      }
+
       const events: PointerEvent[] =
         typeof nativeEv.getCoalescedEvents === 'function'
           ? nativeEv.getCoalescedEvents()
@@ -4199,6 +4477,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
       // High-speed batched quadratic curve rendering (with solid ruler clipping & cutout support)
       let batchOpen = false;
+      let addedSmartPoint = false;
       for (const ev of evList) {
         const rawPt = getPointerPosFromRect(
           ev.clientX,
@@ -4276,6 +4555,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           activeFreehandSegRef.current.points.push({ x: rawPt.x, y: rawPt.y, w: nextW });
         }
 
+        if ((tool === 'pen' || tool === 'pencil') && smartShapeEnabledRef.current) {
+          smartRawPtsRef.current.push({ x: rawPt.x, y: rawPt.y });
+          addedSmartPoint = true;
+        }
+
         ctx.quadraticCurveTo(lastPtRef.current.x, lastPtRef.current.y, mid.x, mid.y);
         lastPtRef.current = { x: rawPt.x, y: rawPt.y };
         batchAnchorRef.current = mid;
@@ -4284,6 +4568,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         ctx.stroke();
       }
       ctx.restore();
+
+      if (addedSmartPoint && (tool === 'pen' || tool === 'pencil') && smartShapeEnabledRef.current) {
+        const latest = smartRawPtsRef.current[smartRawPtsRef.current.length - 1];
+        const moveFromHold = Math.hypot(
+          latest.x - smartHoldAnchorRef.current.x,
+          latest.y - smartHoldAnchorRef.current.y
+        );
+        if (moveFromHold > 4.5 || smartHoldTimerRef.current === null) {
+          smartHoldAnchorRef.current = { ...latest };
+          scheduleSmartHoldCheck(tool, penColor, penWidth);
+        }
+      }
       return;
     }
 
@@ -4367,12 +4663,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleCanvasPointerUp = () => {
+    clearSmartHoldTimer();
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
 
     const canvas = canvasRef.current;
     const ctx = canvas ? ctxRef.current || getFast2DContext(canvas) : null;
     let committedOp: VectorInkOp | null = null;
+    let pendingAssistMeta: {
+      shapeType: SmartShapeKind;
+      candidates: SmartShapeKind[];
+      bounds: SmartShapeBounds;
+      originalFreehandOp: VectorInkOp;
+    } | null = null;
 
     if (ctx && canvas) {
       if (tool === 'highlighter') {
@@ -4390,39 +4693,123 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }
         highlighterPtsRef.current = [];
       } else if (tool === 'pen' || tool === 'pencil' || tool === 'eraser') {
-        if (hasMovedRef.current && !penClippedRef.current) {
-          ctx.save();
-          ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
-          if (tool !== 'eraser') {
-            applyOpenRulersExclusionClip(
-              ctx,
-              logicalSizeRef.current.width,
-              logicalSizeRef.current.height,
-              overlays
-            );
-            ctx.globalCompositeOperation = 'source-over';
-            ctx.globalAlpha = tool === 'pencil' ? 0.75 : 1.0;
-            ctx.strokeStyle = penColor;
-          } else {
-            ctx.globalCompositeOperation = 'destination-out';
-            ctx.globalAlpha = 1.0;
-          }
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.setLineDash([]);
-          ctx.lineWidth = activeStrokeWidthRef.current;
-          ctx.beginPath();
-          ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
-          ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
-          ctx.stroke();
-          ctx.restore();
-        }
+        const freehandOriginal = activeStrokeOpRef.current;
+        const uniformW = computeStrokeWidth(
+          tool === 'pencil' ? 'pencil' : 'pen',
+          penWidth,
+          'mouse',
+          0.5
+        );
+
         if (
-          activeStrokeOpRef.current &&
-          activeStrokeOpRef.current.kind === 'freehand' &&
-          activeStrokeOpRef.current.segments.length > 0
+          (tool === 'pen' || tool === 'pencil') &&
+          smartSnapModeRef.current !== 'none' &&
+          smartSnapPayloadRef.current &&
+          freehandOriginal
         ) {
-          committedOp = activeStrokeOpRef.current;
+          const payload = smartSnapPayloadRef.current;
+          const clipSnapshots = captureOpenRulerClipSnapshots(overlays, 1.5);
+          renderSmartShapePreviewOnCanvas(
+            canvas,
+            ctx,
+            payload.shapeType,
+            payload.points,
+            payload.bounds,
+            tool,
+            penColor,
+            uniformW
+          );
+          committedOp = {
+            kind: 'smart-shape',
+            shapeType: payload.shapeType,
+            color: penColor,
+            width: uniformW,
+            alpha: tool === 'pencil' ? 0.75 : 1.0,
+            points: payload.points,
+            bounds: payload.bounds,
+            clips: clipSnapshots,
+          };
+          pendingAssistMeta = {
+            shapeType: payload.shapeType,
+            candidates: getSmartShapeCandidates(payload.shapeType),
+            bounds: payload.bounds,
+            originalFreehandOp: freehandOriginal,
+          };
+        } else {
+          // If user drew a closed loop back to the start point and released right away without pausing
+          const closedOnRelease =
+            (tool === 'pen' || tool === 'pencil') &&
+            smartShapeEnabledRef.current &&
+            !lockedSnapRef.current &&
+            freehandOriginal &&
+            smartRawPtsRef.current.length >= 8
+              ? recognizeSmartShapeFromPoints(smartRawPtsRef.current)
+              : null;
+
+          if ((tool === 'pen' || tool === 'pencil') && closedOnRelease && freehandOriginal) {
+            const clipSnapshots = captureOpenRulerClipSnapshots(overlays, 1.5);
+            renderSmartShapePreviewOnCanvas(
+              canvas,
+              ctx,
+              closedOnRelease.shapeType,
+              closedOnRelease.points,
+              closedOnRelease.bounds,
+              tool,
+              penColor,
+              uniformW
+            );
+            committedOp = {
+              kind: 'smart-shape',
+              shapeType: closedOnRelease.shapeType,
+              color: penColor,
+              width: uniformW,
+              alpha: tool === 'pencil' ? 0.75 : 1.0,
+              points: closedOnRelease.points,
+              bounds: closedOnRelease.bounds,
+              clips: clipSnapshots,
+            };
+            pendingAssistMeta = {
+              shapeType: closedOnRelease.shapeType,
+              candidates: closedOnRelease.candidates,
+              bounds: closedOnRelease.bounds,
+              originalFreehandOp: freehandOriginal,
+            };
+          } else {
+            if (hasMovedRef.current && !penClippedRef.current) {
+              ctx.save();
+              ctx.setTransform(backingScaleRef.current, 0, 0, backingScaleRef.current, 0, 0);
+              if (tool !== 'eraser') {
+                applyOpenRulersExclusionClip(
+                  ctx,
+                  logicalSizeRef.current.width,
+                  logicalSizeRef.current.height,
+                  overlays
+                );
+                ctx.globalCompositeOperation = 'source-over';
+                ctx.globalAlpha = tool === 'pencil' ? 0.75 : 1.0;
+                ctx.strokeStyle = penColor;
+              } else {
+                ctx.globalCompositeOperation = 'destination-out';
+                ctx.globalAlpha = 1.0;
+              }
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              ctx.setLineDash([]);
+              ctx.lineWidth = activeStrokeWidthRef.current;
+              ctx.beginPath();
+              ctx.moveTo(batchAnchorRef.current.x, batchAnchorRef.current.y);
+              ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
+              ctx.stroke();
+              ctx.restore();
+            }
+            if (
+              activeStrokeOpRef.current &&
+              activeStrokeOpRef.current.kind === 'freehand' &&
+              activeStrokeOpRef.current.segments.length > 0
+            ) {
+              committedOp = activeStrokeOpRef.current;
+            }
+          }
         }
       } else if (
         (tool === 'line' ||
@@ -4462,15 +4849,30 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         if (!pageInkOpsRef.current[activeQ.id][cur.activePageIndex]) {
           pageInkOpsRef.current[activeQ.id][cur.activePageIndex] = [];
         }
-        pageInkOpsRef.current[activeQ.id][cur.activePageIndex].push(committedOp);
+        const list = pageInkOpsRef.current[activeQ.id][cur.activePageIndex];
+        list.push(committedOp);
         if (undoStackRef.current.length >= MAX_UNDO_STEPS) undoStackRef.current.shift();
         undoStackRef.current.push({ kind: 'pop-op' });
+        if (pendingAssistMeta) {
+          setSmartShapeAssist({
+            questionId: activeQ.id,
+            pageIndex: cur.activePageIndex,
+            opIndex: list.length - 1,
+            activeShapeType: pendingAssistMeta.shapeType,
+            candidates: pendingAssistMeta.candidates,
+            bounds: pendingAssistMeta.bounds,
+            originalFreehandOp: pendingAssistMeta.originalFreehandOp,
+          });
+        }
       }
     }
 
     activeStrokeOpRef.current = null;
     activeFreehandSegRef.current = null;
     snapshotRef.current = null;
+    smartRawPtsRef.current = [];
+    smartSnapModeRef.current = 'none';
+    smartSnapPayloadRef.current = null;
     penClippedRef.current = false;
     lockedSnapRef.current = null;
     setActiveSnapOverlay(null);
@@ -6435,24 +6837,41 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               mobileToolbarSection === 'draw' ? 'flex' : 'hidden'
             } flex-col gap-2 p-2.5 rounded-xl bg-slate-50/90 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-700/80`}
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400">
                 ១. គូសវាស រូបរាង & ពណ៌
               </span>
-              <button
-                type="button"
-                onClick={handleTogglePalmRejection}
-                title="ការពារបាតដៃប៉ះ (Huawei Pen Lite / Stylus Only — ប្រើម្រាមដៃពីរពង្រីកក្រដាសបាន)"
-                aria-pressed={palmRejection}
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition ${
-                  palmRejection
-                    ? 'bg-emerald-600 text-white'
-                    : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <PenTool className="w-3 h-3" />
-                <span>{palmRejection ? 'Huawei Pen Only' : 'Pen + Touch'}</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="smart-shape-toggle-btn"
+                  onClick={handleToggleSmartShape}
+                  title="គូសបន្ទាត់ត្រង់ដោយឈប់បន្តិច ឬគូសប៊ិកជុំដល់ចំណុចផ្តើមចេញរូបរាងផ្សេងៗ"
+                  aria-pressed={smartShapeEnabled}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                    smartShapeEnabled
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <Sparkles className="w-3 h-3 shrink-0" />
+                  <span>{smartShapeEnabled ? 'រូបរាងស្វ័យប្រវត្តិ' : 'គូសធម្មតា'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTogglePalmRejection}
+                  title="ការពារបាតដៃប៉ះ (Huawei Pen Lite / Stylus Only — ប្រើម្រាមដៃពីរពង្រីកក្រដាសបាន)"
+                  aria-pressed={palmRejection}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                    palmRejection
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <PenTool className="w-3 h-3 shrink-0" />
+                  <span>{palmRejection ? 'Huawei Pen Only' : 'Pen + Touch'}</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
@@ -8270,6 +8689,19 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </div>
           );
         })()}
+
+        {smartShapeAssist && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center px-2">
+            <SmartShapeAssistBar
+              activeShapeType={smartShapeAssist.activeShapeType}
+              candidates={smartShapeAssist.candidates}
+              canRevert={true}
+              onSelectShape={handleChangeLastSmartShape}
+              onRevertToFreehand={handleRevertSmartShapeToFreehand}
+              onDismiss={() => setSmartShapeAssist(null)}
+            />
+          </div>
+        )}
       </div>
 
       {/* Footer Controls (Hidden during Full-Page Lock so canvas fills screen height) */}
@@ -8497,6 +8929,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             highlighterColor={highlighterColor}
             penWidth={penWidth}
             palmRejection={palmRejection}
+            smartShapeEnabled={smartShapeEnabled}
             toolbarHidden={toolbarHidden}
             pageLocked={pageLocked}
             zoomLocked={zoomLocked}
@@ -8557,6 +8990,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onSelectHighlighterColor={setHighlighterColor}
             onSelectPenWidth={setPenWidth}
             onTogglePalmRejection={handleTogglePalmRejection}
+            onToggleSmartShape={handleToggleSmartShape}
             onUndo={handleUndo}
             onClearCanvas={() => clearCanvasSurface(true)}
             onAddTextBox={handleQuickAddTextBox}

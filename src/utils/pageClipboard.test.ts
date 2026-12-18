@@ -92,13 +92,34 @@ describe('pageClipboard utilities', () => {
           },
         ],
       },
+      {
+        kind: 'smart-shape',
+        shapeType: 'pentagon',
+        color: '#0f172a',
+        width: 3,
+        alpha: 1,
+        points: [
+          { x: 100, y: 40 },
+          { x: 140, y: 70 },
+          { x: 125, y: 120 },
+          { x: 75, y: 120 },
+          { x: 60, y: 70 },
+        ],
+        bounds: { x: 60, y: 40, width: 80, height: 80, rotation: 0 },
+      },
     ];
 
     const cloned = cloneVectorInkOps(ops);
-    assert.equal(cloned.length, 1);
+    assert.equal(cloned.length, 2);
     if (cloned[0].kind === 'freehand' && ops[0].kind === 'freehand') {
       cloned[0].segments[0].points[0].x = 999;
       assert.equal(ops[0].segments[0].points[0].x, 10);
+    }
+    if (cloned[1].kind === 'smart-shape' && ops[1].kind === 'smart-shape') {
+      cloned[1].points[0].x = 555;
+      cloned[1].bounds.width = 200;
+      assert.equal(ops[1].points[0].x, 100);
+      assert.equal(ops[1].bounds.width, 80);
     }
   });
 

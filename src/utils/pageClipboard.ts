@@ -64,6 +64,15 @@ export function cloneVectorInkOps(ops: VectorInkOp[] | undefined): VectorInkOp[]
       };
     }
 
+    if (op.kind === 'smart-shape') {
+      return {
+        ...op,
+        points: op.points.map((pt) => ({ ...pt })),
+        bounds: { ...op.bounds },
+        clips: clonedClips,
+      };
+    }
+
     return {
       ...op,
       from: { ...op.from },

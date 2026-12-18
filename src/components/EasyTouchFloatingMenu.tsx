@@ -98,6 +98,7 @@ interface EasyTouchFloatingMenuProps {
   highlighterColor: string;
   penWidth: number;
   palmRejection: boolean;
+  smartShapeEnabled: boolean;
   toolbarHidden: boolean;
   pageLocked: boolean;
   zoomLocked: boolean;
@@ -141,6 +142,7 @@ interface EasyTouchFloatingMenuProps {
   onSelectHighlighterColor: (color: string) => void;
   onSelectPenWidth: (width: number) => void;
   onTogglePalmRejection: () => void;
+  onToggleSmartShape: () => void;
   onUndo: () => void;
   onClearCanvas: () => void;
   onAddTextBox: () => void;
@@ -212,6 +214,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   highlighterColor,
   penWidth,
   palmRejection,
+  smartShapeEnabled,
   toolbarHidden,
   pageLocked,
   zoomLocked,
@@ -251,6 +254,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onSelectHighlighterColor,
   onSelectPenWidth,
   onTogglePalmRejection,
+  onToggleSmartShape,
   onUndo,
   onClearCanvas,
   onAddTextBox,
@@ -837,6 +841,26 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                   ))}
                 </div>
               </div>
+
+              <button
+                type="button"
+                data-testid="easy-touch-smart-shape-btn"
+                onClick={onToggleSmartShape}
+                aria-pressed={smartShapeEnabled}
+                className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-between gap-2 transition ${
+                  smartShapeEnabled
+                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">គូសកែរូបរាង & បន្ទាត់ស្វ័យប្រវត្តិ</span>
+                </span>
+                <span className="shrink-0 whitespace-nowrap">
+                  {smartShapeEnabled ? 'បើក' : 'បិទ'}
+                </span>
+              </button>
             </div>
           )}
 
