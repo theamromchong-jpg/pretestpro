@@ -572,6 +572,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     [tool]
   );
   const [showLayersPanel, setShowLayersPanel] = useState<boolean>(false);
+  const [useLayersOnSelect, setUseLayersOnSelect] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    try {
+      const saved = window.localStorage.getItem('smart_exam_pro_use_layers_on_select_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const handleToggleUseLayersOnSelect = useCallback(() => {
+    setUseLayersOnSelect((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('smart_exam_pro_use_layers_on_select_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (!next) {
+        setShowLayersPanel(false);
+      }
+      return next;
+    });
+  }, []);
   const [, setLayerTick] = useState<number>(0);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
   const [paperBackground, setPaperBackground] = useState<PaperBackgroundConfig>(
@@ -8459,12 +8482,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     <span>បំបែកក្រុម</span>
                   </button>
                 )}
-                <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600">
-                  <button type="button" title="នាំមកលើគេ" onClick={() => handleReorderSelectedElements('front')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsUp className="w-3.5 h-3.5" /></button>
-                  <button type="button" title="ឡើង ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('forward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronUp className="w-3.5 h-3.5" /></button>
-                  <button type="button" title="ចុះ ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('backward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronDown className="w-3.5 h-3.5" /></button>
-                  <button type="button" title="ទម្លាក់ក្រោមគេ" onClick={() => handleReorderSelectedElements('back')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsDown className="w-3.5 h-3.5" /></button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="ribbon-use-layers-toggle"
+                  onClick={handleToggleUseLayersOnSelect}
+                  aria-pressed={useLayersOnSelect}
+                  title={useLayersOnSelect ? 'បិទការប្រើស្រទាប់ពេលជ្រើសរើស' : 'បើកការប្រើស្រទាប់ពេលជ្រើសរើស'}
+                  className={`px-2 py-1 rounded-lg font-bold flex items-center gap-1 whitespace-nowrap transition ${
+                    useLayersOnSelect
+                      ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200 border border-purple-300 dark:border-purple-700'
+                      : 'bg-white dark:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{useLayersOnSelect ? 'ស្រទាប់: បើក' : 'ស្រទាប់: បិទ'}</span>
+                </button>
+                {useLayersOnSelect && (
+                  <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600">
+                    <button type="button" title="នាំមកលើគេ" onClick={() => handleReorderSelectedElements('front')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsUp className="w-3.5 h-3.5" /></button>
+                    <button type="button" title="ឡើង ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('forward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronUp className="w-3.5 h-3.5" /></button>
+                    <button type="button" title="ចុះ ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('backward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronDown className="w-3.5 h-3.5" /></button>
+                    <button type="button" title="ទម្លាក់ក្រោមគេ" onClick={() => handleReorderSelectedElements('back')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsDown className="w-3.5 h-3.5" /></button>
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={handleCopySelectedElements}
@@ -9559,48 +9599,80 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     <span>បំបែកក្រុម</span>
                   </button>
                 )}
-                <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl">
-                  <button
-                    type="button"
-                    data-testid="lasso-layer-front"
-                    onClick={() => handleReorderLassoSelection('front')}
-                    title="នាំមកលើគេ"
-                    aria-label="នាំមកលើគេ"
-                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    <ChevronsUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="lasso-layer-forward"
-                    onClick={() => handleReorderLassoSelection('forward')}
-                    title="ឡើង ១ ស្រទាប់"
-                    aria-label="ឡើង ១ ស្រទាប់"
-                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    <ChevronUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="lasso-layer-backward"
-                    onClick={() => handleReorderLassoSelection('backward')}
-                    title="ចុះ ១ ស្រទាប់"
-                    aria-label="ចុះ ១ ស្រទាប់"
-                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    <ChevronDown className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="lasso-layer-back"
-                    onClick={() => handleReorderLassoSelection('back')}
-                    title="ទម្លាក់ក្រោមគេ"
-                    aria-label="ទម្លាក់ក្រោមគេ"
-                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-                  >
-                    <ChevronsDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="lasso-use-layers-toggle"
+                  onClick={handleToggleUseLayersOnSelect}
+                  aria-pressed={useLayersOnSelect}
+                  title={useLayersOnSelect ? 'បិទការប្រើស្រទាប់ពេលជ្រើសរើស' : 'បើកការប្រើស្រទាប់ពេលជ្រើសរើស'}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-xl inline-flex items-center gap-1 transition whitespace-nowrap ${
+                    useLayersOnSelect
+                      ? 'bg-purple-100 hover:bg-purple-200 dark:bg-purple-900/60 dark:hover:bg-purple-800/70 text-purple-800 dark:text-purple-200'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>{useLayersOnSelect ? 'ស្រទាប់: បើក' : 'ស្រទាប់: បិទ'}</span>
+                </button>
+                {useLayersOnSelect && (
+                  <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl">
+                    <button
+                      type="button"
+                      data-testid="lasso-layer-front"
+                      onClick={() => handleReorderLassoSelection('front')}
+                      title="នាំមកលើគេ"
+                      aria-label="នាំមកលើគេ"
+                      className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <ChevronsUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lasso-layer-forward"
+                      onClick={() => handleReorderLassoSelection('forward')}
+                      title="ឡើង ១ ស្រទាប់"
+                      aria-label="ឡើង ១ ស្រទាប់"
+                      className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lasso-layer-backward"
+                      onClick={() => handleReorderLassoSelection('backward')}
+                      title="ចុះ ១ ស្រទាប់"
+                      aria-label="ចុះ ១ ស្រទាប់"
+                      className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lasso-layer-back"
+                      onClick={() => handleReorderLassoSelection('back')}
+                      title="ទម្លាក់ក្រោមគេ"
+                      aria-label="ទម្លាក់ក្រោមគេ"
+                      className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                    >
+                      <ChevronsDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lasso-layers-panel-btn"
+                      onClick={() => setShowLayersPanel((prev) => !prev)}
+                      aria-pressed={showLayersPanel}
+                      title={showLayersPanel ? 'បិទផ្ទាំងស្រទាប់' : 'បើកផ្ទាំងស្រទាប់'}
+                      aria-label="បើកឬបិទផ្ទាំងស្រទាប់"
+                      className={`min-h-[30px] px-1.5 py-1 rounded-lg transition ${
+                        showLayersPanel
+                          ? 'bg-purple-600 text-white'
+                          : 'hover:bg-white dark:hover:bg-slate-700 text-purple-700 dark:text-purple-300'
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 <button
                   type="button"
                   data-testid="lasso-duplicate-btn"
