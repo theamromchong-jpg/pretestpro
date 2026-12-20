@@ -112,6 +112,7 @@ import type {
 import {
   DEFAULT_GENERAL_FOLDER_ID,
   GENERAL_FOLDER_COLORS,
+  GENERAL_LIBRARY_SYNCED_EVENT,
   GENERAL_WORK_PRESETS,
   clampGeneralInitialPages,
   createGeneralFolder,
@@ -468,6 +469,20 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [generalLibrary, setGeneralLibrary] = useState<GeneralWorkLibraryState>(() =>
     loadGeneralLibrary()
   );
+  useEffect(() => {
+    const handleLibrarySynced = (evt: Event) => {
+      const custom = evt as CustomEvent<GeneralWorkLibraryState>;
+      if (custom.detail && Array.isArray(custom.detail.folders)) {
+        setGeneralLibrary(custom.detail);
+      } else {
+        setGeneralLibrary(loadGeneralLibrary());
+      }
+    };
+    window.addEventListener(GENERAL_LIBRARY_SYNCED_EVENT, handleLibrarySynced);
+    return () => {
+      window.removeEventListener(GENERAL_LIBRARY_SYNCED_EVENT, handleLibrarySynced);
+    };
+  }, []);
   const [selectedFolderFilterId, setSelectedFolderFilterId] = useState<string>('all');
   const [generalTargetFolderId, setGeneralTargetFolderId] = useState<string>(
     DEFAULT_GENERAL_FOLDER_ID

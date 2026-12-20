@@ -11,8 +11,12 @@ import {
   createCategoryInFirestore,
   createQuestionInFirestore,
   deleteCategoryInFirestore,
+  deleteGeneralDocInFirestore,
+  deleteGeneralFolderInFirestore,
   deleteQuestionInFirestore,
   ensureUserProfile,
+  fetchUserGeneralLibraryFromFirestore,
+  saveMergedUserProgressToFirestore,
   saveUserProgressToFirestore,
   seedDefaultsToFirestore,
   signInWithGoogle,
@@ -25,6 +29,8 @@ import {
   subscribeUserProgress,
   updateCategoryInFirestore,
   updateQuestionInFirestore,
+  upsertGeneralDocInFirestore,
+  upsertGeneralFolderInFirestore,
 } from './firebase';
 import type {
   AccessStatus,
@@ -61,10 +67,44 @@ import {
   upsertSavedSession,
 } from './utils/examLogic';
 import {
+  GENERAL_LIBRARY_CHANGED_EVENT,
+  GENERAL_LIBRARY_SYNCED_EVENT,
+  hydrateGeneralLibraryCache,
   loadGeneralLibrary,
   persistGeneralLibrary,
   saveDocumentToGeneralLibrary,
 } from './utils/generalWorkspace';
+import type { GeneralWorkLibraryState } from './types/exam';
+import {
+  DEFAULT_SYNC_META,
+  loadCachedAuthState,
+  loadLocalIdbSnapshot,
+  loadSyncMetaFromLocalStorage,
+  requestPersistentOfflineStorage,
+  saveAppDataToIdb,
+  saveCachedAuthState,
+  savePendingDeletes,
+  savePendingSyncQueue,
+  saveSavedSessionsToIdb,
+  saveSyncMeta,
+  type OfflineSyncMeta,
+} from './utils/offlineStore';
+import {
+  EMPTY_PENDING_DELETES,
+  dedupeSyncQueue,
+  enqueueSyncOp,
+  isOfflineOrTransientError,
+  mergeCategories,
+  mergeGeneralLibraries,
+  mergeQuestions,
+  mergeUserProgress,
+  type PendingDeletesMap,
+  type PendingSyncOp,
+  type QuestionProgressState,
+  type SyncStatusMode,
+  type UserProgressSnapshot,
+} from './utils/offlineSync';
+import { useOnlineStatus } from './hooks/usePWAInstall';
 import { playSoundEffect, type SoundEffect } from './utils/sound';
 import { TopNav } from './components/TopNav';
 import { FloatingTimerWidget } from './components/FloatingTimerWidget';
@@ -98,10 +138,12 @@ function loadSavedSessions(): SavedSessionsMap {
 
 function persistSavedSessions(map: SavedSessionsMap): void {
   if (typeof window === 'undefined') return;
+  // Always save full lossless sessions (including heavy pen drawings & paper answers) to IndexedDB
+  void saveSavedSessionsToIdb(map);
   try {
     window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(map));
   } catch {
-    // Fallback without heavy pen canvas drawings if storage quota is exceeded
+    // Fallback without heavy pen canvas drawings only in localStorage (IndexedDB keeps full copy)
     try {
       const lite: SavedSessionsMap = {
         ...map,
@@ -113,9 +155,35 @@ function persistSavedSessions(map: SavedSessionsMap): void {
       };
       window.localStorage.setItem(SAVED_SESSIONS_STORAGE_KEY, JSON.stringify(lite));
     } catch {
-      // Ignore unrecoverable storage quota errors
+      // Ignore unrecoverable localStorage quota errors (IndexedDB retains full data)
     }
   }
+}
+
+function buildProgressSnapshot(
+  state: AppDataState,
+  updatedAtMs?: number
+): UserProgressSnapshot {
+  const questionStates: Record<string, QuestionProgressState> = {};
+  for (const q of state.questions) {
+    if (q.status !== 'unlearned' || q.attempts > 0 || q.correctCount > 0) {
+      questionStates[q.id] = {
+        status: q.status,
+        attempts: Math.max(0, Math.floor(q.attempts)),
+        correctCount: Math.max(0, Math.floor(q.correctCount)),
+      };
+    }
+  }
+  return {
+    stats: state.stats,
+    settings: state.settings,
+    questionStates,
+    updatedAtMs,
+  };
+}
+
+function makeOpId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 function loadInitialState(): AppDataState {
@@ -228,15 +296,111 @@ export default function App() {
     preset: PdfBookInitialPreset | null;
   }>({ open: false, preset: null });
 
+  const isOnline = useOnlineStatus();
+  const [syncStatus, setSyncStatus] = useState<SyncStatusMode | 'idle'>('idle');
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+
   const activeSessionRef = useRef<ActiveSessionHandle | null>(null);
   const timerSecondsLeftRef = useRef<number>(900);
 
   const progressSaveTimerRef = useRef<number | null>(null);
-  const skipNextProgressSaveRef = useRef<boolean>(false);
+  const syncedResetTimerRef = useRef<number | null>(null);
+  const syncQueueRef = useRef<PendingSyncOp[]>([]);
+  const pendingDeletesRef = useRef<PendingDeletesMap>(EMPTY_PENDING_DELETES);
+  const syncMetaRef = useRef<OfflineSyncMeta>(loadSyncMetaFromLocalStorage());
+  const localEditRevisionRef = useRef<number>(0);
+  const appDataRef = useRef<AppDataState>(appData);
+  const cloudQuestionStatesRef = useRef<Record<string, QuestionProgressState>>({});
+  const prevGeneralLibraryRef = useRef<GeneralWorkLibraryState>(loadGeneralLibrary());
+  const isFlushingRef = useRef<boolean>(false);
+  const hasHydratedIdbRef = useRef<boolean>(false);
+
+  appDataRef.current = appData;
+  cloudQuestionStatesRef.current = cloudQuestionStates;
 
   if (asyncError) {
     throw asyncError;
   }
+
+  const showSyncedBriefly = useCallback(() => {
+    if (syncedResetTimerRef.current) {
+      window.clearTimeout(syncedResetTimerRef.current);
+    }
+    setSyncStatus('synced');
+    syncedResetTimerRef.current = window.setTimeout(() => {
+      setSyncStatus('idle');
+    }, 3800);
+  }, []);
+
+  const persistSyncQueueState = useCallback((nextQueue: PendingSyncOp[]) => {
+    const deduped = dedupeSyncQueue(nextQueue);
+    syncQueueRef.current = deduped;
+    setPendingSyncCount(deduped.length);
+    void savePendingSyncQueue(deduped);
+  }, []);
+
+  const enqueuePendingOp = useCallback(
+    (op: PendingSyncOp) => {
+      const next = enqueueSyncOp(syncQueueRef.current, op);
+      persistSyncQueueState(next);
+    },
+    [persistSyncQueueState]
+  );
+
+  const recordPendingDelete = useCallback(
+    (bucket: keyof PendingDeletesMap, id: string) => {
+      const current = pendingDeletesRef.current[bucket];
+      if (current.includes(id)) return;
+      const next: PendingDeletesMap = {
+        ...pendingDeletesRef.current,
+        [bucket]: [...current, id],
+      };
+      pendingDeletesRef.current = next;
+      void savePendingDeletes(next);
+    },
+    []
+  );
+
+  const clearPendingDelete = useCallback(
+    (bucket: keyof PendingDeletesMap, id: string) => {
+      const current = pendingDeletesRef.current[bucket];
+      if (!current.includes(id)) return;
+      const next: PendingDeletesMap = {
+        ...pendingDeletesRef.current,
+        [bucket]: current.filter((x) => x !== id),
+      };
+      pendingDeletesRef.current = next;
+      void savePendingDeletes(next);
+    },
+    []
+  );
+
+  const updateSyncMeta = useCallback((patch: Partial<OfflineSyncMeta>) => {
+    const next: OfflineSyncMeta = {
+      ...syncMetaRef.current,
+      ...patch,
+    };
+    syncMetaRef.current = next;
+    void saveSyncMeta(next);
+  }, []);
+
+  const handleFirestoreMutationError = useCallback(
+    (err: unknown, fallbackOp?: PendingSyncOp) => {
+      if (isOfflineOrTransientError(err)) {
+        if (fallbackOp) {
+          enqueuePendingOp(fallbackOp);
+        }
+        setSyncStatus(
+          typeof navigator !== 'undefined' && navigator.onLine === false
+            ? 'offline'
+            : 'pending'
+        );
+        return;
+      }
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+    },
+    [enqueuePendingOp]
+  );
 
   const notify = useCallback((message: string, kind: ToastKind = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -244,6 +408,103 @@ export default function App() {
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 3200);
+  }, []);
+
+  // Request persistent storage & hydrate full lossless offline data from IndexedDB on startup
+  useEffect(() => {
+    let cancelled = false;
+    void requestPersistentOfflineStorage();
+
+    void Promise.all([loadLocalIdbSnapshot(), loadCachedAuthState()]).then(
+      ([snapshot, cachedAuth]) => {
+        if (cancelled) return;
+        hasHydratedIdbRef.current = true;
+
+        syncQueueRef.current = dedupeSyncQueue(snapshot.syncQueue);
+        setPendingSyncCount(syncQueueRef.current.length);
+        pendingDeletesRef.current = snapshot.pendingDeletes;
+        syncMetaRef.current = snapshot.meta || DEFAULT_SYNC_META;
+
+        if (snapshot.savedSessions && Object.keys(snapshot.savedSessions).length > 0) {
+          setSavedSessions((prev) => {
+            const merged: SavedSessionsMap = { ...prev };
+            for (const key of ['mcq', 'pen', 'pen_general', 'exam'] as const) {
+              const idbEntry = snapshot.savedSessions?.[key];
+              const localEntry = prev[key];
+              if (idbEntry && (!localEntry || idbEntry.savedAtMs >= localEntry.savedAtMs)) {
+                (merged as Record<string, unknown>)[key] = idbEntry;
+              }
+            }
+            return merged;
+          });
+        }
+
+        if (snapshot.generalLibrary && snapshot.generalLibrary.folders.length > 0) {
+          const currentLocalLib = loadGeneralLibrary();
+          const { merged } = mergeGeneralLibraries(
+            snapshot.generalLibrary,
+            currentLocalLib,
+            snapshot.pendingDeletes.generalDocs,
+            snapshot.pendingDeletes.generalFolders
+          );
+          hydrateGeneralLibraryCache(merged);
+          prevGeneralLibraryRef.current = merged;
+          window.dispatchEvent(
+            new CustomEvent<GeneralWorkLibraryState>(GENERAL_LIBRARY_SYNCED_EVENT, {
+              detail: merged,
+            })
+          );
+        }
+
+        if (snapshot.appData && localEditRevisionRef.current === 0) {
+          setAppData((prev) => {
+            const idbProgress = buildProgressSnapshot(
+              snapshot.appData!,
+              snapshot.meta.localProgressUpdatedAtMs
+            );
+            const prevProgress = buildProgressSnapshot(prev, 0);
+            const { merged } = mergeUserProgress(prevProgress, idbProgress, false);
+            const useIdbCatalog =
+              snapshot.meta.appDataUpdatedAtMs >= (syncMetaRef.current.appDataUpdatedAtMs || 0) &&
+              snapshot.appData!.questions.length >= prev.questions.length;
+            const baseCategories = useIdbCatalog
+              ? snapshot.appData!.categories
+              : prev.categories;
+            const baseQuestions = useIdbCatalog
+              ? snapshot.appData!.questions
+              : prev.questions;
+            return {
+              ...prev,
+              categories:
+                baseCategories.length > 0 ? baseCategories : prev.categories,
+              questions: baseQuestions.map((q) => {
+                const st = merged.questionStates[q.id];
+                return st ? { ...q, ...st } : q;
+              }),
+              stats: merged.stats,
+              settings:
+                snapshot.meta.localProgressUpdatedAtMs > 0
+                  ? snapshot.appData!.settings
+                  : prev.settings,
+            };
+          });
+        }
+
+        if (cachedAuth.profile && navigator.onLine === false) {
+          setUserProfile((prev) => prev || cachedAuth.profile);
+        }
+        if (cachedAuth.cloudCategories && navigator.onLine === false) {
+          setCloudCategories((prev) => prev || cachedAuth.cloudCategories);
+        }
+        if (cachedAuth.cloudQuestions && navigator.onLine === false) {
+          setCloudQuestions((prev) => prev || cachedAuth.cloudQuestions);
+        }
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Auth listener
@@ -262,8 +523,17 @@ export default function App() {
       try {
         const profile = await ensureUserProfile(fbUser);
         setUserProfile(profile);
+        void saveCachedAuthState({ profile });
       } catch (err) {
-        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        if (isOfflineOrTransientError(err)) {
+          const cached = await loadCachedAuthState();
+          if (cached.profile && cached.profile.uid === fbUser.uid) {
+            setUserProfile(cached.profile);
+          }
+          setSyncStatus('offline');
+        } else {
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        }
       } finally {
         setAuthReady(true);
       }
@@ -284,33 +554,68 @@ export default function App() {
     const unsubProfile = subscribeUserProfile(
       uid,
       (profile) => {
-        if (profile) setUserProfile(profile);
+        if (profile) {
+          setUserProfile(profile);
+          void saveCachedAuthState({ profile });
+        }
       },
-      (err) => setAsyncError(err)
+      (err) => {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+          return;
+        }
+        setAsyncError(err);
+      }
     );
 
     const unsubCats = subscribePublicCategories(
-      (cats) => setCloudCategories(cats),
-      (err) => setAsyncError(err)
+      (cats) => {
+        setCloudCategories(cats);
+        void saveCachedAuthState({ cloudCategories: cats });
+      },
+      (err) => {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+          return;
+        }
+        setAsyncError(err);
+      }
     );
 
     const unsubQuestions = subscribePublicQuestions(
-      (qs) => setCloudQuestions(qs),
-      (err) => setAsyncError(err)
+      (qs) => {
+        setCloudQuestions(qs);
+        void saveCachedAuthState({ cloudQuestions: qs });
+      },
+      (err) => {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+          return;
+        }
+        setAsyncError(err);
+      }
     );
 
     const unsubProgress = subscribeUserProgress(
       uid,
-      (progress) => {
-        if (!progress) return;
-        skipNextProgressSaveRef.current = true;
-        setCloudQuestionStates(progress.questionStates);
+      (cloudProgress) => {
+        const localSnapshot = buildProgressSnapshot(
+          appDataRef.current,
+          syncMetaRef.current.localProgressUpdatedAtMs
+        );
+        const { merged, needsCloudPush } = mergeUserProgress(
+          localSnapshot,
+          cloudProgress,
+          syncMetaRef.current.localProgressDirty
+        );
+
+        setCloudQuestionStates(merged.questionStates);
         setAppData((prev) => ({
           ...prev,
-          stats: progress.stats,
-          settings: progress.settings,
+          stats: merged.stats,
+          settings: merged.settings,
           questions: prev.questions.map((q) => {
-            const st = progress.questionStates[q.id];
+            const st = merged.questionStates[q.id];
             return st
               ? {
                   ...q,
@@ -321,8 +626,37 @@ export default function App() {
               : q;
           }),
         }));
+
+        if (needsCloudPush && navigator.onLine !== false) {
+          void saveMergedUserProgressToFirestore(uid, merged)
+            .then(() => {
+              updateSyncMeta({
+                localProgressDirty: false,
+                lastCloudSyncAtMs: Date.now(),
+              });
+            })
+            .catch((err) => {
+              handleFirestoreMutationError(err, {
+                id: makeOpId('progress'),
+                kind: 'progress',
+                createdAtMs: Date.now(),
+              });
+            });
+        } else if (needsCloudPush) {
+          enqueuePendingOp({
+            id: makeOpId('progress'),
+            kind: 'progress',
+            createdAtMs: Date.now(),
+          });
+        }
       },
-      (err) => setAsyncError(err)
+      (err) => {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+          return;
+        }
+        setAsyncError(err);
+      }
     );
 
     return () => {
@@ -331,7 +665,7 @@ export default function App() {
       unsubQuestions();
       unsubProgress();
     };
-  }, [authReady, uid]);
+  }, [authReady, uid, enqueuePendingOp, handleFirestoreMutationError, updateSyncMeta]);
 
   // Admin-only Users List Subscription
   useEffect(() => {
@@ -341,59 +675,78 @@ export default function App() {
     }
     const unsubUsers = subscribeAllUsersForAdmin(
       (users) => setAdminUsers(users),
-      (err) => setAsyncError(err)
+      (err) => {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+          return;
+        }
+        setAsyncError(err);
+      }
     );
     return unsubUsers;
   }, [authReady, uid, isAdmin]);
 
-  // Merge cloud categories & questions cleanly into appData when authenticated
+  // Non-destructive merge of cloud categories & questions into appData
   useEffect(() => {
     if (!uid || cloudCategories === null || cloudQuestions === null) return;
 
     setAppData((prev) => {
-      const mergedCategories =
-        cloudCategories.length > 0 ? cloudCategories : DEFAULT_CATEGORIES;
+      const mergedCategories = mergeCategories(
+        prev.categories,
+        cloudCategories.length > 0 ? cloudCategories : DEFAULT_CATEGORIES,
+        pendingDeletesRef.current.categories
+      );
 
-      const baseQuestions =
-        cloudQuestions.length > 0
-          ? cloudQuestions.map((cq) => {
-              const existingLocal = prev.questions.find((pq) => pq.id === cq.id);
-              const cloudState = cloudQuestionStates[cq.id];
-              return {
-                ...cq,
-                status: cloudState?.status || existingLocal?.status || 'unlearned',
-                attempts: cloudState?.attempts ?? existingLocal?.attempts ?? 0,
-                correctCount:
-                  cloudState?.correctCount ?? existingLocal?.correctCount ?? 0,
-              };
-            })
-          : prev.questions;
+      const mergedQuestions = mergeQuestions(
+        prev.questions,
+        cloudQuestions,
+        cloudQuestionStates,
+        pendingDeletesRef.current.questions
+      );
 
       return {
         ...prev,
-        categories: mergedCategories,
-        questions: baseQuestions,
+        categories: mergedCategories.length > 0 ? mergedCategories : DEFAULT_CATEGORIES,
+        questions: mergedQuestions.length > 0 ? mergedQuestions : prev.questions,
       };
     });
   }, [uid, cloudCategories, cloudQuestions, cloudQuestionStates]);
 
-  // Persist locally
+  // Persist locally to BOTH localStorage and IndexedDB (lossless device storage)
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
     } catch {
-      // Ignore quota errors
+      // Ignore localStorage quota errors; IndexedDB retains the full copy
     }
-  }, [appData]);
+    void saveAppDataToIdb(appData);
+    if (hasHydratedIdbRef.current) {
+      updateSyncMeta({ appDataUpdatedAtMs: Date.now() });
+    }
+  }, [appData, updateSyncMeta]);
 
-  // Debounced sync of personal progress to Firestore (when signed in)
+  // Debounced sync of personal progress to Firestore (queues safely when offline or signed out)
   const scheduleProgressSync = useCallback(
     (nextState: AppDataState) => {
+      localEditRevisionRef.current += 1;
+      const now = Date.now();
+      updateSyncMeta({
+        localProgressDirty: true,
+        localProgressUpdatedAtMs: now,
+        appDataUpdatedAtMs: now,
+      });
+
       if (!uid) return;
-      if (skipNextProgressSaveRef.current) {
-        skipNextProgressSaveRef.current = false;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        enqueuePendingOp({
+          id: makeOpId('progress'),
+          kind: 'progress',
+          createdAtMs: now,
+        });
+        setSyncStatus('offline');
         return;
       }
+
       if (progressSaveTimerRef.current) {
         window.clearTimeout(progressSaveTimerRef.current);
       }
@@ -403,13 +756,401 @@ export default function App() {
           nextState.stats,
           nextState.settings,
           nextState.questions
-        ).catch((err) => {
-          setAsyncError(err instanceof Error ? err : new Error(String(err)));
-        });
+        )
+          .then(() => {
+            updateSyncMeta({
+              localProgressDirty: false,
+              lastCloudSyncAtMs: Date.now(),
+            });
+          })
+          .catch((err) => {
+            handleFirestoreMutationError(err, {
+              id: makeOpId('progress'),
+              kind: 'progress',
+              createdAtMs: Date.now(),
+            });
+          });
       }, 1200);
     },
-    [uid]
+    [uid, enqueuePendingOp, handleFirestoreMutationError, updateSyncMeta]
   );
+
+  // Listen to General Workspace folder/doc edits and either sync immediately or queue offline
+  useEffect(() => {
+    const handleLibraryChanged = (evt: Event) => {
+      const custom = evt as CustomEvent<GeneralWorkLibraryState>;
+      const nextLib = custom.detail || loadGeneralLibrary();
+      const prevLib = prevGeneralLibraryRef.current;
+      prevGeneralLibraryRef.current = nextLib;
+      updateSyncMeta({ generalLibraryUpdatedAtMs: Date.now() });
+
+      const now = Date.now();
+      const prevFolderMap = new Map(prevLib.folders.map((f) => [f.id, f]));
+      const nextFolderMap = new Map(nextLib.folders.map((f) => [f.id, f]));
+      const prevDocMap = new Map(prevLib.documents.map((d) => [d.id, d]));
+      const nextDocMap = new Map(nextLib.documents.map((d) => [d.id, d]));
+
+      const canPushNow = Boolean(uid) && navigator.onLine !== false;
+
+      // Changed / created folders
+      for (const f of nextLib.folders) {
+        if (f.id === 'folder_default') continue;
+        const oldF = prevFolderMap.get(f.id);
+        if (!oldF || oldF.updatedAtMs !== f.updatedAtMs || oldF.name !== f.name || oldF.color !== f.color) {
+          clearPendingDelete('generalFolders', f.id);
+          if (canPushNow && uid) {
+            void upsertGeneralFolderInFirestore(uid, f).catch((err) => {
+              handleFirestoreMutationError(err, {
+                id: makeOpId('gfolder'),
+                kind: 'general-folder-upsert',
+                folderId: f.id,
+                folder: f,
+                createdAtMs: now,
+              });
+            });
+          } else if (uid) {
+            enqueuePendingOp({
+              id: makeOpId('gfolder'),
+              kind: 'general-folder-upsert',
+              folderId: f.id,
+              folder: f,
+              createdAtMs: now,
+            });
+          }
+        }
+      }
+
+      // Deleted folders
+      for (const oldF of prevLib.folders) {
+        if (oldF.id === 'folder_default') continue;
+        if (!nextFolderMap.has(oldF.id)) {
+          recordPendingDelete('generalFolders', oldF.id);
+          if (canPushNow && uid) {
+            void deleteGeneralFolderInFirestore(uid, oldF.id)
+              .then(() => clearPendingDelete('generalFolders', oldF.id))
+              .catch((err) => {
+                handleFirestoreMutationError(err, {
+                  id: makeOpId('gfolder_del'),
+                  kind: 'general-folder-delete',
+                  folderId: oldF.id,
+                  createdAtMs: now,
+                });
+              });
+          } else if (uid) {
+            enqueuePendingOp({
+              id: makeOpId('gfolder_del'),
+              kind: 'general-folder-delete',
+              folderId: oldF.id,
+              createdAtMs: now,
+            });
+          }
+        }
+      }
+
+      // Changed / created documents
+      for (const d of nextLib.documents) {
+        const oldD = prevDocMap.get(d.id);
+        if (
+          !oldD ||
+          oldD.updatedAtMs !== d.updatedAtMs ||
+          oldD.folderId !== d.folderId ||
+          oldD.title !== d.title
+        ) {
+          clearPendingDelete('generalDocs', d.id);
+          if (canPushNow && uid) {
+            void upsertGeneralDocInFirestore(uid, d).catch((err) => {
+              handleFirestoreMutationError(err, {
+                id: makeOpId('gdoc'),
+                kind: 'general-doc-upsert',
+                docId: d.id,
+                doc: d,
+                createdAtMs: now,
+              });
+            });
+          } else if (uid) {
+            enqueuePendingOp({
+              id: makeOpId('gdoc'),
+              kind: 'general-doc-upsert',
+              docId: d.id,
+              doc: d,
+              createdAtMs: now,
+            });
+          }
+        }
+      }
+
+      // Deleted documents
+      for (const oldD of prevLib.documents) {
+        if (!nextDocMap.has(oldD.id)) {
+          recordPendingDelete('generalDocs', oldD.id);
+          if (canPushNow && uid) {
+            void deleteGeneralDocInFirestore(uid, oldD.id)
+              .then(() => clearPendingDelete('generalDocs', oldD.id))
+              .catch((err) => {
+                handleFirestoreMutationError(err, {
+                  id: makeOpId('gdoc_del'),
+                  kind: 'general-doc-delete',
+                  docId: oldD.id,
+                  createdAtMs: now,
+                });
+              });
+          } else if (uid) {
+            enqueuePendingOp({
+              id: makeOpId('gdoc_del'),
+              kind: 'general-doc-delete',
+              docId: oldD.id,
+              createdAtMs: now,
+            });
+          }
+        }
+      }
+    };
+
+    window.addEventListener(GENERAL_LIBRARY_CHANGED_EVENT, handleLibraryChanged);
+    return () => {
+      window.removeEventListener(GENERAL_LIBRARY_CHANGED_EVENT, handleLibraryChanged);
+    };
+  }, [
+    uid,
+    clearPendingDelete,
+    enqueuePendingOp,
+    handleFirestoreMutationError,
+    recordPendingDelete,
+    updateSyncMeta,
+  ]);
+
+  // Automatic cloud sync flush on sign-in or reconnect
+  const flushOfflineSyncQueue = useCallback(
+    async (activeUid: string) => {
+      if (isFlushingRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setSyncStatus('offline');
+        return;
+      }
+
+      isFlushingRef.current = true;
+      setSyncStatus('syncing');
+      let uploadedCount = 0;
+
+      try {
+        const snapshot = await loadLocalIdbSnapshot();
+        const combinedQueue = dedupeSyncQueue([
+          ...snapshot.syncQueue,
+          ...syncQueueRef.current,
+        ]);
+        const remainingQueue: PendingSyncOp[] = [];
+
+        for (const op of combinedQueue) {
+          try {
+            switch (op.kind) {
+              case 'progress': {
+                const progressSnap = buildProgressSnapshot(
+                  appDataRef.current,
+                  syncMetaRef.current.localProgressUpdatedAtMs
+                );
+                await saveMergedUserProgressToFirestore(activeUid, progressSnap);
+                updateSyncMeta({ localProgressDirty: false });
+                uploadedCount += 1;
+                break;
+              }
+              case 'category-upsert': {
+                if (!hasBankAccess) {
+                  remainingQueue.push(op);
+                  break;
+                }
+                await createCategoryInFirestore(op.category, activeUid);
+                clearPendingDelete('categories', op.categoryId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'category-delete': {
+                if (!hasBankAccess) {
+                  remainingQueue.push(op);
+                  break;
+                }
+                await deleteCategoryInFirestore(op.categoryId);
+                clearPendingDelete('categories', op.categoryId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'question-upsert': {
+                if (!hasBankAccess) {
+                  remainingQueue.push(op);
+                  break;
+                }
+                await createQuestionInFirestore(op.question, activeUid, op.ensureCategory);
+                clearPendingDelete('questions', op.questionId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'question-delete': {
+                if (!hasBankAccess) {
+                  remainingQueue.push(op);
+                  break;
+                }
+                await deleteQuestionInFirestore(op.questionId);
+                clearPendingDelete('questions', op.questionId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'general-folder-upsert': {
+                await upsertGeneralFolderInFirestore(activeUid, op.folder);
+                clearPendingDelete('generalFolders', op.folderId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'general-folder-delete': {
+                await deleteGeneralFolderInFirestore(activeUid, op.folderId);
+                clearPendingDelete('generalFolders', op.folderId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'general-doc-upsert': {
+                await upsertGeneralDocInFirestore(activeUid, op.doc);
+                clearPendingDelete('generalDocs', op.docId);
+                uploadedCount += 1;
+                break;
+              }
+              case 'general-doc-delete': {
+                await deleteGeneralDocInFirestore(activeUid, op.docId);
+                clearPendingDelete('generalDocs', op.docId);
+                uploadedCount += 1;
+                break;
+              }
+            }
+          } catch (opErr) {
+            if (isOfflineOrTransientError(opErr)) {
+              remainingQueue.push(op);
+            }
+          }
+        }
+
+        persistSyncQueueState(remainingQueue);
+
+        // Non-destructively sync & merge General Workspace Library (folders + documents)
+        try {
+          const localLib = loadGeneralLibrary();
+          const cloudLib = await fetchUserGeneralLibraryFromFirestore(activeUid);
+          const { merged, foldersToPush, docsToPush } = mergeGeneralLibraries(
+            localLib,
+            cloudLib,
+            pendingDeletesRef.current.generalDocs,
+            pendingDeletesRef.current.generalFolders
+          );
+
+          prevGeneralLibraryRef.current = merged;
+          persistGeneralLibrary(merged, { silent: true });
+          window.dispatchEvent(
+            new CustomEvent<GeneralWorkLibraryState>(GENERAL_LIBRARY_SYNCED_EVENT, {
+              detail: merged,
+            })
+          );
+
+          for (const folder of foldersToPush) {
+            try {
+              await upsertGeneralFolderInFirestore(activeUid, folder);
+              uploadedCount += 1;
+            } catch (fErr) {
+              if (isOfflineOrTransientError(fErr)) {
+                enqueuePendingOp({
+                  id: makeOpId('gfolder'),
+                  kind: 'general-folder-upsert',
+                  folderId: folder.id,
+                  folder,
+                  createdAtMs: Date.now(),
+                });
+              }
+            }
+          }
+
+          for (const docItem of docsToPush) {
+            try {
+              await upsertGeneralDocInFirestore(activeUid, docItem);
+              uploadedCount += 1;
+            } catch (dErr) {
+              if (isOfflineOrTransientError(dErr)) {
+                enqueuePendingOp({
+                  id: makeOpId('gdoc'),
+                  kind: 'general-doc-upsert',
+                  docId: docItem.id,
+                  doc: docItem,
+                  createdAtMs: Date.now(),
+                });
+              }
+            }
+          }
+        } catch (libErr) {
+          if (!isOfflineOrTransientError(libErr)) {
+            console.error('General library sync failed:', libErr);
+          }
+        }
+
+        // Flush dirty local study progress if still marked dirty
+        if (syncMetaRef.current.localProgressDirty) {
+          try {
+            const localProgress = buildProgressSnapshot(
+              appDataRef.current,
+              syncMetaRef.current.localProgressUpdatedAtMs
+            );
+            await saveMergedUserProgressToFirestore(activeUid, localProgress);
+            updateSyncMeta({ localProgressDirty: false });
+            uploadedCount += 1;
+          } catch (pErr) {
+            if (isOfflineOrTransientError(pErr)) {
+              enqueuePendingOp({
+                id: makeOpId('progress'),
+                kind: 'progress',
+                createdAtMs: Date.now(),
+              });
+            }
+          }
+        }
+
+        updateSyncMeta({ lastCloudSyncAtMs: Date.now() });
+
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          setSyncStatus('offline');
+        } else if (remainingQueue.length > 0) {
+          setSyncStatus('pending');
+        } else {
+          showSyncedBriefly();
+          if (uploadedCount > 0) {
+            notify('បានធ្វើសមកាលកម្មទិន្នន័យចូលគណនីស្វ័យប្រវត្តិ!', 'success');
+          }
+        }
+      } catch (err) {
+        if (isOfflineOrTransientError(err)) {
+          setSyncStatus('offline');
+        } else {
+          setSyncStatus('error');
+        }
+      } finally {
+        isFlushingRef.current = false;
+      }
+    },
+    [
+      clearPendingDelete,
+      enqueuePendingOp,
+      hasBankAccess,
+      notify,
+      persistSyncQueueState,
+      showSyncedBriefly,
+      updateSyncMeta,
+    ]
+  );
+
+  // Trigger automatic cloud sync when signed in and online (sign-in or reconnect)
+  useEffect(() => {
+    if (!authReady || !uid) return;
+    if (!isOnline) {
+      setSyncStatus('offline');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void flushOfflineSyncQueue(uid);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [authReady, uid, isOnline, flushOfflineSyncQueue]);
 
   // Apply light/dark theme class on <html>
   useEffect(() => {
@@ -838,21 +1579,27 @@ export default function App() {
       playSound('correct');
       notify('បានកែសម្រួលសំណួរ និងចម្លើយដោយជោគជ័យ!', 'success');
       if (uid && hasBankAccess) {
+        const cat = appData.categories.find(
+          (c) => c.id === stamped.categoryId
+        );
+        const ensureCat =
+          cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
+        const fallbackOp: PendingSyncOp = {
+          id: makeOpId('q_upsert'),
+          kind: 'question-upsert',
+          questionId: stamped.id,
+          question: stamped,
+          ensureCategory: ensureCat,
+          createdAtMs: Date.now(),
+        };
         if (cloudQuestionIdSet.has(stamped.id)) {
           void updateQuestionInFirestore(stamped).catch((err) => {
-            setAsyncError(err instanceof Error ? err : new Error(String(err)));
+            handleFirestoreMutationError(err, fallbackOp);
           });
         } else {
-          const cat = appData.categories.find(
-            (c) => c.id === stamped.categoryId
-          );
-          const ensureCat =
-            cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
           void createQuestionInFirestore(stamped, uid, ensureCat).catch(
             (err) => {
-              setAsyncError(
-                err instanceof Error ? err : new Error(String(err))
-              );
+              handleFirestoreMutationError(err, fallbackOp);
             }
           );
         }
@@ -867,6 +1614,7 @@ export default function App() {
       cloudQuestionIdSet,
       appData.categories,
       cloudCatIdSet,
+      handleFirestoreMutationError,
     ]
   );
 
@@ -1123,6 +1871,7 @@ export default function App() {
                 createdAtMs: q.createdAtMs ?? now,
                 updatedAtMs: q.updatedAtMs ?? now,
               };
+              clearPendingDelete('questions', stamped.id);
               setAppData((prev) => ({
                 ...prev,
                 questions: [...prev.questions, stamped],
@@ -1133,21 +1882,36 @@ export default function App() {
                 const ensureCat =
                   cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
                 void createQuestionInFirestore(stamped, uid, ensureCat).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  handleFirestoreMutationError(err, {
+                    id: makeOpId('q_upsert'),
+                    kind: 'question-upsert',
+                    questionId: stamped.id,
+                    question: stamped,
+                    ensureCategory: ensureCat,
+                    createdAtMs: now,
+                  });
                 });
               }
             }}
             onEditQuestion={handleEditQuestion}
             onDeleteQuestion={(qId) => {
+              recordPendingDelete('questions', qId);
               setAppData((prev) => ({
                 ...prev,
                 questions: prev.questions.filter((q) => q.id !== qId),
               }));
               notify('បានលុបសំណួររួចរាល់', 'info');
               if (uid && hasBankAccess && cloudQuestionIdSet.has(qId)) {
-                void deleteQuestionInFirestore(qId).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
-                });
+                void deleteQuestionInFirestore(qId)
+                  .then(() => clearPendingDelete('questions', qId))
+                  .catch((err) => {
+                    handleFirestoreMutationError(err, {
+                      id: makeOpId('q_del'),
+                      kind: 'question-delete',
+                      questionId: qId,
+                      createdAtMs: Date.now(),
+                    });
+                  });
               }
             }}
             onImportQuestions={(added, addedCategories) => {
@@ -1179,21 +1943,46 @@ export default function App() {
                     if (existingCat) catsMap.set(existingCat.id, existingCat);
                   }
                 }
-                void batchImportToFirestore(
-                  stampedAdded,
-                  Array.from(catsMap.values()),
-                  uid
-                ).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
-                });
+                const ensureCats = Array.from(catsMap.values());
+                void batchImportToFirestore(stampedAdded, ensureCats, uid).catch(
+                  (err) => {
+                    if (isOfflineOrTransientError(err)) {
+                      for (const cat of ensureCats) {
+                        enqueuePendingOp({
+                          id: makeOpId('cat_upsert'),
+                          kind: 'category-upsert',
+                          categoryId: cat.id,
+                          category: cat,
+                          createdAtMs: now,
+                        });
+                      }
+                      for (const q of stampedAdded) {
+                        enqueuePendingOp({
+                          id: makeOpId('q_upsert'),
+                          kind: 'question-upsert',
+                          questionId: q.id,
+                          question: q,
+                          createdAtMs: now,
+                        });
+                      }
+                      setSyncStatus('offline');
+                    } else {
+                      setAsyncError(
+                        err instanceof Error ? err : new Error(String(err))
+                      );
+                    }
+                  }
+                );
               }
             }}
             onAddCategory={(name) => {
+              const now = Date.now();
               const newCat: Category = {
-                id: `cat_${Date.now()}`,
+                id: `cat_${now}`,
                 name,
                 createdBy: uid || undefined,
               };
+              clearPendingDelete('categories', newCat.id);
               setAppData((prev) => ({
                 ...prev,
                 categories: [...prev.categories, newCat],
@@ -1201,11 +1990,18 @@ export default function App() {
               notify('បានបង្កើតប្រភេទវិញ្ញាសាថ្មី!', 'success');
               if (uid && hasBankAccess) {
                 void createCategoryInFirestore(newCat, uid).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                  handleFirestoreMutationError(err, {
+                    id: makeOpId('cat_upsert'),
+                    kind: 'category-upsert',
+                    categoryId: newCat.id,
+                    category: newCat,
+                    createdAtMs: now,
+                  });
                 });
               }
             }}
             onEditCategory={(catId, name) => {
+              const updatedCat: Category = { id: catId, name, createdBy: uid || undefined };
               setAppData((prev) => ({
                 ...prev,
                 categories: prev.categories.map((c) =>
@@ -1214,31 +2010,42 @@ export default function App() {
               }));
               notify('បានកែប្រែឈ្មោះវិញ្ញាសារួចរាល់!', 'success');
               if (uid && hasBankAccess) {
+                const fallbackOp: PendingSyncOp = {
+                  id: makeOpId('cat_upsert'),
+                  kind: 'category-upsert',
+                  categoryId: catId,
+                  category: updatedCat,
+                  createdAtMs: Date.now(),
+                };
                 if (cloudCatIdSet.has(catId)) {
                   void updateCategoryInFirestore(catId, name).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    handleFirestoreMutationError(err, fallbackOp);
                   });
                 } else {
-                  void createCategoryInFirestore({ id: catId, name }, uid).catch(
-                    (err) => {
-                      setAsyncError(
-                        err instanceof Error ? err : new Error(String(err))
-                      );
-                    }
-                  );
+                  void createCategoryInFirestore(updatedCat, uid).catch((err) => {
+                    handleFirestoreMutationError(err, fallbackOp);
+                  });
                 }
               }
             }}
             onDeleteCategory={(catId) => {
+              recordPendingDelete('categories', catId);
               setAppData((prev) => ({
                 ...prev,
                 categories: prev.categories.filter((c) => c.id !== catId),
               }));
               notify('បានលុបប្រភេទវិញ្ញាសា!', 'info');
               if (uid && hasBankAccess && cloudCatIdSet.has(catId)) {
-                void deleteCategoryInFirestore(catId).catch((err) => {
-                  setAsyncError(err instanceof Error ? err : new Error(String(err)));
-                });
+                void deleteCategoryInFirestore(catId)
+                  .then(() => clearPendingDelete('categories', catId))
+                  .catch((err) => {
+                    handleFirestoreMutationError(err, {
+                      id: makeOpId('cat_del'),
+                      kind: 'category-delete',
+                      categoryId: catId,
+                      createdAtMs: Date.now(),
+                    });
+                  });
               }
             }}
             onRenameSubject={(oldSubject, newSubject) => {
@@ -1287,7 +2094,20 @@ export default function App() {
                 if (cloudUpdated.length > 0) {
                   void batchRenameSubjectInFirestore(cloudUpdated, newSubject).catch(
                     (err) => {
-                      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                      if (isOfflineOrTransientError(err)) {
+                        for (const cq of cloudUpdated) {
+                          enqueuePendingOp({
+                            id: makeOpId('q_upsert'),
+                            kind: 'question-upsert',
+                            questionId: cq.id,
+                            question: { ...cq, subject: newSubject.trim(), updatedAtMs: Date.now() },
+                            createdAtMs: Date.now(),
+                          });
+                        }
+                        setSyncStatus('offline');
+                      } else {
+                        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                      }
                     }
                   );
                 }
@@ -1296,7 +2116,14 @@ export default function App() {
                   const ensureCat =
                     cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
                   void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    handleFirestoreMutationError(err, {
+                      id: makeOpId('q_upsert'),
+                      kind: 'question-upsert',
+                      questionId: lq.id,
+                      question: lq,
+                      ensureCategory: ensureCat,
+                      createdAtMs: Date.now(),
+                    });
                   });
                 }
               }
@@ -1351,7 +2178,20 @@ export default function App() {
                 if (cloudUpdated.length > 0) {
                   void batchRenameSubjectInFirestore(cloudUpdated, trimmedTarget).catch(
                     (err) => {
-                      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                      if (isOfflineOrTransientError(err)) {
+                        for (const cq of cloudUpdated) {
+                          enqueuePendingOp({
+                            id: makeOpId('q_upsert'),
+                            kind: 'question-upsert',
+                            questionId: cq.id,
+                            question: { ...cq, subject: trimmedTarget, updatedAtMs: Date.now() },
+                            createdAtMs: Date.now(),
+                          });
+                        }
+                        setSyncStatus('offline');
+                      } else {
+                        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                      }
                     }
                   );
                 }
@@ -1360,7 +2200,14 @@ export default function App() {
                   const ensureCat =
                     cat && !cloudCatIdSet.has(cat.id) ? cat : undefined;
                   void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    handleFirestoreMutationError(err, {
+                      id: makeOpId('q_upsert'),
+                      kind: 'question-upsert',
+                      questionId: lq.id,
+                      question: lq,
+                      ensureCategory: ensureCat,
+                      createdAtMs: Date.now(),
+                    });
                   });
                 }
               }
@@ -1416,7 +2263,20 @@ export default function App() {
                     cloudUpdated,
                     targetCategoryId
                   ).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    if (isOfflineOrTransientError(err)) {
+                      for (const cq of cloudUpdated) {
+                        enqueuePendingOp({
+                          id: makeOpId('q_upsert'),
+                          kind: 'question-upsert',
+                          questionId: cq.id,
+                          question: { ...cq, categoryId: targetCategoryId, updatedAtMs: Date.now() },
+                          createdAtMs: Date.now(),
+                        });
+                      }
+                      setSyncStatus('offline');
+                    } else {
+                      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    }
                   });
                 }
                 const targetCat = appData.categories.find(
@@ -1428,7 +2288,14 @@ export default function App() {
                     : undefined;
                 for (const lq of localUpdated) {
                   void createQuestionInFirestore(lq, uid, ensureCat).catch((err) => {
-                    setAsyncError(err instanceof Error ? err : new Error(String(err)));
+                    handleFirestoreMutationError(err, {
+                      id: makeOpId('q_upsert'),
+                      kind: 'question-upsert',
+                      questionId: lq.id,
+                      question: lq,
+                      ensureCategory: ensureCat,
+                      createdAtMs: Date.now(),
+                    });
                   });
                 }
               }
@@ -1490,7 +2357,11 @@ export default function App() {
         }
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator
+        syncStatus={syncStatus}
+        pendingCount={pendingSyncCount}
+        isSignedIn={Boolean(uid)}
+      />
     </div>
   );
 }

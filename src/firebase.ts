@@ -12,17 +12,22 @@ import {
   doc,
   getDoc,
   getDocFromServer,
+  getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
+  onSnapshot,
+  orderBy,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   query,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  type Firestore,
   type Unsubscribe,
-  onSnapshot,
-  orderBy,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import { DEFAULT_CATEGORIES, DEFAULT_QUESTIONS } from './data/defaultQuestions';
@@ -31,16 +36,40 @@ import type {
   AppSettings,
   Category,
   ExamStats,
+  GeneralWorkDocument,
+  GeneralWorkFolder,
+  GeneralWorkLibraryState,
   Question,
   QuestionStatus,
+  SavedPenSession,
   UserProfile,
   UserRole,
 } from './types/exam';
+import { GENERAL_FOLDER_COLORS, normalizeGeneralLibrary } from './utils/generalWorkspace';
+import {
+  prepareGeneralDocForCloudSync,
+  type UserProgressSnapshot,
+} from './utils/offlineSync';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'theam.romchong@gmail.com';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createDbInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createDbInstance();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -98,11 +127,12 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      return;
     }
   }
 }
@@ -347,11 +377,7 @@ export function subscribePublicQuestions(
 
 export function subscribeUserProgress(
   uid: string,
-  onData: (progress: {
-    stats: ExamStats;
-    settings: AppSettings;
-    questionStates: Record<string, { status: QuestionStatus; attempts: number; correctCount: number }>;
-  } | null) => void,
+  onData: (progress: UserProgressSnapshot | null) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
   const path = `userProgress/${uid}`;
@@ -363,6 +389,10 @@ export function subscribeUserProgress(
         return;
       }
       const raw = snap.data();
+      const updatedAtMs =
+        raw.updatedAt && typeof raw.updatedAt.toMillis === 'function'
+          ? raw.updatedAt.toMillis()
+          : undefined;
       onData({
         stats: {
           totalAnswered: Number(raw.totalAnswered) || 0,
@@ -379,6 +409,7 @@ export function subscribeUserProgress(
                 { status: QuestionStatus; attempts: number; correctCount: number }
               >)
             : {},
+        updatedAtMs,
       });
     },
     (error) => {
@@ -395,7 +426,11 @@ export async function saveUserProgressToFirestore(
   uid: string,
   stats: ExamStats,
   settings: AppSettings,
-  questions: Question[]
+  questions: Question[],
+  overrideQuestionStates?: Record<
+    string,
+    { status: QuestionStatus; attempts: number; correctCount: number }
+  >
 ): Promise<void> {
   const path = `userProgress/${uid}`;
   const questionStates: Record<
@@ -403,13 +438,25 @@ export async function saveUserProgressToFirestore(
     { status: QuestionStatus; attempts: number; correctCount: number }
   > = {};
 
-  for (const q of questions.slice(0, 900)) {
-    if (q.status !== 'unlearned' || q.attempts > 0 || q.correctCount > 0) {
-      questionStates[q.id] = {
-        status: q.status,
-        attempts: Math.max(0, Math.floor(q.attempts)),
-        correctCount: Math.max(0, Math.floor(q.correctCount)),
-      };
+  if (overrideQuestionStates) {
+    for (const [qId, st] of Object.entries(overrideQuestionStates).slice(0, 900)) {
+      if (st.status !== 'unlearned' || st.attempts > 0 || st.correctCount > 0) {
+        questionStates[qId] = {
+          status: st.status,
+          attempts: Math.max(0, Math.floor(st.attempts)),
+          correctCount: Math.max(0, Math.floor(st.correctCount)),
+        };
+      }
+    }
+  } else {
+    for (const q of questions.slice(0, 900)) {
+      if (q.status !== 'unlearned' || q.attempts > 0 || q.correctCount > 0) {
+        questionStates[q.id] = {
+          status: q.status,
+          attempts: Math.max(0, Math.floor(q.attempts)),
+          correctCount: Math.max(0, Math.floor(q.correctCount)),
+        };
+      }
     }
   }
 
@@ -426,6 +473,19 @@ export async function saveUserProgressToFirestore(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function saveMergedUserProgressToFirestore(
+  uid: string,
+  progress: UserProgressSnapshot
+): Promise<void> {
+  await saveUserProgressToFirestore(
+    uid,
+    progress.stats,
+    progress.settings,
+    [],
+    progress.questionStates
+  );
 }
 
 export async function seedDefaultsToFirestore(
@@ -674,3 +734,162 @@ export async function deleteQuestionInFirestore(qId: string): Promise<void> {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+const VALID_FIRESTORE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
+export async function fetchUserGeneralLibraryFromFirestore(
+  uid: string
+): Promise<GeneralWorkLibraryState> {
+  const foldersPath = `users/${uid}/generalFolders`;
+  const docsPath = `users/${uid}/generalDocs`;
+  try {
+    const [folderSnap, docSnap] = await Promise.all([
+      getDocs(
+        query(collection(db, foldersPath), where('uid', '==', uid), limit(100))
+      ),
+      getDocs(
+        query(collection(db, docsPath), where('uid', '==', uid), limit(200))
+      ),
+    ]);
+
+    const folders: GeneralWorkFolder[] = [];
+    for (const d of folderSnap.docs) {
+      const raw = d.data();
+      const color = GENERAL_FOLDER_COLORS.includes(
+        raw.color as GeneralWorkFolder['color']
+      )
+        ? (raw.color as GeneralWorkFolder['color'])
+        : 'indigo';
+      folders.push({
+        id: String(raw.id || d.id),
+        name: String(raw.name || 'ថតឯកសារ'),
+        color,
+        createdAtMs: Number(raw.createdAtMs) || 0,
+        updatedAtMs: Number(raw.updatedAtMs) || 0,
+      });
+    }
+
+    const documents: GeneralWorkDocument[] = [];
+    for (const d of docSnap.docs) {
+      const raw = d.data();
+      let session: SavedPenSession | null = null;
+      if (typeof raw.payloadJson === 'string' && raw.payloadJson.trim()) {
+        try {
+          session = JSON.parse(raw.payloadJson) as SavedPenSession;
+        } catch {
+          session = null;
+        }
+      }
+      if (!session) continue;
+      documents.push({
+        id: String(raw.id || d.id),
+        folderId: String(raw.folderId || 'folder_default'),
+        title: String(raw.title || 'ឯកសារការងារទូទៅ'),
+        presetId:
+          raw.presetId === 'notes' ||
+          raw.presetId === 'presentation' ||
+          raw.presetId === 'sketch'
+            ? raw.presetId
+            : undefined,
+        session,
+        sectionCount: Math.max(1, Number(raw.sectionCount) || 1),
+        pageCount: Math.max(1, Number(raw.pageCount) || 1),
+        createdAtMs: Number(raw.createdAtMs) || 0,
+        updatedAtMs: Number(raw.updatedAtMs) || 0,
+      });
+    }
+
+    return normalizeGeneralLibrary({ folders, documents });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${foldersPath},${docsPath}`);
+  }
+}
+
+export async function upsertGeneralFolderInFirestore(
+  uid: string,
+  folder: GeneralWorkFolder
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(folder.id)) {
+    return;
+  }
+  const path = `users/${uid}/generalFolders/${folder.id}`;
+  const color: GeneralWorkFolder['color'] = GENERAL_FOLDER_COLORS.includes(folder.color)
+    ? folder.color
+    : 'indigo';
+  try {
+    await setDoc(doc(db, 'users', uid, 'generalFolders', folder.id), {
+      uid,
+      id: folder.id,
+      name: (folder.name || 'ថតឯកសារ').trim().slice(0, 100) || 'ថតឯកសារ',
+      color,
+      createdAtMs: Math.max(0, Math.floor(folder.createdAtMs || Date.now())),
+      updatedAtMs: Math.max(0, Math.floor(folder.updatedAtMs || Date.now())),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteGeneralFolderInFirestore(
+  uid: string,
+  folderId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(folderId)) {
+    return;
+  }
+  const path = `users/${uid}/generalFolders/${folderId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'generalFolders', folderId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertGeneralDocInFirestore(
+  uid: string,
+  docRecord: GeneralWorkDocument
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(docRecord.id)) {
+    return;
+  }
+  const prepared = prepareGeneralDocForCloudSync(docRecord);
+  const safeFolderId = VALID_FIRESTORE_ID_RE.test(prepared.folderId)
+    ? prepared.folderId
+    : 'folder_default';
+  const path = `users/${uid}/generalDocs/${prepared.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'generalDocs', prepared.id), {
+      uid,
+      id: prepared.id,
+      folderId: safeFolderId,
+      title: prepared.title.trim().slice(0, 200) || 'ឯកសារការងារទូទៅ',
+      presetId: prepared.presetId.slice(0, 40),
+      sectionCount: Math.max(1, Math.min(500, prepared.sectionCount)),
+      pageCount: Math.max(1, Math.min(2000, prepared.pageCount)),
+      createdAtMs: prepared.createdAtMs,
+      updatedAtMs: prepared.updatedAtMs,
+      payloadJson: prepared.payloadJson,
+      payloadStrippedMedia: prepared.payloadStrippedMedia,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteGeneralDocInFirestore(
+  uid: string,
+  docId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(docId)) {
+    return;
+  }
+  const path = `users/${uid}/generalDocs/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'generalDocs', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

@@ -225,12 +225,110 @@
         "questionStates",
         "updatedAt"
       ]
+    },
+    "GeneralFolder": {
+      "title": "GeneralFolder",
+      "description": "Private per-user folder organizing general workspace documents.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "color": {
+          "type": "string",
+          "enum": ["indigo", "emerald", "amber", "rose", "sky"]
+        },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "id", "name", "color", "createdAtMs", "updatedAtMs", "updatedAt"]
+    },
+    "GeneralDoc": {
+      "title": "GeneralDoc",
+      "description": "Private per-user general workspace document synced across devices (payloadJson capped below 1 MB).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "folderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "presetId": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "sectionCount": { "type": "integer" },
+        "pageCount": { "type": "integer" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "payloadJson": {
+          "type": "string",
+          "maxLength": 900000
+        },
+        "payloadStrippedMedia": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "folderId",
+        "title",
+        "presetId",
+        "sectionCount",
+        "pageCount",
+        "createdAtMs",
+        "updatedAtMs",
+        "payloadJson",
+        "payloadStrippedMedia",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "User profiles containing email, RBAC role, and Question Bank / AI access request status."
+    },
+    "/users/{userId}/generalFolders/{folderId}": {
+      "schema": { "$ref": "#/entities/GeneralFolder" },
+      "description": "Private per-user folders for general workspace notes, slides, and sketches."
+    },
+    "/users/{userId}/generalDocs/{docId}": {
+      "schema": { "$ref": "#/entities/GeneralDoc" },
+      "description": "Private per-user general workspace documents synced automatically when online."
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },

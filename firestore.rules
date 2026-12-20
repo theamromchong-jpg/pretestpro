@@ -154,6 +154,57 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidGeneralFolder(data, userId, folderId) {
+      return data.keys().hasAll([
+          'uid', 'id', 'name', 'color', 'createdAtMs', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'id', 'name', 'color', 'createdAtMs', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidId(data.id) &&
+        data.id == folderId &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (
+          data.color == 'indigo' ||
+          data.color == 'emerald' ||
+          data.color == 'amber' ||
+          data.color == 'rose' ||
+          data.color == 'sky'
+        ) &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGeneralDoc(data, userId, docId) {
+      return data.keys().hasAll([
+          'uid', 'id', 'folderId', 'title', 'presetId',
+          'sectionCount', 'pageCount', 'createdAtMs', 'updatedAtMs',
+          'payloadJson', 'payloadStrippedMedia', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'id', 'folderId', 'title', 'presetId',
+          'sectionCount', 'pageCount', 'createdAtMs', 'updatedAtMs',
+          'payloadJson', 'payloadStrippedMedia', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidId(data.id) &&
+        data.id == docId &&
+        isValidId(data.folderId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+        data.presetId is string && data.presetId.size() <= 40 &&
+        data.sectionCount is int && data.sectionCount >= 1 && data.sectionCount <= 500 &&
+        data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 2000 &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.payloadJson is string && data.payloadJson.size() <= 900000 &&
+        data.payloadStrippedMedia is bool &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Connection test doc
@@ -210,6 +261,67 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['accessStatus', 'requestReason', 'requestedAt', 'updatedAt'])
           )
         );
+
+      // Owner-Only General Workspace Folders
+      match /generalFolders/{folderId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(folderId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId) &&
+          isValidGeneralFolder(incoming(), userId, folderId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId) &&
+          isValidGeneralFolder(incoming(), userId, folderId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'color', 'createdAtMs', 'updatedAtMs', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(folderId) &&
+          isOwner(userId);
+      }
+
+      // Owner-Only General Workspace Documents
+      match /generalDocs/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidGeneralDoc(incoming(), userId, docId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId) &&
+          isValidGeneralDoc(incoming(), userId, docId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'folderId', 'title', 'presetId', 'sectionCount', 'pageCount',
+            'createdAtMs', 'updatedAtMs', 'payloadJson', 'payloadStrippedMedia', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isOwner(userId);
+      }
     }
 
     // Shared Exam Categories

@@ -8,9 +8,18 @@ import type {
   Question,
   SavedPenSession,
 } from '../types/exam';
+import { saveGeneralLibraryToIdb } from './offlineStore';
 
 export const GENERAL_LIBRARY_STORAGE_KEY = 'smart_exam_pro_general_library_v1';
 export const DEFAULT_GENERAL_FOLDER_ID = 'folder_default';
+export const GENERAL_LIBRARY_CHANGED_EVENT = 'smart-exam-general-library-changed';
+export const GENERAL_LIBRARY_SYNCED_EVENT = 'smart-exam-general-library-synced';
+
+let cachedGeneralLibrary: GeneralWorkLibraryState | null = null;
+
+export function hydrateGeneralLibraryCache(state: GeneralWorkLibraryState): void {
+  cachedGeneralLibrary = normalizeGeneralLibrary(state);
+}
 
 export const GENERAL_FOLDER_COLORS: GeneralWorkFolder['color'][] = [
   'indigo',
@@ -239,30 +248,54 @@ export function normalizeGeneralLibrary(
 }
 
 export function loadGeneralLibrary(): GeneralWorkLibraryState {
+  if (cachedGeneralLibrary) return cachedGeneralLibrary;
   if (typeof window === 'undefined') return createEmptyGeneralLibrary();
   try {
     const raw = window.localStorage.getItem(GENERAL_LIBRARY_STORAGE_KEY);
     if (!raw) return createEmptyGeneralLibrary();
-    return normalizeGeneralLibrary(JSON.parse(raw));
+    const normalized = normalizeGeneralLibrary(JSON.parse(raw));
+    cachedGeneralLibrary = normalized;
+    return normalized;
   } catch {
     return createEmptyGeneralLibrary();
   }
 }
 
-export function persistGeneralLibrary(state: GeneralWorkLibraryState): {
+export function persistGeneralLibrary(
+  state: GeneralWorkLibraryState,
+  options?: { silent?: boolean }
+): {
   ok: boolean;
   quotaExceeded?: boolean;
+  localStorageQuotaExceeded?: boolean;
 } {
+  cachedGeneralLibrary = state;
   if (typeof window === 'undefined') return { ok: true };
+
+  // Always persist the full lossless library in IndexedDB (even when localStorage is full)
+  void saveGeneralLibraryToIdb(state);
+
+  let localStorageQuotaExceeded = false;
   try {
     window.localStorage.setItem(GENERAL_LIBRARY_STORAGE_KEY, JSON.stringify(state));
-    return { ok: true };
   } catch (err) {
-    const isQuota =
+    localStorageQuotaExceeded =
       err instanceof DOMException &&
       (err.name === 'QuotaExceededError' || err.code === 22);
-    return { ok: false, quotaExceeded: isQuota };
   }
+
+  if (!options?.silent) {
+    window.dispatchEvent(
+      new CustomEvent<GeneralWorkLibraryState>(GENERAL_LIBRARY_CHANGED_EVENT, {
+        detail: state,
+      })
+    );
+  }
+
+  return {
+    ok: true,
+    localStorageQuotaExceeded,
+  };
 }
 
 export function createGeneralFolder(
