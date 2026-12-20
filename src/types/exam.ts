@@ -106,6 +106,7 @@ export interface PaperTextBoxElement {
   underline: boolean;
   align: 'left' | 'center' | 'right';
   boxed: boolean;
+  groupId?: string;
 }
 
 export interface PaperTableElement {
@@ -121,6 +122,7 @@ export interface PaperTableElement {
   fontSize: number;
   color: string;
   headerRow: boolean;
+  groupId?: string;
 }
 
 export interface ImageCropRect {
@@ -149,6 +151,7 @@ export interface PaperImageElement {
   borderWidth?: number;
   borderColor?: string;
   borderStyle?: ImageBorderStyle;
+  groupId?: string;
 }
 
 export type PaperElement =

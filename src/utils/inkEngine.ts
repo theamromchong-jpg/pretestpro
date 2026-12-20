@@ -116,6 +116,7 @@ export type VectorInkOp =
       baseWidth: number;
       segments: FreehandInkSegment[];
       clips?: RulerClipPolygonSnapshot[];
+      groupId?: string;
     }
   | {
       kind: 'highlighter';
@@ -124,6 +125,7 @@ export type VectorInkOp =
       width: number;
       segments: Point2D[][];
       clips?: RulerClipPolygonSnapshot[];
+      groupId?: string;
     }
   | {
       kind: 'shape';
@@ -133,6 +135,7 @@ export type VectorInkOp =
       from: Point2D;
       to: Point2D;
       clips?: RulerClipPolygonSnapshot[];
+      groupId?: string;
     }
   | {
       kind: 'smart-shape';
@@ -143,6 +146,7 @@ export type VectorInkOp =
       points: Point2D[];
       bounds: SmartShapeBounds;
       clips?: RulerClipPolygonSnapshot[];
+      groupId?: string;
     };
 
 export function drawSmartShapeGeometryOnCtx(

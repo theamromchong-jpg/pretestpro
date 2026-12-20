@@ -14,8 +14,12 @@ import {
   Briefcase,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
+  ChevronsDown,
+  ChevronsUp,
   ClipboardPaste,
   Clock,
   Compass,
@@ -35,6 +39,7 @@ import {
   FolderOpen,
   FolderPlus,
   Gauge,
+  Group,
   Highlighter,
   ImagePlus,
   IndentDecrease,
@@ -76,6 +81,7 @@ import {
   Type,
   Underline,
   Undo2,
+  Ungroup,
   Unlock,
   Upload,
   ZoomIn,
@@ -146,7 +152,6 @@ import {
   computePointerMinMoveDistSq,
   computeQuadraticMidpoint,
   computeSafeBackingScale,
-  computeStrokeWidth,
   drawArrowGeometryOnCtx,
   drawParabolaGeometryOnCtx,
   drawSmartShapeGeometryOnCtx,
@@ -196,16 +201,32 @@ import { ImageEditorModal } from './ImageEditorModal';
 import { PaperBackgroundPicker } from './PaperBackgroundPicker';
 import { QuickDocSwitcherModal } from './QuickDocSwitcherModal';
 import { SmartShapeAssistBar } from './SmartShapeAssistBar';
+import { ToolSizeControl } from './ToolSizeControl';
+import { LayersPanel } from './LayersPanel';
 import {
+  DEFAULT_TOOL_SIZES,
+  computeActualToolStrokeWidth,
   computeCombinedSelectionBounds,
   duplicateSelectedVectorInkOps,
+  expandSelectionWithGroups,
+  groupSelectedItems,
+  hasGroupedItemInSelection,
   isPointInsideBounds,
+  isPointOnResizeHandle,
   removeSelectedVectorInkOps,
+  reorderPaperElements,
+  reorderVectorInkOps,
+  resolveToolSizeKey,
+  scalePaperElement,
+  scaleVectorInkOp,
   selectElementIdsInLasso,
   selectVectorOpIndicesInLasso,
   translatePaperElement,
   translateVectorInkOp,
+  ungroupSelectedItems,
+  type LayerOrderAction,
   type SelectionBounds,
+  type ToolSizesMap,
 } from '../utils/lassoSelect';
 import {
   DEFAULT_PAPER_BACKGROUND,
@@ -525,7 +546,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   >('draw');
   const [penColor, setPenColor] = useState<string>('#0f172a');
   const [highlighterColor, setHighlighterColor] = useState<string>('#fde047');
-  const [penWidth, setPenWidth] = useState<number>(4);
+  const [toolSizes, setToolSizes] = useState<ToolSizesMap>(DEFAULT_TOOL_SIZES);
+  const activeSizeKey = resolveToolSizeKey(tool);
+  const penWidth = toolSizes[activeSizeKey];
+  const handleChangeActiveToolSize = useCallback(
+    (nextSize: number) => {
+      const key = resolveToolSizeKey(tool);
+      setToolSizes((prev) => ({ ...prev, [key]: nextSize }));
+    },
+    [tool]
+  );
+  const [showLayersPanel, setShowLayersPanel] = useState<boolean>(false);
+  const [, setLayerTick] = useState<number>(0);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
   const [paperBackground, setPaperBackground] = useState<PaperBackgroundConfig>(
     DEFAULT_PAPER_BACKGROUND
@@ -668,10 +700,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     bounds: SmartShapeBounds;
   } | null>(null);
 
-  // Freehand lasso selection & group drag-to-move refs
+  // Freehand lasso selection & group drag-to-move / resize refs
   const lassoPtsRef = useRef<Point2D[]>([]);
   const lassoDragRef = useRef<{
     active: boolean;
+    mode: 'move' | 'resize';
+    anchor: Point2D;
     startPt: Point2D;
     origOps: VectorInkOp[];
     origElements: PaperElement[];
@@ -3176,12 +3210,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         .map((el) => {
           const newId = `${el.type}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
           nextElementIds.push(newId);
-          return {
+          const cloned: PaperElement = {
             ...JSON.parse(JSON.stringify(el)),
             id: newId,
             x: el.x + offset.x,
             y: el.y + offset.y,
-          } as PaperElement;
+          };
+          delete cloned.groupId;
+          return cloned;
         });
       nextEls = [...currentEls, ...clonedEls];
       setPageElements((prev) => ({ ...prev, [sheetKey]: nextEls }));
@@ -3236,6 +3272,275 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     clearLassoSelection();
     onNotify('បានលុបធាតុដែលបានជ្រើស', 'info');
   }, [lassoSelection, restorePageSnapshot, saveCurrentPageSnapshot, clearLassoSelection, onNotify]);
+
+  const handleGroupLassoSelection = useCallback(() => {
+    if (!lassoSelection) return;
+    const { questionId, pageIndex, opIndices, elementIds } = lassoSelection;
+    if (opIndices.length + elementIds.length < 2) {
+      onNotify('សូមជ្រើសរើសយ៉ាងតិច ២ ធាតុដើម្បីចាប់ក្រុម', 'info');
+      return;
+    }
+    const sheetKey = makePageElementsKey(questionId, pageIndex);
+    const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const ops = pageInkOpsRef.current[questionId]?.[pageIndex] || [];
+    const els = pageElements[sheetKey] || [];
+    const { nextOps, nextElements } = groupSelectedItems(ops, opIndices, els, elementIds, groupId);
+    if (opIndices.length > 0) {
+      if (!pageInkOpsRef.current[questionId]) pageInkOpsRef.current[questionId] = {};
+      pageInkOpsRef.current[questionId][pageIndex] = nextOps;
+    }
+    if (elementIds.length > 0) {
+      setPageElements((prev) => ({ ...prev, [sheetKey]: nextElements }));
+    }
+    setLayerTick((t) => t + 1);
+    onNotify('បានចាប់ក្រុមធាតុដែលបានជ្រើស!', 'success');
+  }, [lassoSelection, pageElements, onNotify]);
+
+  const handleUngroupLassoSelection = useCallback(() => {
+    if (!lassoSelection) return;
+    const { questionId, pageIndex, opIndices, elementIds } = lassoSelection;
+    const sheetKey = makePageElementsKey(questionId, pageIndex);
+    const ops = pageInkOpsRef.current[questionId]?.[pageIndex] || [];
+    const els = pageElements[sheetKey] || [];
+    const { nextOps, nextElements } = ungroupSelectedItems(ops, opIndices, els, elementIds);
+    if (opIndices.length > 0) {
+      if (!pageInkOpsRef.current[questionId]) pageInkOpsRef.current[questionId] = {};
+      pageInkOpsRef.current[questionId][pageIndex] = nextOps;
+    }
+    if (elementIds.length > 0) {
+      setPageElements((prev) => ({ ...prev, [sheetKey]: nextElements }));
+    }
+    setLayerTick((t) => t + 1);
+    onNotify('បានបំបែកក្រុមរួចរាល់', 'info');
+  }, [lassoSelection, pageElements, onNotify]);
+
+  const handleReorderLassoSelection = useCallback(
+    (action: LayerOrderAction) => {
+      if (!lassoSelection) return;
+      const { questionId, pageIndex, opIndices, elementIds } = lassoSelection;
+      const sheetKey = makePageElementsKey(questionId, pageIndex);
+      let nextOpIndices = opIndices;
+      let nextOps = pageInkOpsRef.current[questionId]?.[pageIndex] || [];
+      if (opIndices.length > 0 && nextOps.length > 1) {
+        undoStackRef.current.push({ kind: 'restore-sheet', ops: cloneVectorInkOps(nextOps) });
+        if (undoStackRef.current.length > MAX_UNDO_STEPS) undoStackRef.current.shift();
+        const reordered = reorderVectorInkOps(nextOps, opIndices, action);
+        nextOps = reordered.nextOps;
+        nextOpIndices = reordered.nextIndices;
+        if (!pageInkOpsRef.current[questionId]) pageInkOpsRef.current[questionId] = {};
+        pageInkOpsRef.current[questionId][pageIndex] = nextOps;
+        restorePageSnapshot(questionId, pageIndex);
+        saveCurrentPageSnapshot(questionId, pageIndex);
+      }
+      const els = pageElements[sheetKey] || [];
+      let nextEls = els;
+      if (elementIds.length > 0 && els.length > 1) {
+        nextEls = reorderPaperElements(els, elementIds, action);
+        setPageElements((prev) => ({ ...prev, [sheetKey]: nextEls }));
+      }
+      const nextBounds = computeCombinedSelectionBounds(nextOps, nextOpIndices, nextEls, elementIds, 8);
+      if (nextBounds) {
+        setLassoSelection({
+          questionId,
+          pageIndex,
+          opIndices: nextOpIndices,
+          elementIds,
+          bounds: nextBounds,
+        });
+      }
+    },
+    [lassoSelection, pageElements, restorePageSnapshot, saveCurrentPageSnapshot]
+  );
+
+  const handleGroupSelectedElements = useCallback(() => {
+    const activeQ = sessionQuestions?.[currentIndex];
+    if (!activeQ || selectedElementIds.length < 2) {
+      onNotify('សូមជ្រើសរើសយ៉ាងតិច ២ ធាតុដើម្បីចាប់ក្រុម', 'info');
+      return;
+    }
+    const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+    const groupId = `grp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    setPageElements((prev) => {
+      const els = prev[sheetKey] || [];
+      const { nextElements } = groupSelectedItems([], [], els, selectedElementIds, groupId);
+      return { ...prev, [sheetKey]: nextElements };
+    });
+    onNotify('បានចាប់ក្រុមធាតុរួចរាល់!', 'success');
+  }, [sessionQuestions, currentIndex, activePageIndex, selectedElementIds, onNotify]);
+
+  const handleUngroupSelectedElements = useCallback(() => {
+    const activeQ = sessionQuestions?.[currentIndex];
+    if (!activeQ || selectedElementIds.length === 0) return;
+    const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+    setPageElements((prev) => {
+      const els = prev[sheetKey] || [];
+      const { nextElements } = ungroupSelectedItems([], [], els, selectedElementIds);
+      return { ...prev, [sheetKey]: nextElements };
+    });
+    onNotify('បានបំបែកក្រុមរួចរាល់', 'info');
+  }, [sessionQuestions, currentIndex, activePageIndex, selectedElementIds, onNotify]);
+
+  const handleReorderSelectedElements = useCallback(
+    (action: LayerOrderAction) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ || selectedElementIds.length === 0) return;
+      const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+      setPageElements((prev) => {
+        const els = prev[sheetKey] || [];
+        return { ...prev, [sheetKey]: reorderPaperElements(els, selectedElementIds, action) };
+      });
+    },
+    [sessionQuestions, currentIndex, activePageIndex, selectedElementIds]
+  );
+
+  const handleLayerSelectOp = useCallback(
+    (opIndex: number) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+      const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex] || [];
+      const els = pageElements[sheetKey] || [];
+      const expanded = expandSelectionWithGroups(ops, [opIndex], els, []);
+      const bounds = computeCombinedSelectionBounds(
+        ops,
+        expanded.opIndices,
+        els,
+        expanded.elementIds,
+        8
+      );
+      if (bounds) {
+        setTool('lasso');
+        setLassoSelection({
+          questionId: activeQ.id,
+          pageIndex: activePageIndex,
+          opIndices: expanded.opIndices,
+          elementIds: expanded.elementIds,
+          bounds,
+        });
+        setSelectedElementIds(expanded.elementIds);
+      }
+    },
+    [sessionQuestions, currentIndex, activePageIndex, pageElements]
+  );
+
+  const handleLayerSelectElement = useCallback(
+    (elementId: string) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+      const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex] || [];
+      const els = pageElements[sheetKey] || [];
+      const expanded = expandSelectionWithGroups(ops, [], els, [elementId]);
+      if (expanded.opIndices.length > 0) {
+        const bounds = computeCombinedSelectionBounds(
+          ops,
+          expanded.opIndices,
+          els,
+          expanded.elementIds,
+          8
+        );
+        if (bounds) {
+          setTool('lasso');
+          setLassoSelection({
+            questionId: activeQ.id,
+            pageIndex: activePageIndex,
+            opIndices: expanded.opIndices,
+            elementIds: expanded.elementIds,
+            bounds,
+          });
+        }
+      } else {
+        setSelectedElementIds(expanded.elementIds);
+      }
+    },
+    [sessionQuestions, currentIndex, activePageIndex, pageElements]
+  );
+
+  const handleLayerReorderOp = useCallback(
+    (opIndex: number, action: LayerOrderAction) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex] || [];
+      if (ops.length <= 1) return;
+      undoStackRef.current.push({ kind: 'restore-sheet', ops: cloneVectorInkOps(ops) });
+      if (undoStackRef.current.length > MAX_UNDO_STEPS) undoStackRef.current.shift();
+      const reordered = reorderVectorInkOps(ops, [opIndex], action);
+      if (!pageInkOpsRef.current[activeQ.id]) pageInkOpsRef.current[activeQ.id] = {};
+      pageInkOpsRef.current[activeQ.id][activePageIndex] = reordered.nextOps;
+      restorePageSnapshot(activeQ.id, activePageIndex);
+      saveCurrentPageSnapshot(activeQ.id, activePageIndex);
+      setLayerTick((t) => t + 1);
+      if (
+        lassoSelection &&
+        lassoSelection.questionId === activeQ.id &&
+        lassoSelection.pageIndex === activePageIndex
+      ) {
+        const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+        const els = pageElements[sheetKey] || [];
+        const nextBounds = computeCombinedSelectionBounds(
+          reordered.nextOps,
+          reordered.nextIndices,
+          els,
+          [],
+          8
+        );
+        if (nextBounds) {
+          setLassoSelection({
+            questionId: activeQ.id,
+            pageIndex: activePageIndex,
+            opIndices: reordered.nextIndices,
+            elementIds: [],
+            bounds: nextBounds,
+          });
+        }
+      }
+    },
+    [sessionQuestions, currentIndex, activePageIndex, restorePageSnapshot, saveCurrentPageSnapshot, lassoSelection, pageElements]
+  );
+
+  const handleLayerReorderElement = useCallback(
+    (elementId: string, action: LayerOrderAction) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+      setPageElements((prev) => ({
+        ...prev,
+        [sheetKey]: reorderPaperElements(prev[sheetKey] || [], [elementId], action),
+      }));
+    },
+    [sessionQuestions, currentIndex, activePageIndex]
+  );
+
+  const handleLayerDeleteOp = useCallback(
+    (opIndex: number) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex] || [];
+      undoStackRef.current.push({ kind: 'restore-sheet', ops: cloneVectorInkOps(ops) });
+      if (undoStackRef.current.length > MAX_UNDO_STEPS) undoStackRef.current.shift();
+      pageInkOpsRef.current[activeQ.id][activePageIndex] = removeSelectedVectorInkOps(ops, [opIndex]);
+      restorePageSnapshot(activeQ.id, activePageIndex);
+      saveCurrentPageSnapshot(activeQ.id, activePageIndex);
+      setLayerTick((t) => t + 1);
+      if (lassoSelection) clearLassoSelection();
+    },
+    [sessionQuestions, currentIndex, activePageIndex, restorePageSnapshot, saveCurrentPageSnapshot, lassoSelection, clearLassoSelection]
+  );
+
+  const handleLayerDeleteElement = useCallback(
+    (elementId: string) => {
+      const activeQ = sessionQuestions?.[currentIndex];
+      if (!activeQ) return;
+      const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+      setPageElements((prev) => ({
+        ...prev,
+        [sheetKey]: (prev[sheetKey] || []).filter((el) => el.id !== elementId),
+      }));
+      setSelectedElementIds((prev) => prev.filter((id) => id !== elementId));
+      if (lassoSelection) clearLassoSelection();
+    },
+    [sessionQuestions, currentIndex, activePageIndex, lassoSelection, clearLassoSelection]
+  );
 
   const activeSheetKey = sessionQuestions?.[currentIndex]
     ? makePageElementsKey(sessionQuestions[currentIndex].id, activePageIndex)
@@ -4133,7 +4438,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         const ctx = ctxRef.current || getFast2DContext(canvas);
         if (!ctx) return;
 
-        const uniformW = computeStrokeWidth(strokeTool, baseWidth, 'mouse', 0.5);
+        const uniformW = computeActualToolStrokeWidth(strokeTool, baseWidth, 'mouse', 0.5);
         const closedRes = recognizeSmartShapeFromPoints(pts);
         if (closedRes) {
           smartSnapModeRef.current = 'closed';
@@ -4222,17 +4527,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
 
       setSmartShapeAssist(null);
-      if (
+      const onResizeHandle =
         lassoSelection &&
         lassoSelection.questionId === activeQ.id &&
         lassoSelection.pageIndex === cur.activePageIndex &&
-        isPointInsideBounds(pos, lassoSelection.bounds, 12)
-      ) {
-        // Begin dragging selected ink + shapes + elements
+        isPointOnResizeHandle(pos, lassoSelection.bounds, 18);
+      const insideSelection =
+        lassoSelection &&
+        lassoSelection.questionId === activeQ.id &&
+        lassoSelection.pageIndex === cur.activePageIndex &&
+        isPointInsideBounds(pos, lassoSelection.bounds, 12);
+
+      if (lassoSelection && (onResizeHandle || insideSelection)) {
+        // Begin dragging or resizing selected ink + shapes + elements
         const ops = pageInkOpsRef.current[activeQ.id]?.[cur.activePageIndex] || [];
         const els = cur.pageElements[sheetKey] || [];
         lassoDragRef.current = {
           active: true,
+          mode: onResizeHandle ? 'resize' : 'move',
+          anchor: { x: lassoSelection.bounds.minX, y: lassoSelection.bounds.minY },
           startPt: pos,
           origOps: cloneVectorInkOps(ops),
           origElements: clonePageElementsList(els),
@@ -4343,7 +4656,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       tool !== 'eraser' ? captureOpenRulerClipSnapshots(overlays, 1.5) : undefined;
 
     if (tool === 'highlighter') {
-      const initW = computeStrokeWidth('highlighter', penWidth, params.pointerType, rawPos.pressure);
+      const initW = computeActualToolStrokeWidth('highlighter', penWidth, params.pointerType, rawPos.pressure);
       activeStrokeWidthRef.current = initW;
       highlighterPtsRef.current = blockedStart ? [] : [[pos]];
       activeStrokeOpRef.current = {
@@ -4367,7 +4680,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     ctx.setLineDash([]);
 
     if (tool === 'pen' || tool === 'pencil' || tool === 'eraser') {
-      const initW = computeStrokeWidth(tool, penWidth, params.pointerType, rawPos.pressure);
+      const initW = computeActualToolStrokeWidth(tool, penWidth, params.pointerType, rawPos.pressure);
       activeStrokeWidthRef.current = initW;
       ctx.lineWidth = initW;
 
@@ -4466,6 +4779,55 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const pos = { x: rawPos.x, y: rawPos.y };
       const drag = lassoDragRef.current;
       if (drag && drag.active) {
+        if (drag.mode === 'resize') {
+          const origW = Math.max(8, drag.origBounds.maxX - drag.origBounds.minX);
+          const origH = Math.max(8, drag.origBounds.maxY - drag.origBounds.minY);
+          const sx = Math.max(0.15, (pos.x - drag.anchor.x) / origW);
+          const sy = Math.max(0.15, (pos.y - drag.anchor.y) / origH);
+          if (Math.abs(sx - 1) >= 0.01 || Math.abs(sy - 1) >= 0.01) {
+            drag.moved = true;
+          }
+          let nextOps = drag.origOps;
+          if (drag.opIndices.length > 0) {
+            const opIdxSet = new Set(drag.opIndices);
+            if (!pageInkOpsRef.current[drag.questionId]) {
+              pageInkOpsRef.current[drag.questionId] = {};
+            }
+            nextOps = drag.origOps.map((op, idx) =>
+              opIdxSet.has(idx) ? scaleVectorInkOp(op, drag.anchor, sx, sy) : op
+            );
+            pageInkOpsRef.current[drag.questionId][drag.pageIndex] = nextOps;
+            restorePageSnapshot(drag.questionId, drag.pageIndex);
+          }
+          let nextEls = drag.origElements;
+          if (drag.elementIds.length > 0) {
+            const idSet = new Set(drag.elementIds);
+            nextEls = drag.origElements.map((el) =>
+              idSet.has(el.id) ? scalePaperElement(el, drag.anchor, sx, sy) : el
+            );
+            setPageElements((prev) => ({ ...prev, [drag.sheetKey]: nextEls }));
+          }
+          const nextBounds = computeCombinedSelectionBounds(
+            nextOps,
+            drag.opIndices,
+            nextEls,
+            drag.elementIds,
+            8
+          ) || {
+            minX: drag.anchor.x,
+            minY: drag.anchor.y,
+            maxX: drag.anchor.x + origW * sx,
+            maxY: drag.anchor.y + origH * sy,
+          };
+          setLassoSelection({
+            questionId: drag.questionId,
+            pageIndex: drag.pageIndex,
+            opIndices: drag.opIndices,
+            elementIds: drag.elementIds,
+            bounds: nextBounds,
+          });
+          return;
+        }
         const dx = pos.x - drag.startPt.x;
         const dy = pos.y - drag.startPt.y;
         if (Math.abs(dx) >= 0.5 || Math.abs(dy) >= 0.5) {
@@ -4602,7 +4964,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           width: Math.max(1, Math.abs(endPt.x - startPtRef.current.x)),
           height: Math.max(1, Math.abs(endPt.y - startPtRef.current.y)),
         };
-        const uniformW = computeStrokeWidth(tool, penWidth, 'mouse', 0.5);
+        const uniformW = computeActualToolStrokeWidth(tool, penWidth, 'mouse', 0.5);
         smartSnapPayloadRef.current = {
           shapeType: 'line',
           points: [{ ...startPtRef.current }, endPt],
@@ -4697,7 +5059,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             overlays,
             3.5
           );
-          const segW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+          const segW = computeActualToolStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
           if (!crossesSolid) {
             ctx.lineWidth = segW;
             ctx.beginPath();
@@ -4767,7 +5129,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           }
           if (penClippedRef.current) {
             penClippedRef.current = false;
-            const resumeW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+            const resumeW = computeActualToolStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
             const op = activeStrokeOpRef.current;
             if (op && op.kind === 'freehand') {
               const seg: FreehandInkSegment = {
@@ -4785,7 +5147,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         }
 
         hasMovedRef.current = true;
-        const nextW = computeStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
+        const nextW = computeActualToolStrokeWidth(tool, penWidth, ev.pointerType, rawPt.pressure);
         const mid = computeQuadraticMidpoint(lastPtRef.current, rawPt);
 
         if (!batchOpen) {
@@ -4953,19 +5315,26 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const ops = pageInkOpsRef.current[activeQ.id]?.[cur.activePageIndex] || [];
       const els = cur.pageElements[sheetKey] || [];
 
-      const opIndices = selectVectorOpIndicesInLasso(ops, poly);
-      const elementIds = selectElementIdsInLasso(els, poly);
-      const bounds = computeCombinedSelectionBounds(ops, opIndices, els, elementIds, 8);
+      const rawOpIndices = selectVectorOpIndicesInLasso(ops, poly);
+      const rawElementIds = selectElementIdsInLasso(els, poly);
+      const expanded = expandSelectionWithGroups(ops, rawOpIndices, els, rawElementIds);
+      const bounds = computeCombinedSelectionBounds(
+        ops,
+        expanded.opIndices,
+        els,
+        expanded.elementIds,
+        8
+      );
 
-      if (bounds && (opIndices.length > 0 || elementIds.length > 0)) {
+      if (bounds && (expanded.opIndices.length > 0 || expanded.elementIds.length > 0)) {
         setLassoSelection({
           questionId: activeQ.id,
           pageIndex: cur.activePageIndex,
-          opIndices,
-          elementIds,
+          opIndices: expanded.opIndices,
+          elementIds: expanded.elementIds,
           bounds,
         });
-        setSelectedElementIds(elementIds);
+        setSelectedElementIds(expanded.elementIds);
       } else {
         setLassoSelection(null);
         setSelectedElementIds([]);
@@ -5000,8 +5369,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         highlighterPtsRef.current = [];
       } else if (tool === 'pen' || tool === 'pencil' || tool === 'eraser') {
         const freehandOriginal = activeStrokeOpRef.current;
-        const uniformW = computeStrokeWidth(
-          tool === 'pencil' ? 'pencil' : 'pen',
+        const uniformW = computeActualToolStrokeWidth(
+          tool,
           penWidth,
           'mouse',
           0.5
@@ -6761,17 +7130,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   }`}
                 />
               ))}
-              <select
-                aria-label="កម្រាស់ប៊ិក"
-                value={penWidth}
-                onChange={(e) => setPenWidth(parseInt(e.target.value, 10))}
-                className="ml-1 px-1.5 py-0.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold outline-none"
-              >
-                <option value={2}>2px</option>
-                <option value={4}>4px</option>
-                <option value={8}>8px</option>
-                <option value={16}>16px</option>
-              </select>
+              <div className="ml-1">
+                <ToolSizeControl
+                  sizeKey={activeSizeKey}
+                  value={penWidth}
+                  onChange={handleChangeActiveToolSize}
+                  compact
+                  testId="compact-tool-size"
+                />
+              </div>
             </div>
 
             <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-900/60 p-0.5 rounded-xl">
@@ -7115,6 +7482,23 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
             <button
               type="button"
+              data-testid="layers-panel-toggle-btn"
+              onClick={() => setShowLayersPanel((prev) => !prev)}
+              aria-pressed={showLayersPanel}
+              title="ស្រទាប់លើ ក្រោម តាមលំដាប់"
+              aria-label="ស្រទាប់លើ ក្រោម"
+              className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition whitespace-nowrap ${
+                showLayersPanel
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">ស្រទាប់</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleUndo}
               title="ត្រឡប់ក្រោយ (Undo)"
               aria-label="ត្រឡប់ក្រោយ"
@@ -7322,17 +7706,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 </div>
               )}
 
-              <select
-                aria-label="កម្រាស់ប៊ិក"
+              <ToolSizeControl
+                sizeKey={activeSizeKey}
                 value={penWidth}
-                onChange={(e) => setPenWidth(parseInt(e.target.value, 10))}
-                className="px-2 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold outline-none"
-              >
-                <option value={2}>ស្តើង (2px)</option>
-                <option value={4}>មធ្យម (4px)</option>
-                <option value={8}>ក្រាស់ (8px)</option>
-                <option value={16}>ធំ (16px)</option>
-              </select>
+                onChange={handleChangeActiveToolSize}
+                testId="main-tool-size"
+              />
             </div>
           </div>
 
@@ -8045,6 +8424,32 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 បានជ្រើស {selectedElementIds.length} ធាតុ (រួមគ្នា)
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="ribbon-group-btn"
+                  onClick={handleGroupSelectedElements}
+                  className="px-2.5 py-1 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold flex items-center gap-1 whitespace-nowrap"
+                >
+                  <Group className="w-3.5 h-3.5" />
+                  <span>ចាប់ក្រុម</span>
+                </button>
+                {hasGroupedItemInSelection([], [], currentSheetElements, selectedElementIds) && (
+                  <button
+                    type="button"
+                    data-testid="ribbon-ungroup-btn"
+                    onClick={handleUngroupSelectedElements}
+                    className="px-2.5 py-1 rounded-lg bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-200 font-bold flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Ungroup className="w-3.5 h-3.5" />
+                    <span>បំបែកក្រុម</span>
+                  </button>
+                )}
+                <div className="flex items-center gap-0.5 bg-white dark:bg-slate-700 p-0.5 rounded-lg border border-slate-200 dark:border-slate-600">
+                  <button type="button" title="នាំមកលើគេ" onClick={() => handleReorderSelectedElements('front')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsUp className="w-3.5 h-3.5" /></button>
+                  <button type="button" title="ឡើង ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('forward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronUp className="w-3.5 h-3.5" /></button>
+                  <button type="button" title="ចុះ ១ ស្រទាប់" onClick={() => handleReorderSelectedElements('backward')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronDown className="w-3.5 h-3.5" /></button>
+                  <button type="button" title="ទម្លាក់ក្រោមគេ" onClick={() => handleReorderSelectedElements('back')} className="p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-600"><ChevronsDown className="w-3.5 h-3.5" /></button>
+                </div>
                 <button
                   type="button"
                   onClick={handleCopySelectedElements}
@@ -8985,18 +9390,31 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     />
                   )}
                   {lassoSelection && (
-                    <rect
-                      data-testid="lasso-selection-box"
-                      x={lassoSelection.bounds.minX}
-                      y={lassoSelection.bounds.minY}
-                      width={Math.max(4, lassoSelection.bounds.maxX - lassoSelection.bounds.minX)}
-                      height={Math.max(4, lassoSelection.bounds.maxY - lassoSelection.bounds.minY)}
-                      rx="8"
-                      fill="rgba(124, 58, 237, 0.08)"
-                      stroke="#7c3aed"
-                      strokeWidth="2"
-                      strokeDasharray="6 4"
-                    />
+                    <>
+                      <rect
+                        data-testid="lasso-selection-box"
+                        x={lassoSelection.bounds.minX}
+                        y={lassoSelection.bounds.minY}
+                        width={Math.max(4, lassoSelection.bounds.maxX - lassoSelection.bounds.minX)}
+                        height={Math.max(4, lassoSelection.bounds.maxY - lassoSelection.bounds.minY)}
+                        rx="8"
+                        fill="rgba(124, 58, 237, 0.08)"
+                        stroke="#7c3aed"
+                        strokeWidth="2"
+                        strokeDasharray="6 4"
+                      />
+                      <rect
+                        data-testid="lasso-resize-handle"
+                        x={lassoSelection.bounds.maxX - 7}
+                        y={lassoSelection.bounds.maxY - 7}
+                        width="14"
+                        height="14"
+                        rx="4"
+                        fill="#7c3aed"
+                        stroke="#ffffff"
+                        strokeWidth="2"
+                      />
+                    </>
                   )}
                 </svg>
               )}
@@ -9079,46 +9497,150 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           );
         })()}
 
-        {lassoSelection && (
-          <div className="pointer-events-none absolute inset-x-0 top-3 z-40 flex justify-center px-2">
-            <div
-              data-testid="lasso-action-bar"
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-purple-200 dark:border-purple-800 shadow-xl text-xs font-bold"
-            >
-              <span className="inline-flex items-center gap-1 text-purple-700 dark:text-purple-300 px-1 whitespace-nowrap">
-                <Lasso className="w-3.5 h-3.5 shrink-0" />
-                <span>
-                  បានជ្រើស {lassoSelection.opIndices.length + lassoSelection.elementIds.length} ធាតុ (អូសដើម្បីផ្លាស់ទី)
+        {(lassoSelection || showLayersPanel) && (
+          <div className="pointer-events-none absolute inset-x-0 top-3 z-40 flex flex-col items-center gap-2 px-2">
+        {lassoSelection && (() => {
+          const selOps = pageInkOpsRef.current[lassoSelection.questionId]?.[lassoSelection.pageIndex] || [];
+          const selEls = pageElements[makePageElementsKey(lassoSelection.questionId, lassoSelection.pageIndex)] || [];
+          const totalSelected = lassoSelection.opIndices.length + lassoSelection.elementIds.length;
+          const anyGrouped = hasGroupedItemInSelection(
+            selOps,
+            lassoSelection.opIndices,
+            selEls,
+            lassoSelection.elementIds
+          );
+          return (
+            <div className="w-full flex justify-center">
+              <div
+                data-testid="lasso-action-bar"
+                onPointerDown={(e) => e.stopPropagation()}
+                className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5 px-3 py-2 rounded-2xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-purple-200 dark:border-purple-800 shadow-xl text-xs font-bold"
+              >
+                <span className="inline-flex items-center gap-1 text-purple-700 dark:text-purple-300 px-1 whitespace-nowrap">
+                  <Lasso className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    បានជ្រើស {totalSelected} ធាតុ (អូស/ពង្រីក)
+                  </span>
                 </span>
-              </span>
-              <button
-                type="button"
-                data-testid="lasso-duplicate-btn"
-                onClick={handleDuplicateLassoSelection}
-                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-200 inline-flex items-center gap-1 transition whitespace-nowrap"
-              >
-                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
-                <span>ចម្លង</span>
-              </button>
-              <button
-                type="button"
-                data-testid="lasso-delete-btn"
-                onClick={handleDeleteLassoSelection}
-                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-200 inline-flex items-center gap-1 transition whitespace-nowrap"
-              >
-                <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                <span>លុប</span>
-              </button>
-              <button
-                type="button"
-                data-testid="lasso-clear-btn"
-                onClick={clearLassoSelection}
-                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 transition whitespace-nowrap"
-              >
-                <span>បិទ</span>
-              </button>
+                {totalSelected >= 2 && (
+                  <button
+                    type="button"
+                    data-testid="lasso-group-btn"
+                    onClick={handleGroupLassoSelection}
+                    className="min-h-[34px] px-2.5 py-1 rounded-xl bg-purple-600 hover:bg-purple-700 text-white inline-flex items-center gap-1 transition whitespace-nowrap"
+                  >
+                    <Group className="w-3.5 h-3.5 shrink-0" />
+                    <span>ចាប់ក្រុម</span>
+                  </button>
+                )}
+                {anyGrouped && (
+                  <button
+                    type="button"
+                    data-testid="lasso-ungroup-btn"
+                    onClick={handleUngroupLassoSelection}
+                    className="min-h-[34px] px-2.5 py-1 rounded-xl bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 text-purple-700 dark:text-purple-200 inline-flex items-center gap-1 transition whitespace-nowrap"
+                  >
+                    <Ungroup className="w-3.5 h-3.5 shrink-0" />
+                    <span>បំបែកក្រុម</span>
+                  </button>
+                )}
+                <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl">
+                  <button
+                    type="button"
+                    data-testid="lasso-layer-front"
+                    onClick={() => handleReorderLassoSelection('front')}
+                    title="នាំមកលើគេ"
+                    aria-label="នាំមកលើគេ"
+                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  >
+                    <ChevronsUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="lasso-layer-forward"
+                    onClick={() => handleReorderLassoSelection('forward')}
+                    title="ឡើង ១ ស្រទាប់"
+                    aria-label="ឡើង ១ ស្រទាប់"
+                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="lasso-layer-backward"
+                    onClick={() => handleReorderLassoSelection('backward')}
+                    title="ចុះ ១ ស្រទាប់"
+                    aria-label="ចុះ ១ ស្រទាប់"
+                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="lasso-layer-back"
+                    onClick={() => handleReorderLassoSelection('back')}
+                    title="ទម្លាក់ក្រោមគេ"
+                    aria-label="ទម្លាក់ក្រោមគេ"
+                    className="min-h-[30px] px-1.5 py-1 rounded-lg hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                  >
+                    <ChevronsDown className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  data-testid="lasso-duplicate-btn"
+                  onClick={handleDuplicateLassoSelection}
+                  className="min-h-[34px] px-2.5 py-1 rounded-xl bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 text-blue-700 dark:text-blue-200 inline-flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>ចម្លង</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lasso-delete-btn"
+                  onClick={handleDeleteLassoSelection}
+                  className="min-h-[34px] px-2.5 py-1 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-200 inline-flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>លុប</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="lasso-clear-btn"
+                  onClick={clearLassoSelection}
+                  className="min-h-[34px] px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 transition whitespace-nowrap"
+                >
+                  <span>បិទ</span>
+                </button>
+              </div>
             </div>
+          );
+        })()}
+
+        {showLayersPanel && (() => {
+          const activeQ = sessionQuestions?.[currentIndex];
+          if (!activeQ) return null;
+          const sheetKey = makePageElementsKey(activeQ.id, activePageIndex);
+          const ops = pageInkOpsRef.current[activeQ.id]?.[activePageIndex] || [];
+          const els = pageElements[sheetKey] || [];
+          return (
+            <div className="self-end pr-1">
+              <LayersPanel
+                ops={ops}
+                elements={els}
+                selectedOpIndices={lassoSelection?.opIndices || []}
+                selectedElementIds={selectedElementIds}
+                onSelectOp={handleLayerSelectOp}
+                onSelectElement={handleLayerSelectElement}
+                onReorderOp={handleLayerReorderOp}
+                onReorderElement={handleLayerReorderElement}
+                onDeleteOp={handleLayerDeleteOp}
+                onDeleteElement={handleLayerDeleteElement}
+                onClose={() => setShowLayersPanel(false)}
+              />
+            </div>
+          );
+        })()}
           </div>
         )}
 
@@ -9420,7 +9942,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onActivateWord={activateWordPaperMode}
             onSelectPenColor={setPenColor}
             onSelectHighlighterColor={setHighlighterColor}
-            onSelectPenWidth={setPenWidth}
+            onSelectPenWidth={handleChangeActiveToolSize}
             onTogglePalmRejection={handleTogglePalmRejection}
             onToggleSmartShape={handleToggleSmartShape}
             onUndo={handleUndo}

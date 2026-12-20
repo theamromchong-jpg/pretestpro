@@ -89,6 +89,8 @@ import {
   type EasyTouchSize,
 } from '../utils/easyTouch';
 import { PaperBackgroundPicker } from './PaperBackgroundPicker';
+import { ToolSizeControl } from './ToolSizeControl';
+import { resolveToolSizeKey } from '../utils/lassoSelect';
 
 export type EasyTouchTabId = 'draw' | 'word' | 'geometry' | 'paper';
 
@@ -195,8 +197,6 @@ interface EasyTouchFloatingMenuProps {
   onHideEasyTouch: () => void;
   onExit: () => void;
 }
-
-const PEN_WIDTH_OPTIONS = [2, 4, 8, 16];
 
 function getViewportSize(): EasyTouchSize {
   if (typeof window === 'undefined') {
@@ -824,22 +824,14 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center gap-1">
-                  {PEN_WIDTH_OPTIONS.map((w) => (
-                    <button
-                      key={w}
-                      type="button"
-                      onClick={() => onSelectPenWidth(w)}
-                      aria-pressed={penWidth === w}
-                      className={`min-h-[30px] px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums transition ${
-                        penWidth === w
-                          ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                          : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      {w}px
-                    </button>
-                  ))}
+                <div className="w-full">
+                  <ToolSizeControl
+                    sizeKey={resolveToolSizeKey(tool)}
+                    value={penWidth}
+                    onChange={onSelectPenWidth}
+                    compact
+                    testId="easy-touch-tool-size"
+                  />
                 </div>
               </div>
 
