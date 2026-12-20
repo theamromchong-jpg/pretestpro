@@ -315,6 +315,62 @@
         "payloadStrippedMedia",
         "updatedAt"
       ]
+    },
+    "TvSession": {
+      "title": "TvSession",
+      "description": "Live slide casting session keyed by a 6-digit room code for Smart TV browsers (read by exact code, write by verified host only).",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 6,
+          "pattern": "^[0-9]{6}$"
+        },
+        "hostUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slideIndex": { "type": "integer" },
+        "totalSlides": { "type": "integer" },
+        "transition": {
+          "type": "string",
+          "enum": ["fade", "slide", "zoom", "flip", "push", "none"]
+        },
+        "durationMs": { "type": "integer" },
+        "pointerVisible": { "type": "boolean" },
+        "pointerNormX": { "type": "number" },
+        "pointerNormY": { "type": "number" },
+        "pointerStyle": {
+          "type": "string",
+          "enum": ["laser", "spotlight", "arrow"]
+        },
+        "active": { "type": "boolean" },
+        "slideJson": {
+          "type": "string",
+          "maxLength": 900000
+        },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "code",
+        "hostUid",
+        "slideIndex",
+        "totalSlides",
+        "transition",
+        "durationMs",
+        "pointerVisible",
+        "pointerNormX",
+        "pointerNormY",
+        "pointerStyle",
+        "active",
+        "slideJson",
+        "updatedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -341,6 +397,10 @@
     "/userProgress/{userId}": {
       "schema": { "$ref": "#/entities/UserProgress" },
       "description": "Private per-user study progress, settings, and question attempt states."
+    },
+    "/tvSessions/{code}": {
+      "schema": { "$ref": "#/entities/TvSession" },
+      "description": "Live slide broadcast rooms keyed by 6-digit code. Readable by exact code for Smart TV browsers; list disabled; writable only by the authenticated host."
     }
   }
 }

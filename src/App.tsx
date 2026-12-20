@@ -123,6 +123,11 @@ import {
   PdfBookStudioModal,
   type PdfBookInitialPreset,
 } from './components/PdfBookStudioModal';
+import { TvDisplayView } from './components/TvDisplayView';
+import {
+  parseTvDisplayLaunchFromSearch,
+  type TvDisplayLaunchMode,
+} from './utils/tvCast';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
 
@@ -229,6 +234,11 @@ function loadInitialState(): AppDataState {
 }
 
 export default function App() {
+  const [tvLaunchMode, setTvLaunchMode] = useState<TvDisplayLaunchMode>(() =>
+    typeof window !== 'undefined'
+      ? parseTvDisplayLaunchFromSearch(window.location.search)
+      : { mode: 'none' }
+  );
   const [appData, setAppData] = useState<AppDataState>(() => loadInitialState());
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [bankSubTab, setBankSubTab] = useState<BankSubTabId>('list');
@@ -1648,6 +1658,32 @@ export default function App() {
     (u) => u.accessStatus === 'pending'
   ).length;
 
+  const handleExitTvDisplay = useCallback(() => {
+    try {
+      const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('tv');
+      nextUrl.searchParams.delete('lcd');
+      window.history.replaceState({}, '', nextUrl.toString());
+    } catch {
+      // Ignore history API errors
+    }
+    setTvLaunchMode({ mode: 'none' });
+  }, []);
+
+  if (tvLaunchMode.mode !== 'none') {
+    return (
+      <TvDisplayView
+        mode={tvLaunchMode.mode}
+        initialCode={
+          tvLaunchMode.mode === 'tv' || tvLaunchMode.mode === 'lcd'
+            ? tvLaunchMode.code
+            : ''
+        }
+        onExit={handleExitTvDisplay}
+      />
+    );
+  }
+
   return (
     <div className="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 transition-colors duration-200 min-h-screen flex flex-col">
       <TopNav
@@ -1691,6 +1727,10 @@ export default function App() {
         onToggleTimerVisible={() => {
           playSound('click');
           setTimerVisible((prev) => !prev);
+        }}
+        onOpenTvReceiver={() => {
+          playSound('click');
+          setTvLaunchMode({ mode: 'tv-entry' });
         }}
         authReady={authReady}
         userProfile={userProfile}

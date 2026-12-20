@@ -50,6 +50,10 @@ import {
   prepareGeneralDocForCloudSync,
   type UserProgressSnapshot,
 } from './utils/offlineSync';
+import {
+  isValidTvCode,
+  type TvCastSessionState,
+} from './utils/tvCast';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'theam.romchong@gmail.com';
 
@@ -892,4 +896,83 @@ export async function deleteGeneralDocInFirestore(
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+export async function publishTvSessionToFirestore(
+  state: TvCastSessionState
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid || !isValidTvCode(state.code)) return;
+  const path = `tvSessions/${state.code}`;
+  try {
+    await setDoc(doc(db, 'tvSessions', state.code), {
+      code: state.code,
+      hostUid: uid,
+      slideIndex: Math.max(0, Math.min(2000, Math.floor(state.slideIndex))),
+      totalSlides: Math.max(1, Math.min(2000, Math.floor(state.totalSlides))),
+      transition: state.transition,
+      durationMs: Math.max(0, Math.min(5000, Math.floor(state.durationMs))),
+      pointerVisible: Boolean(state.pointerVisible),
+      pointerNormX: Math.max(0, Math.min(1, Number(state.pointerNormX) || 0)),
+      pointerNormY: Math.max(0, Math.min(1, Number(state.pointerNormY) || 0)),
+      pointerStyle: state.pointerStyle,
+      active: Boolean(state.active),
+      slideJson: state.slideJson.slice(0, 900_000),
+      updatedAtMs: Math.max(0, Math.floor(state.updatedAtMs || Date.now())),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteTvSessionFromFirestore(code: string): Promise<void> {
+  if (!auth.currentUser?.uid || !isValidTvCode(code)) return;
+  const path = `tvSessions/${code}`;
+  try {
+    await deleteDoc(doc(db, 'tvSessions', code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeTvSessionFromFirestore(
+  code: string,
+  onData: (state: TvCastSessionState | null) => void,
+  onError: (err: Error) => void
+): Unsubscribe {
+  if (!isValidTvCode(code)) {
+    onData(null);
+    return () => undefined;
+  }
+  const path = `tvSessions/${code}`;
+  return onSnapshot(
+    doc(db, 'tvSessions', code),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const raw = snap.data();
+      onData({
+        code: String(raw.code || code),
+        hostUid: String(raw.hostUid || ''),
+        slideIndex: Math.max(0, Number(raw.slideIndex) || 0),
+        totalSlides: Math.max(1, Number(raw.totalSlides) || 1),
+        transition: (raw.transition || 'slide') as TvCastSessionState['transition'],
+        durationMs: Math.max(0, Number(raw.durationMs) || 550),
+        pointerVisible: Boolean(raw.pointerVisible),
+        pointerNormX: Math.max(0, Math.min(1, Number(raw.pointerNormX) || 0)),
+        pointerNormY: Math.max(0, Math.min(1, Number(raw.pointerNormY) || 0)),
+        pointerStyle: (raw.pointerStyle || 'laser') as TvCastSessionState['pointerStyle'],
+        active: Boolean(raw.active),
+        slideJson: typeof raw.slideJson === 'string' ? raw.slideJson : '',
+        updatedAtMs: Number(raw.updatedAtMs) || 0,
+      });
+    },
+    (error) => {
+      onError(error instanceof Error ? error : new Error(String(error)));
+    }
+  );
+}
+
 

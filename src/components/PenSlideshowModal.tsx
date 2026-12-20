@@ -11,6 +11,7 @@ import {
   Crop,
   Edit3,
   Eraser,
+  ExternalLink,
   Eye,
   EyeOff,
   Highlighter,
@@ -25,11 +26,13 @@ import {
   Play,
   Plus,
   Presentation,
+  Radio,
   RotateCcw,
   RotateCw,
   Scissors,
   Sparkles,
   Trash2,
+  Tv,
   Type,
   X,
 } from 'lucide-react';
@@ -100,6 +103,20 @@ import {
 } from './PaperWordEditor';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
 import { ImageEditorModal } from './ImageEditorModal';
+import {
+  auth,
+  deleteTvSessionFromFirestore,
+  publishTvSessionToFirestore,
+} from '../firebase';
+import {
+  buildTvCastUrl,
+  clearLocalTvCastState,
+  formatTvCodeDisplay,
+  generateTvRoomCode,
+  publishLocalTvCastState,
+  serializeSlideForTvCast,
+  type TvCastSessionState,
+} from '../utils/tvCast';
 
 const SLIDE_HEADER_HEIGHT = 72;
 const MAX_INK_UNDO_STEPS = 12;
@@ -451,6 +468,21 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const pointerOverlayRef = useRef<HTMLDivElement | null>(null);
   const slideImageInputRef = useRef<HTMLInputElement | null>(null);
   const slideToastTimerRef = useRef<number | null>(null);
+
+  // Smart TV & Wired LCD Live Casting state
+  const [castCode, setCastCode] = useState<string | null>(null);
+  const [castPopoverOpen, setCastPopoverOpen] = useState<boolean>(false);
+  const [castCloudStatus, setCastCloudStatus] = useState<
+    'idle' | 'live' | 'needs-auth' | 'error'
+  >('idle');
+  const [copiedCastField, setCopiedCastField] = useState<'code' | 'link' | null>(null);
+  const castCodeRef = useRef<string | null>(null);
+  castCodeRef.current = castCode;
+  const pointerNormRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
+  const castCloudTimerRef = useRef<number | null>(null);
+  const castPointerCloudAtRef = useRef<number>(0);
+  const castPointerLocalAtRef = useRef<number>(0);
+  const lastCastPayloadRef = useRef<TvCastSessionState | null>(null);
 
   const activeClipboard = clipboard ?? internalClipboard;
   const activeClipboardRef = useRef<PaperClipboardState>(activeClipboard);
@@ -894,8 +926,176 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     }
   }, []);
 
+  const buildCurrentCastState = useCallback(
+    (code: string, isActive: boolean): TvCastSessionState | null => {
+      if (!activeSlide) return null;
+      const slideJson = serializeSlideForTvCast(activeSlide, {
+        questionText: activeQuestionText,
+        wordBlocks: activeWordBlocks,
+        elements: activeElements,
+        drawingDataUrl: activeInkDataUrl,
+      });
+      return {
+        code,
+        hostUid: auth.currentUser?.uid || 'local',
+        slideIndex: slideIdx,
+        totalSlides: slides.length,
+        transition,
+        durationMs,
+        pointerVisible: viewMode === 'present' && presentTool === 'pointer' && pointerVisible,
+        pointerNormX: pointerNormRef.current.x,
+        pointerNormY: pointerNormRef.current.y,
+        pointerStyle,
+        active: isActive,
+        slideJson,
+        updatedAtMs: Date.now(),
+      };
+    },
+    [
+      activeSlide,
+      activeQuestionText,
+      activeWordBlocks,
+      activeElements,
+      activeInkDataUrl,
+      slideIdx,
+      slides.length,
+      transition,
+      durationMs,
+      viewMode,
+      presentTool,
+      pointerVisible,
+      pointerStyle,
+    ]
+  );
+
+  const pushCastCloudState = useCallback((payload: TvCastSessionState) => {
+    if (!auth.currentUser) {
+      setCastCloudStatus('needs-auth');
+      return;
+    }
+    void publishTvSessionToFirestore(payload)
+      .then(() => {
+        if (castCodeRef.current === payload.code) {
+          setCastCloudStatus('live');
+        }
+      })
+      .catch(() => {
+        if (castCodeRef.current === payload.code) {
+          setCastCloudStatus('error');
+        }
+      });
+  }, []);
+
+  const stopCastingSession = useCallback(
+    (closePopover = true) => {
+      const code = castCodeRef.current;
+      if (castCloudTimerRef.current !== null) {
+        window.clearTimeout(castCloudTimerRef.current);
+        castCloudTimerRef.current = null;
+      }
+      if (code) {
+        const last = lastCastPayloadRef.current;
+        if (last && last.code === code) {
+          publishLocalTvCastState({
+            ...last,
+            active: false,
+            updatedAtMs: Date.now(),
+          });
+        }
+        clearLocalTvCastState(code);
+        if (auth.currentUser) {
+          void deleteTvSessionFromFirestore(code).catch(() => undefined);
+        }
+      }
+      castCodeRef.current = null;
+      lastCastPayloadRef.current = null;
+      setCastCode(null);
+      setCastCloudStatus('idle');
+      if (closePopover) setCastPopoverOpen(false);
+    },
+    []
+  );
+
+  const handleStartCasting = useCallback(() => {
+    if (!activeSlide) {
+      showSlideToast('មិនទាន់មានស្លាយសម្រាប់បញ្ចាំងទេ');
+      return;
+    }
+    const code = generateTvRoomCode();
+    castCodeRef.current = code;
+    setCastCode(code);
+    setCastPopoverOpen(true);
+    const payload = buildCurrentCastState(code, true);
+    if (payload) {
+      lastCastPayloadRef.current = payload;
+      publishLocalTvCastState(payload);
+      pushCastCloudState(payload);
+    }
+    showSlideToast(`បានបើកលេខកូដបញ្ចាំង ${formatTvCodeDisplay(code)}`);
+  }, [activeSlide, buildCurrentCastState, pushCastCloudState, showSlideToast]);
+
+  const handleCopyCastText = useCallback(
+    async (text: string, field: 'code' | 'link') => {
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopiedCastField(field);
+        window.setTimeout(() => {
+          setCopiedCastField((prev) => (prev === field ? null : prev));
+        }, 1800);
+        showSlideToast(field === 'code' ? 'បានចម្លងលេខកូដ TV' : 'បានចម្លងតំណភ្ជាប់ TV');
+      } catch {
+        showSlideToast('មិនអាចចម្លងស្វ័យប្រវត្តិបានទេ');
+      }
+    },
+    [showSlideToast]
+  );
+
+  // Live dual-transport sync whenever active slide or presentation content changes
+  useEffect(() => {
+    if (!open || !castCode || !activeSlide) return;
+    const payload = buildCurrentCastState(castCode, true);
+    if (!payload) return;
+    lastCastPayloadRef.current = payload;
+    publishLocalTvCastState(payload);
+
+    if (castCloudTimerRef.current !== null) {
+      window.clearTimeout(castCloudTimerRef.current);
+    }
+    castCloudTimerRef.current = window.setTimeout(() => {
+      castCloudTimerRef.current = null;
+      if (castCodeRef.current === castCode && lastCastPayloadRef.current) {
+        pushCastCloudState(lastCastPayloadRef.current);
+      }
+    }, 160);
+
+    return () => {
+      if (castCloudTimerRef.current !== null) {
+        window.clearTimeout(castCloudTimerRef.current);
+        castCloudTimerRef.current = null;
+      }
+    };
+  }, [open, castCode, activeSlide, buildCurrentCastState, pushCastCloudState]);
+
+  // Ensure cast room is cleaned up when slideshow modal closes or unmounts
+  useEffect(() => {
+    if (!open && castCodeRef.current) {
+      stopCastingSession(true);
+    }
+  }, [open, stopCastingSession]);
+
+  useEffect(() => {
+    return () => {
+      if (castCodeRef.current) {
+        stopCastingSession(true);
+      }
+    };
+  }, [stopCastingSession]);
+
   const handleCloseModal = useCallback(async () => {
     flushPendingInkSync();
+    if (castCodeRef.current) {
+      stopCastingSession(true);
+    }
     if (document.fullscreenElement && document.exitFullscreen) {
       try {
         await document.exitFullscreen();
@@ -904,7 +1104,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       }
     }
     onClose();
-  }, [flushPendingInkSync, onClose]);
+  }, [flushPendingInkSync, stopCastingSession, onClose]);
 
   useEffect(() => {
     const onFsChange = () => {
@@ -1527,6 +1727,39 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       if (!pointerVisible) {
         setPointerVisible(true);
       }
+      if (castCodeRef.current && lastCastPayloadRef.current) {
+        const slideW = Math.max(400, Math.round(activeSlide?.logicalWidth ?? 800));
+        const slideH =
+          Math.max(300, Math.round(activeSlide?.logicalHeight ?? 560)) + SLIDE_HEADER_HEIGHT;
+        const padPx = maxW < 640 ? 8 : hideChrome ? 10 : 20;
+        const scaleNow = computePresentationStageScale(maxW, maxH, slideW, slideH, padPx);
+        const scaledSlideW = Math.max(1, slideW * scaleNow);
+        const scaledSlideH = Math.max(1, slideH * scaleNow);
+        const offsetX = (maxW - scaledSlideW) / 2;
+        const offsetY = (maxH - scaledSlideH) / 2;
+        const nx = Math.max(0, Math.min(1, (x - offsetX) / scaledSlideW));
+        const ny = Math.max(0, Math.min(1, (y - offsetY) / scaledSlideH));
+        pointerNormRef.current = { x: nx, y: ny };
+
+        const now = Date.now();
+        if (now - castPointerLocalAtRef.current >= 45) {
+          castPointerLocalAtRef.current = now;
+          const nextState: TvCastSessionState = {
+            ...lastCastPayloadRef.current,
+            pointerVisible: true,
+            pointerNormX: nx,
+            pointerNormY: ny,
+            pointerStyle,
+            updatedAtMs: now,
+          };
+          lastCastPayloadRef.current = nextState;
+          publishLocalTvCastState(nextState);
+          if (auth.currentUser && now - castPointerCloudAtRef.current >= 450) {
+            castPointerCloudAtRef.current = now;
+            pushCastCloudState(nextState);
+          }
+        }
+      }
       if (pointerRafRef.current === null) {
         pointerRafRef.current = window.requestAnimationFrame(() => {
           pointerRafRef.current = null;
@@ -1537,7 +1770,16 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         });
       }
     },
-    [pointerVisible, stageSize.width, stageSize.height, applyPointerOverlayTransform]
+    [
+      pointerVisible,
+      stageSize.width,
+      stageSize.height,
+      applyPointerOverlayTransform,
+      activeSlide,
+      hideChrome,
+      pointerStyle,
+      pushCastCloudState,
+    ]
   );
 
   // Sync overlay transform immediately when pointer becomes visible or style changes
@@ -1860,6 +2102,40 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               </>
             )}
 
+            {/* Smart TV & Wired LCD Cast Button (always accessible in preview & present) */}
+            <button
+              type="button"
+              data-testid="slideshow-tv-cast-btn"
+              onClick={() => {
+                if (castCode) {
+                  setCastPopoverOpen((prev) => !prev);
+                } else {
+                  handleStartCasting();
+                }
+              }}
+              title="បញ្ចាំងស្លាយទៅ Smart TV (តាមលេខកូដ) ឬអេក្រង់ LCD"
+              aria-label="បញ្ចាំងស្លាយទៅ Smart TV ឬ LCD"
+              className={`min-h-[34px] px-2 sm:px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
+                castCode
+                  ? 'bg-emerald-600/20 border-emerald-500/70 text-emerald-300 hover:bg-emerald-600/30'
+                  : 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200 hover:bg-indigo-600/35'
+              }`}
+            >
+              {castCode ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  <span className="tabular-nums">LIVE · {formatTvCodeDisplay(castCode)}</span>
+                </>
+              ) : (
+                <>
+                  <Tv className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">បញ្ចាំង TV/LCD</span>
+                  <span className="sm:hidden">TV</span>
+                </>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => void handleCloseModal()}
@@ -1871,6 +2147,130 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             </button>
           </div>
         </header>
+      )}
+
+      {/* Smart TV / Wired LCD Live Cast Control Popover */}
+      {castCode && castPopoverOpen && (
+        <div
+          data-testid="tv-cast-popover"
+          className="fixed top-12 sm:top-14 right-3 sm:right-5 z-[70] w-[min(340px,calc(100vw-1.5rem))] rounded-2xl bg-slate-900/98 border border-slate-700 shadow-2xl p-4 text-slate-100 space-y-3.5 backdrop-blur-md"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>កំពុងបញ្ចាំងផ្ទាល់ (Admin → TV/LCD)</span>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                អេក្រង់ Smart TV / LCD បង្ហាញតែផ្ទាំងស្លាយសុទ្ធ — គ្មានប៊ូតុងកែសម្រួល
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCastPopoverOpen(false)}
+              aria-label="បិទផ្ទាំងគ្រប់គ្រង TV"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 6-digit Room Code */}
+          <div className="rounded-xl bg-slate-950 border border-slate-700/80 p-3 flex items-center justify-between gap-2">
+            <div>
+              <div className="text-[10px] font-bold text-slate-400">
+                លេខកូដសម្រាប់ Smart TV
+              </div>
+              <div
+                data-testid="tv-cast-code-display"
+                className="text-2xl font-extrabold tracking-[0.2em] text-indigo-300 tabular-nums mt-0.5"
+              >
+                {formatTvCodeDisplay(castCode)}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="tv-copy-code-btn"
+              onClick={() => void handleCopyCastText(castCode, 'code')}
+              className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition shrink-0"
+            >
+              {copiedCastField === 'code' ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>បានចម្លង</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>ចម្លង</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Smart TV Direct Link */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold text-slate-300">
+              បើក Browser លើ Smart TV ហើយចូលតំណនេះ៖
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 truncate font-mono">
+                {buildTvCastUrl(castCode, 'tv')}
+              </div>
+              <button
+                type="button"
+                data-testid="tv-copy-link-btn"
+                onClick={() => void handleCopyCastText(buildTvCastUrl(castCode, 'tv'), 'link')}
+                title="ចម្លងតំណភ្ជាប់ Smart TV"
+                className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 shrink-0"
+              >
+                {copiedCastField === 'link' ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* Wired LCD / Extended Screen Direct Window Link */}
+          <a
+            href={buildTvCastUrl(castCode, 'lcd')}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="tv-open-lcd-link"
+            className="w-full min-h-[42px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition"
+          >
+            <ExternalLink className="w-4 h-4 shrink-0" />
+            <span>បើកអេក្រង់ LCD / អេក្រង់ទី ២</span>
+          </a>
+
+          {/* Cloud Sync Status */}
+          <div
+            className={`text-[11px] rounded-xl px-3 py-2 border leading-snug ${
+              castCloudStatus === 'live'
+                ? 'bg-emerald-950/50 border-emerald-700/60 text-emerald-200'
+                : 'bg-amber-950/50 border-amber-700/60 text-amber-200'
+            }`}
+          >
+            {castCloudStatus === 'live'
+              ? '✓ Smart TV (អ៊ីនធឺណិត) និង LCD ដំណើរការផ្ទាល់ហើយ'
+              : castCloudStatus === 'needs-auth'
+                ? 'LCD ដំណើរការហើយ — ចូលគណនី Google ដើម្បីបញ្ចាំងទៅ Smart TV ពីចម្ងាយ'
+                : castCloudStatus === 'error'
+                  ? 'LCD ដំណើរការហើយ — មិនអាចផ្ញើទៅអ៊ីនធឺណិតបានទេ (សូមពិនិត្យបណ្តាញ)'
+                  : 'កំពុងភ្ជាប់សេវាបញ្ចាំង Smart TV...'}
+          </div>
+
+          <button
+            type="button"
+            data-testid="tv-stop-cast-btn"
+            onClick={() => stopCastingSession(true)}
+            className="w-full min-h-[38px] rounded-xl bg-rose-600/20 hover:bg-rose-600 border border-rose-500/50 text-rose-200 hover:text-white text-xs font-bold transition"
+          >
+            បញ្ឈប់ការបញ្ចាំង
+          </button>
+        </div>
       )}
 
       {/* ==================== PRESENTATION PREVIEW MODE ==================== */}

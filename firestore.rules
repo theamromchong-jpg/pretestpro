@@ -205,6 +205,51 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidTvCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[0-9]{6}$');
+    }
+
+    function isValidTvSession(data, code) {
+      return data.keys().hasAll([
+          'code', 'hostUid', 'slideIndex', 'totalSlides',
+          'transition', 'durationMs', 'pointerVisible',
+          'pointerNormX', 'pointerNormY', 'pointerStyle',
+          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'hostUid', 'slideIndex', 'totalSlides',
+          'transition', 'durationMs', 'pointerVisible',
+          'pointerNormX', 'pointerNormY', 'pointerStyle',
+          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidTvCode(data.code) &&
+        data.code == code &&
+        isValidId(data.hostUid) &&
+        data.slideIndex is int && data.slideIndex >= 0 && data.slideIndex <= 2000 &&
+        data.totalSlides is int && data.totalSlides >= 1 && data.totalSlides <= 2000 &&
+        (
+          data.transition == 'fade' ||
+          data.transition == 'slide' ||
+          data.transition == 'zoom' ||
+          data.transition == 'flip' ||
+          data.transition == 'push' ||
+          data.transition == 'none'
+        ) &&
+        data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 5000 &&
+        data.pointerVisible is bool &&
+        data.pointerNormX is number && data.pointerNormX >= 0 && data.pointerNormX <= 1 &&
+        data.pointerNormY is number && data.pointerNormY >= 0 && data.pointerNormY <= 1 &&
+        (
+          data.pointerStyle == 'laser' ||
+          data.pointerStyle == 'spotlight' ||
+          data.pointerStyle == 'arrow'
+        ) &&
+        data.active is bool &&
+        data.slideJson is string && data.slideJson.size() <= 900000 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Connection test doc
@@ -410,6 +455,35 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'totalAnswered', 'totalCorrect', 'soundEnabled', 'darkMode', 'questionStates', 'updatedAt'
         ]);
+    }
+
+    // Live Smart TV Slide Casting Sessions (get by exact 6-digit code; list denied; host-only writes)
+    match /tvSessions/{code} {
+      allow get: if isValidTvCode(code);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidTvCode(code) &&
+        isValidTvSession(incoming(), code) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidTvCode(code) &&
+        isValidTvSession(incoming(), code) &&
+        existing().hostUid == request.auth.uid &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().code == existing().code &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'slideIndex', 'totalSlides', 'transition', 'durationMs',
+          'pointerVisible', 'pointerNormX', 'pointerNormY', 'pointerStyle',
+          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() &&
+        isValidTvCode(code) &&
+        existing().hostUid == request.auth.uid;
     }
   }
 }
