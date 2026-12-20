@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Maximize2, MonitorPlay, Tv, WifiOff } from 'lucide-react';
+import { ArrowLeft, Maximize2, MonitorPlay, Smartphone, Tv, WifiOff } from 'lucide-react';
 import { subscribeTvSessionFromFirestore } from '../firebase';
 import { formatPenSheetHeaderLabel } from '../utils/generalWorkspace';
 import {
@@ -52,6 +52,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   const [direction, setDirection] = useState<SlideDirection>('next');
   const prevSlideIdxRef = useRef<number>(0);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const [showRotateHint, setShowRotateHint] = useState<boolean>(true);
   const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
     width: typeof window !== 'undefined' ? window.innerWidth : 1280,
     height: typeof window !== 'undefined' ? window.innerHeight : 720,
@@ -64,6 +65,36 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  // Keep Smart TV / phone screen awake while viewing slides
+  useEffect(() => {
+    if (!activeCode) return;
+    let wakeLock: { release?: () => Promise<void> } | null = null;
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+    if (nav.wakeLock?.request) {
+      void nav.wakeLock
+        .request('screen')
+        .then((sentinel) => {
+          wakeLock = sentinel;
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      if (wakeLock?.release) {
+        void wakeLock.release().catch(() => undefined);
+      }
+    };
+  }, [activeCode]);
+
+  // Auto-hide mobile portrait rotate tip after 4.5s
+  useEffect(() => {
+    if (!castState?.broadcasting) return;
+    setShowRotateHint(true);
+    const t = window.setTimeout(() => setShowRotateHint(false), 4500);
+    return () => window.clearTimeout(t);
+  }, [castState?.broadcasting]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -155,7 +186,11 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     setActiveCode(clean);
     try {
       const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.set(mode === 'lcd' ? 'lcd' : 'tv', clean);
+      nextUrl.searchParams.delete('tv');
+      nextUrl.searchParams.delete('m');
+      nextUrl.searchParams.delete('c');
+      nextUrl.searchParams.delete('lcd');
+      nextUrl.searchParams.set(mode === 'lcd' ? 'lcd' : 'c', clean);
       window.history.replaceState({}, '', nextUrl.toString());
     } catch {
       // Ignore history errors
@@ -198,10 +233,10 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
             <Tv className="w-8 h-8" />
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white">
-            ភ្ជាប់អេក្រង់ Smart TV / LCD
+            ភ្ជាប់អេក្រង់ Smart TV / LCD / ទូរស័ព្ទ
           </h1>
           <p className="text-sm text-slate-400 mt-2 leading-relaxed">
-            បញ្ចូលលេខកូដ ៦ ខ្ទង់ដែលបង្ហាញលើម៉ាស៊ីនគ្រប់គ្រង (Admin) ដើម្បីបញ្ចាំងស្លាយពេញអេក្រង់
+            បញ្ចូលលេខកូដ ៦ ខ្ទង់ពីអេក្រង់ Admin ដើម្បីមើលស្លាយផ្ទាល់ — ពុំចាំបាច់មានគណនីឡើយ
           </p>
 
           <form onSubmit={handleConnectCode} className="mt-6 space-y-4">
@@ -237,7 +272,56 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     );
   }
 
-  // ── 2) Waiting / Session Ended State ──
+  // ── 2A) Connected Lobby / Standby Screen (waiting for Admin to click "ចាប់ផ្តើមបញ្ចាំង") ──
+  if (castState && castState.active && castState.broadcasting === false) {
+    return (
+      <div
+        ref={rootRef}
+        data-testid="tv-lobby-waiting-screen"
+        data-cast-code={activeCode}
+        className="fixed inset-0 z-[100] bg-slate-950 text-white flex flex-col items-center justify-center p-6 select-none"
+      >
+        <button
+          type="button"
+          onClick={onExit}
+          data-testid="tv-display-exit-btn"
+          className="absolute top-4 right-4 min-h-[38px] px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold flex items-center gap-1.5 opacity-60 hover:opacity-100 transition"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>ចាកចេញ</span>
+        </button>
+
+        <div className="text-center max-w-md space-y-4">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>បានភ្ជាប់ហើយ · មិនបាច់គណនី</span>
+          </div>
+
+          <div className="w-16 h-16 mx-auto rounded-2xl bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 flex items-center justify-center">
+            {viewport.width < 640 ? (
+              <Smartphone className="w-8 h-8 animate-pulse" />
+            ) : (
+              <Tv className="w-8 h-8 animate-pulse" />
+            )}
+          </div>
+
+          <div className="inline-block px-5 py-2 rounded-2xl bg-slate-900 border border-slate-700 text-3xl font-extrabold tracking-[0.22em] text-indigo-300 tabular-nums">
+            {formatTvCodeDisplay(activeCode)}
+          </div>
+
+          <h2 className="text-xl sm:text-2xl font-extrabold text-white leading-snug">
+            កំពុងរង់ចាំ Admin ចុច «ចាប់ផ្តើមបញ្ចាំង»...
+          </h2>
+
+          <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+            សរុប <span className="font-bold text-slate-200 tabular-nums">{castState.totalSlides}</span> ស្លាយ — ពេល Admin ចាប់ផ្តើម ផ្ទាំងស្លាយនឹងបង្ហាញស្របពេលគ្នាលើ Smart TV, LCD និងទូរស័ព្ទ។
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 2B) Waiting / Session Ended State ──
   if (!castState || !castState.active || !slidePayload) {
     const isEnded = castState && !castState.active;
     return (
@@ -272,11 +356,11 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
               ? connectionError
               : isEnded
                 ? 'ការបញ្ចាំងស្លាយត្រូវបានបញ្ឈប់'
-                : 'កំពុងរង់ចាំស្លាយពីម៉ាស៊ីនគ្រប់គ្រង...'}
+                : 'កំពុងភ្ជាប់ទៅអេក្រង់ Admin...'}
           </h2>
           {waitingTimedOut && !castState && !connectionError && (
             <p className="text-xs text-slate-400 leading-relaxed">
-              សូមពិនិត្យមើលថាលេខកូដ <span className="font-bold text-slate-200">{formatTvCodeDisplay(activeCode)}</span> ត្រូវគ្នា និងម៉ាស៊ីនគ្រប់គ្រងបានចុច «ចាប់ផ្តើមបញ្ចាំង TV/LCD» ហើយឬនៅ។
+              សូមពិនិត្យមើលថាលេខកូដ <span className="font-bold text-slate-200">{formatTvCodeDisplay(activeCode)}</span> ត្រូវគ្នា និង Admin បានបើកផ្ទាំងបញ្ចាំង TV/QR ហើយឬនៅ។
             </p>
           )}
         </div>
@@ -308,8 +392,20 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
       data-slide-index={castState.slideIndex}
       data-cast-code={activeCode}
       onDoubleClick={handleToggleFullscreen}
+      onClick={() => {
+        if (showRotateHint) setShowRotateHint(false);
+      }}
       className="fixed inset-0 z-[100] bg-slate-950 flex items-center justify-center overflow-hidden select-none"
     >
+      {/* Subtle auto-hiding mobile portrait hint */}
+      {showRotateHint && viewport.width < 640 && viewport.height > viewport.width && (
+        <div className="pointer-events-none absolute bottom-4 inset-x-0 flex justify-center z-50 px-4">
+          <div className="px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-slate-200 text-[11px] font-semibold shadow-lg">
+            បង្វិលទូរស័ព្ទផ្តេកដើម្បីមើលធំជាងមុន
+          </div>
+        </div>
+      )}
+
       {/* Hidden-by-default corner controls — only revealed on pointer hover/focus */}
       <div className="absolute top-3 right-3 z-50 flex items-center gap-1.5 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
         <button

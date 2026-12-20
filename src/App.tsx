@@ -125,7 +125,7 @@ import {
 } from './components/PdfBookStudioModal';
 import { TvDisplayView } from './components/TvDisplayView';
 import {
-  parseTvDisplayLaunchFromSearch,
+  parseTvDisplayLaunchFromLocation,
   type TvDisplayLaunchMode,
 } from './utils/tvCast';
 
@@ -236,7 +236,7 @@ function loadInitialState(): AppDataState {
 export default function App() {
   const [tvLaunchMode, setTvLaunchMode] = useState<TvDisplayLaunchMode>(() =>
     typeof window !== 'undefined'
-      ? parseTvDisplayLaunchFromSearch(window.location.search)
+      ? parseTvDisplayLaunchFromLocation(window.location.pathname, window.location.search)
       : { mode: 'none' }
   );
   const [appData, setAppData] = useState<AppDataState>(() => loadInitialState());
@@ -1661,8 +1661,13 @@ export default function App() {
   const handleExitTvDisplay = useCallback(() => {
     try {
       const nextUrl = new URL(window.location.href);
+      nextUrl.searchParams.delete('c');
+      nextUrl.searchParams.delete('m');
       nextUrl.searchParams.delete('tv');
       nextUrl.searchParams.delete('lcd');
+      if (/^\/(?:(?:c|tv|live|join)\/)?[0-9]{6}\/?$/i.test(nextUrl.pathname)) {
+        nextUrl.pathname = '/';
+      }
       window.history.replaceState({}, '', nextUrl.toString());
     } catch {
       // Ignore history API errors

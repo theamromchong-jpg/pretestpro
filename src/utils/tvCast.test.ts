@@ -5,6 +5,7 @@ import {
   generateTvRoomCode,
   isValidTvCode,
   parseTvCastSlideJson,
+  parseTvDisplayLaunchFromLocation,
   parseTvDisplayLaunchFromSearch,
   sanitizeTvCode,
   serializeSlideForTvCast,
@@ -43,17 +44,38 @@ test('generateTvRoomCode creates valid 6-digit numeric codes', () => {
   assert.equal(isValidTvCode('12345a'), false);
 });
 
-test('parseTvDisplayLaunchFromSearch routes tv, tv-entry, lcd, and normal modes cleanly', () => {
+test('parseTvDisplayLaunchFromSearch routes tv, tv-entry, lcd, short ?c/?m, and normal modes cleanly', () => {
   assert.deepEqual(parseTvDisplayLaunchFromSearch(''), { mode: 'none' });
   assert.deepEqual(parseTvDisplayLaunchFromSearch('?tv=482915'), {
     mode: 'tv',
     code: '482915',
+  });
+  assert.deepEqual(parseTvDisplayLaunchFromSearch('?c=482915'), {
+    mode: 'tv',
+    code: '482915',
+  });
+  assert.deepEqual(parseTvDisplayLaunchFromSearch('?m=654321'), {
+    mode: 'tv',
+    code: '654321',
   });
   assert.deepEqual(parseTvDisplayLaunchFromSearch('?tv=1'), { mode: 'tv-entry' });
   assert.deepEqual(parseTvDisplayLaunchFromSearch('?lcd=123456'), {
     mode: 'lcd',
     code: '123456',
   });
+  assert.deepEqual(parseTvDisplayLaunchFromLocation('/482915', ''), {
+    mode: 'tv',
+    code: '482915',
+  });
+  assert.deepEqual(parseTvDisplayLaunchFromLocation('/live/987654', ''), {
+    mode: 'tv',
+    code: '987654',
+  });
+  assert.deepEqual(parseTvDisplayLaunchFromLocation('/tv/112233/', ''), {
+    mode: 'tv',
+    code: '112233',
+  });
+  assert.deepEqual(parseTvDisplayLaunchFromLocation('/dashboard', ''), { mode: 'none' });
 });
 
 test('serializeSlideForTvCast round-trips cleanly and compacts oversized payloads', () => {

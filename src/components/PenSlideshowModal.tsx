@@ -103,6 +103,7 @@ import {
 } from './PaperWordEditor';
 import { PaperElementsOverlay } from './PaperElementsOverlay';
 import { ImageEditorModal } from './ImageEditorModal';
+import { QrCodeImage } from './QrCodeImage';
 import {
   auth,
   deleteTvSessionFromFirestore,
@@ -111,6 +112,7 @@ import {
 import {
   buildTvCastUrl,
   clearLocalTvCastState,
+  formatShortDisplayLink,
   formatTvCodeDisplay,
   generateTvRoomCode,
   publishLocalTvCastState,
@@ -469,8 +471,9 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const slideImageInputRef = useRef<HTMLInputElement | null>(null);
   const slideToastTimerRef = useRef<number | null>(null);
 
-  // Smart TV & Wired LCD Live Casting state
+  // Smart TV, Wired LCD & Mobile QR Live Casting state
   const [castCode, setCastCode] = useState<string | null>(null);
+  const [castBroadcasting, setCastBroadcasting] = useState<boolean>(false);
   const [castPopoverOpen, setCastPopoverOpen] = useState<boolean>(false);
   const [castCloudStatus, setCastCloudStatus] = useState<
     'idle' | 'live' | 'needs-auth' | 'error'
@@ -478,6 +481,8 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const [copiedCastField, setCopiedCastField] = useState<'code' | 'link' | null>(null);
   const castCodeRef = useRef<string | null>(null);
   castCodeRef.current = castCode;
+  const castBroadcastingRef = useRef<boolean>(false);
+  castBroadcastingRef.current = castBroadcasting;
   const pointerNormRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const castCloudTimerRef = useRef<number | null>(null);
   const castPointerCloudAtRef = useRef<number>(0);
@@ -927,7 +932,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   }, []);
 
   const buildCurrentCastState = useCallback(
-    (code: string, isActive: boolean): TvCastSessionState | null => {
+    (code: string, isActive: boolean, isBroadcasting: boolean): TvCastSessionState | null => {
       if (!activeSlide) return null;
       const slideJson = serializeSlideForTvCast(activeSlide, {
         questionText: activeQuestionText,
@@ -947,6 +952,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         pointerNormY: pointerNormRef.current.y,
         pointerStyle,
         active: isActive,
+        broadcasting: isBroadcasting,
         slideJson,
         updatedAtMs: Date.now(),
       };
@@ -999,6 +1005,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
           publishLocalTvCastState({
             ...last,
             active: false,
+            broadcasting: false,
             updatedAtMs: Date.now(),
           });
         }
@@ -1008,31 +1015,65 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         }
       }
       castCodeRef.current = null;
+      castBroadcastingRef.current = false;
       lastCastPayloadRef.current = null;
       setCastCode(null);
+      setCastBroadcasting(false);
       setCastCloudStatus('idle');
       if (closePopover) setCastPopoverOpen(false);
     },
     []
   );
 
-  const handleStartCasting = useCallback(() => {
+  const handleOpenCastLobby = useCallback(() => {
     if (!activeSlide) {
       showSlideToast('មិនទាន់មានស្លាយសម្រាប់បញ្ចាំងទេ');
       return;
     }
     const code = generateTvRoomCode();
     castCodeRef.current = code;
+    castBroadcastingRef.current = false;
     setCastCode(code);
+    setCastBroadcasting(false);
     setCastPopoverOpen(true);
-    const payload = buildCurrentCastState(code, true);
+    const payload = buildCurrentCastState(code, true, false);
     if (payload) {
       lastCastPayloadRef.current = payload;
       publishLocalTvCastState(payload);
       pushCastCloudState(payload);
     }
-    showSlideToast(`បានបើកលេខកូដបញ្ចាំង ${formatTvCodeDisplay(code)}`);
+    showSlideToast(`បានបង្កើតកូដ ${formatTvCodeDisplay(code)} — រួចរាល់សម្រាប់ស្កែន QR`);
   }, [activeSlide, buildCurrentCastState, pushCastCloudState, showSlideToast]);
+
+  const handleLaunchBroadcast = useCallback(() => {
+    const code = castCodeRef.current;
+    if (!code) return;
+    castBroadcastingRef.current = true;
+    setCastBroadcasting(true);
+    setCastPopoverOpen(false);
+    const payload = buildCurrentCastState(code, true, true);
+    if (payload) {
+      lastCastPayloadRef.current = payload;
+      publishLocalTvCastState(payload);
+      pushCastCloudState(payload);
+    }
+    showSlideToast('កំពុងបញ្ចាំងស្របពេលគ្នាលើ Admin · TV · LCD · ទូរស័ព្ទ!');
+    void enterFullscreenPresentation(slideIdx);
+  }, [buildCurrentCastState, pushCastCloudState, showSlideToast, enterFullscreenPresentation, slideIdx]);
+
+  const handlePauseBroadcast = useCallback(() => {
+    const code = castCodeRef.current;
+    if (!code) return;
+    castBroadcastingRef.current = false;
+    setCastBroadcasting(false);
+    const payload = buildCurrentCastState(code, true, false);
+    if (payload) {
+      lastCastPayloadRef.current = payload;
+      publishLocalTvCastState(payload);
+      pushCastCloudState(payload);
+    }
+    showSlideToast('បានផ្អាកអេក្រង់ទស្សនិកជនទៅផ្ទាំងរង់ចាំ');
+  }, [buildCurrentCastState, pushCastCloudState, showSlideToast]);
 
   const handleCopyCastText = useCallback(
     async (text: string, field: 'code' | 'link') => {
@@ -1042,7 +1083,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         window.setTimeout(() => {
           setCopiedCastField((prev) => (prev === field ? null : prev));
         }, 1800);
-        showSlideToast(field === 'code' ? 'បានចម្លងលេខកូដ TV' : 'បានចម្លងតំណភ្ជាប់ TV');
+        showSlideToast(field === 'code' ? 'បានចម្លងលេខកូដ TV' : 'បានចម្លងតំណភ្ជាប់ខ្លី');
       } catch {
         showSlideToast('មិនអាចចម្លងស្វ័យប្រវត្តិបានទេ');
       }
@@ -1053,7 +1094,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   // Live dual-transport sync whenever active slide or presentation content changes
   useEffect(() => {
     if (!open || !castCode || !activeSlide) return;
-    const payload = buildCurrentCastState(castCode, true);
+    const payload = buildCurrentCastState(castCode, true, castBroadcasting);
     if (!payload) return;
     lastCastPayloadRef.current = payload;
     publishLocalTvCastState(payload);
@@ -1074,7 +1115,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         castCloudTimerRef.current = null;
       }
     };
-  }, [open, castCode, activeSlide, buildCurrentCastState, pushCastCloudState]);
+  }, [open, castCode, castBroadcasting, activeSlide, buildCurrentCastState, pushCastCloudState]);
 
   // Ensure cast room is cleaned up when slideshow modal closes or unmounts
   useEffect(() => {
@@ -2102,7 +2143,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               </>
             )}
 
-            {/* Smart TV & Wired LCD Cast Button (always accessible in preview & present) */}
+            {/* Smart TV, Wired LCD & Mobile QR Cast Button (always accessible in preview & present) */}
             <button
               type="button"
               data-testid="slideshow-tv-cast-btn"
@@ -2110,28 +2151,36 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                 if (castCode) {
                   setCastPopoverOpen((prev) => !prev);
                 } else {
-                  handleStartCasting();
+                  handleOpenCastLobby();
                 }
               }}
-              title="បញ្ចាំងស្លាយទៅ Smart TV (តាមលេខកូដ) ឬអេក្រង់ LCD"
-              aria-label="បញ្ចាំងស្លាយទៅ Smart TV ឬ LCD"
+              title="បញ្ចាំងស្លាយទៅ Smart TV, LCD និងទូរស័ព្ទ (QR Code)"
+              aria-label="បញ្ចាំងស្លាយទៅ Smart TV LCD ឬទូរស័ព្ទ"
               className={`min-h-[34px] px-2 sm:px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shrink-0 ${
                 castCode
-                  ? 'bg-emerald-600/20 border-emerald-500/70 text-emerald-300 hover:bg-emerald-600/30'
+                  ? castBroadcasting
+                    ? 'bg-emerald-600/20 border-emerald-500/70 text-emerald-300 hover:bg-emerald-600/30'
+                    : 'bg-amber-600/20 border-amber-500/70 text-amber-200 hover:bg-amber-600/30'
                   : 'bg-indigo-600/20 border-indigo-500/50 text-indigo-200 hover:bg-indigo-600/35'
               }`}
             >
               {castCode ? (
                 <>
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                  <span
+                    className={`w-2 h-2 rounded-full animate-pulse shrink-0 ${
+                      castBroadcasting ? 'bg-emerald-400' : 'bg-amber-400'
+                    }`}
+                  />
                   <Radio className="w-3.5 h-3.5 shrink-0" />
-                  <span className="tabular-nums">LIVE · {formatTvCodeDisplay(castCode)}</span>
+                  <span className="tabular-nums">
+                    {castBroadcasting ? 'LIVE' : 'រង់ចាំ'} · {formatTvCodeDisplay(castCode)}
+                  </span>
                 </>
               ) : (
                 <>
                   <Tv className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">បញ្ចាំង TV/LCD</span>
-                  <span className="sm:hidden">TV</span>
+                  <span className="hidden sm:inline">បញ្ចាំង TV/QR</span>
+                  <span className="sm:hidden">TV/QR</span>
                 </>
               )}
             </button>
@@ -2149,20 +2198,32 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         </header>
       )}
 
-      {/* Smart TV / Wired LCD Live Cast Control Popover */}
+      {/* Smart TV / Wired LCD / Mobile QR Broadcast Control Popover */}
       {castCode && castPopoverOpen && (
         <div
           data-testid="tv-cast-popover"
-          className="fixed top-12 sm:top-14 right-3 sm:right-5 z-[70] w-[min(340px,calc(100vw-1.5rem))] rounded-2xl bg-slate-900/98 border border-slate-700 shadow-2xl p-4 text-slate-100 space-y-3.5 backdrop-blur-md"
+          className="fixed top-12 sm:top-14 right-3 sm:right-5 z-[70] w-[min(390px,calc(100vw-1.5rem))] max-h-[calc(100vh-4.5rem)] overflow-y-auto rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-4 text-slate-100 space-y-3"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-bold">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span>កំពុងបញ្ចាំងផ្ទាល់ (Admin → TV/LCD)</span>
+              <div
+                className={`flex items-center gap-1.5 text-xs font-bold ${
+                  castBroadcasting ? 'text-emerald-400' : 'text-amber-300'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full animate-pulse ${
+                    castBroadcasting ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span>
+                  {castBroadcasting
+                    ? 'កំពុងបញ្ចាំងផ្ទាល់ស្របពេលគ្នា (LIVE)'
+                    : 'រួចរាល់ — ស្កែន QR ឬភ្ជាប់ TV/LCD ជាមុន'}
+                </span>
               </div>
               <p className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                អេក្រង់ Smart TV / LCD បង្ហាញតែផ្ទាំងស្លាយសុទ្ធ — គ្មានប៊ូតុងកែសម្រួល
+                ទូរស័ព្ទ Smart TV និង LCD ពុំចាំបាច់មានគណនីឡើយ
               </p>
             </div>
             <button
@@ -2175,54 +2236,71 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             </button>
           </div>
 
-          {/* 6-digit Room Code */}
-          <div className="rounded-xl bg-slate-950 border border-slate-700/80 p-3 flex items-center justify-between gap-2">
-            <div>
-              <div className="text-[10px] font-bold text-slate-400">
-                លេខកូដសម្រាប់ Smart TV
-              </div>
-              <div
-                data-testid="tv-cast-code-display"
-                className="text-2xl font-extrabold tracking-[0.2em] text-indigo-300 tabular-nums mt-0.5"
-              >
-                {formatTvCodeDisplay(castCode)}
-              </div>
+          {/* QR Code (Phone) + 6-digit Code (Smart TV) */}
+          <div className="rounded-xl bg-slate-950 border border-slate-700/80 p-3 flex items-center gap-3.5">
+            <div className="flex flex-col items-center shrink-0">
+              <QrCodeImage
+                value={buildTvCastUrl(castCode, 'short')}
+                size={112}
+                alt="QR Code សម្រាប់ស្កែនមើលស្លាយលើទូរស័ព្ទ"
+              />
+              <span className="text-[10px] font-bold text-slate-300 mt-1.5">
+                ស្កែនមើលលើទូរស័ព្ទ
+              </span>
             </div>
-            <button
-              type="button"
-              data-testid="tv-copy-code-btn"
-              onClick={() => void handleCopyCastText(castCode, 'code')}
-              className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold flex items-center gap-1.5 transition shrink-0"
-            >
-              {copiedCastField === 'code' ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>បានចម្លង</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>ចម្លង</span>
-                </>
-              )}
-            </button>
+
+            <div className="flex-1 min-w-0 space-y-2.5">
+              <div>
+                <div className="text-[10px] font-bold text-slate-400">
+                  លេខកូដ Smart TV / ទូរស័ព្ទ
+                </div>
+                <div
+                  data-testid="tv-cast-code-display"
+                  className="text-2xl font-extrabold tracking-[0.16em] text-indigo-300 tabular-nums mt-0.5"
+                >
+                  {formatTvCodeDisplay(castCode)}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                data-testid="tv-copy-code-btn"
+                onClick={() => void handleCopyCastText(castCode, 'code')}
+                className="w-full min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+              >
+                {copiedCastField === 'code' ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>បានចម្លងកូដ</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>ចម្លងលេខកូដ</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
-          {/* Smart TV Direct Link */}
-          <div className="space-y-1.5">
+          {/* Short Link for Smart TV / Phone Browser */}
+          <div className="space-y-1">
             <div className="text-[11px] font-semibold text-slate-300">
-              បើក Browser លើ Smart TV ហើយចូលតំណនេះ៖
+              តំណភ្ជាប់ខ្លី (Smart TV / ទូរស័ព្ទ មិនបាច់គណនី)៖
             </div>
             <div className="flex items-center gap-1.5">
-              <div className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 truncate font-mono">
-                {buildTvCastUrl(castCode, 'tv')}
+              <div
+                data-testid="tv-short-link-display"
+                className="flex-1 min-w-0 px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-800 text-xs text-indigo-200 truncate font-mono font-semibold"
+              >
+                {formatShortDisplayLink(castCode)}
               </div>
               <button
                 type="button"
                 data-testid="tv-copy-link-btn"
-                onClick={() => void handleCopyCastText(buildTvCastUrl(castCode, 'tv'), 'link')}
-                title="ចម្លងតំណភ្ជាប់ Smart TV"
-                className="min-h-[34px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 shrink-0"
+                onClick={() => void handleCopyCastText(buildTvCastUrl(castCode, 'short'), 'link')}
+                title="ចម្លងតំណភ្ជាប់ខ្លី"
+                className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1 shrink-0"
               >
                 {copiedCastField === 'link' ? (
                   <Check className="w-3.5 h-3.5 text-emerald-400" />
@@ -2233,13 +2311,36 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             </div>
           </div>
 
+          {/* Primary Broadcast Start / Pause Control Button */}
+          {!castBroadcasting ? (
+            <button
+              type="button"
+              data-testid="tv-start-broadcast-btn"
+              onClick={handleLaunchBroadcast}
+              className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
+            >
+              <Play className="w-4 h-4 fill-current shrink-0" />
+              <span>ចាប់ផ្តើមបញ្ចាំងស្របពេលគ្នា</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="tv-pause-broadcast-btn"
+              onClick={handlePauseBroadcast}
+              className="w-full min-h-[42px] px-4 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/60 text-amber-200 text-xs font-extrabold flex items-center justify-center gap-2 transition"
+            >
+              <Pause className="w-4 h-4 shrink-0" />
+              <span>ផ្អាកអេក្រង់ទស្សនិកជនទៅផ្ទាំងរង់ចាំ</span>
+            </button>
+          )}
+
           {/* Wired LCD / Extended Screen Direct Window Link */}
           <a
             href={buildTvCastUrl(castCode, 'lcd')}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="tv-open-lcd-link"
-            className="w-full min-h-[42px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 shadow-sm transition"
+            className="w-full min-h-[40px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition"
           >
             <ExternalLink className="w-4 h-4 shrink-0" />
             <span>បើកអេក្រង់ LCD / អេក្រង់ទី ២</span>
@@ -2254,19 +2355,19 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             }`}
           >
             {castCloudStatus === 'live'
-              ? '✓ Smart TV (អ៊ីនធឺណិត) និង LCD ដំណើរការផ្ទាល់ហើយ'
+              ? '✓ Smart TV · ទូរស័ព្ទ (QR) · LCD ភ្ជាប់ផ្ទាល់រួចរាល់ហើយ'
               : castCloudStatus === 'needs-auth'
-                ? 'LCD ដំណើរការហើយ — ចូលគណនី Google ដើម្បីបញ្ចាំងទៅ Smart TV ពីចម្ងាយ'
+                ? 'LCD ដំណើរការហើយ — Admin សូមចូលគណនី Google ដើម្បីផ្ញើទៅ Smart TV & ទូរស័ព្ទ (ទស្សនិកជនមិនបាច់គណនីទេ)'
                 : castCloudStatus === 'error'
                   ? 'LCD ដំណើរការហើយ — មិនអាចផ្ញើទៅអ៊ីនធឺណិតបានទេ (សូមពិនិត្យបណ្តាញ)'
-                  : 'កំពុងភ្ជាប់សេវាបញ្ចាំង Smart TV...'}
+                  : 'កំពុងភ្ជាប់សេវាបញ្ចាំង...'}
           </div>
 
           <button
             type="button"
             data-testid="tv-stop-cast-btn"
             onClick={() => stopCastingSession(true)}
-            className="w-full min-h-[38px] rounded-xl bg-rose-600/20 hover:bg-rose-600 border border-rose-500/50 text-rose-200 hover:text-white text-xs font-bold transition"
+            className="w-full min-h-[36px] rounded-xl bg-rose-600/15 hover:bg-rose-600 border border-rose-500/40 text-rose-200 hover:text-white text-xs font-bold transition"
           >
             បញ្ឈប់ការបញ្ចាំង
           </button>
@@ -2343,11 +2444,21 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => void enterFullscreenPresentation(slideIdx)}
+                        onClick={() => {
+                          if (castCodeRef.current && !castBroadcastingRef.current) {
+                            handleLaunchBroadcast();
+                          } else {
+                            void enterFullscreenPresentation(slideIdx);
+                          }
+                        }}
                         className="w-full lg:w-auto min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-lg transition whitespace-nowrap shrink-0"
                       >
                         <Play className="w-4 h-4 fill-current shrink-0" />
-                        <span>ចាប់ផ្តើមបញ្ចាំងពេញអេក្រង់</span>
+                        <span>
+                          {castCode && !castBroadcasting
+                            ? 'ចាប់ផ្តើមបញ្ចាំងស្របពេលគ្នា'
+                            : 'ចាប់ផ្តើមបញ្ចាំងពេញអេក្រង់'}
+                        </span>
                       </button>
                     </div>
                   </div>

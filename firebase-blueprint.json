@@ -348,6 +348,7 @@
           "enum": ["laser", "spotlight", "arrow"]
         },
         "active": { "type": "boolean" },
+        "broadcasting": { "type": "boolean" },
         "slideJson": {
           "type": "string",
           "maxLength": 900000
@@ -367,6 +368,7 @@
         "pointerNormY",
         "pointerStyle",
         "active",
+        "broadcasting",
         "slideJson",
         "updatedAtMs",
         "updatedAt"

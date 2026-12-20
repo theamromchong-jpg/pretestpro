@@ -214,13 +214,13 @@ service cloud.firestore {
           'code', 'hostUid', 'slideIndex', 'totalSlides',
           'transition', 'durationMs', 'pointerVisible',
           'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'code', 'hostUid', 'slideIndex', 'totalSlides',
           'transition', 'durationMs', 'pointerVisible',
           'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]) &&
         isValidTvCode(data.code) &&
         data.code == code &&
@@ -245,6 +245,7 @@ service cloud.firestore {
           data.pointerStyle == 'arrow'
         ) &&
         data.active is bool &&
+        data.broadcasting is bool &&
         data.slideJson is string && data.slideJson.size() <= 900000 &&
         data.updatedAtMs is int && data.updatedAtMs >= 0 &&
         data.updatedAt is timestamp;
@@ -478,7 +479,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'slideIndex', 'totalSlides', 'transition', 'durationMs',
           'pointerVisible', 'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser() &&

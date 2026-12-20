@@ -916,6 +916,7 @@ export async function publishTvSessionToFirestore(
       pointerNormY: Math.max(0, Math.min(1, Number(state.pointerNormY) || 0)),
       pointerStyle: state.pointerStyle,
       active: Boolean(state.active),
+      broadcasting: Boolean(state.broadcasting),
       slideJson: state.slideJson.slice(0, 900_000),
       updatedAtMs: Math.max(0, Math.floor(state.updatedAtMs || Date.now())),
       updatedAt: serverTimestamp(),
@@ -965,6 +966,7 @@ export function subscribeTvSessionFromFirestore(
         pointerNormY: Math.max(0, Math.min(1, Number(raw.pointerNormY) || 0)),
         pointerStyle: (raw.pointerStyle || 'laser') as TvCastSessionState['pointerStyle'],
         active: Boolean(raw.active),
+        broadcasting: raw.broadcasting !== false,
         slideJson: typeof raw.slideJson === 'string' ? raw.slideJson : '',
         updatedAtMs: Number(raw.updatedAtMs) || 0,
       });

@@ -37,6 +37,8 @@ export interface TvCastSessionState {
   pointerNormY: number;
   pointerStyle: BigPointerStyle;
   active: boolean;
+  /** True once Admin clicks "ចាប់ផ្តើមបញ្ចាំង"; false keeps viewers in synced waiting lobby */
+  broadcasting: boolean;
   slideJson: string;
   updatedAtMs: number;
 }
@@ -74,9 +76,13 @@ export function formatTvCodeDisplay(code: string): string {
 }
 
 /**
- * Reads URL query parameters (?tv=CODE, ?tv=1, ?lcd=CODE) to detect Smart TV / LCD display mode.
+ * Reads URL query parameters (?c=CODE, ?m=CODE, ?tv=CODE, ?tv=1, ?lcd=CODE)
+ * or short paths (/482915, /c/482915, /tv/482915, /live/482915) for account-free viewer mode.
  */
-export function parseTvDisplayLaunchFromSearch(search: string): TvDisplayLaunchMode {
+export function parseTvDisplayLaunchFromLocation(
+  pathname: string,
+  search: string
+): TvDisplayLaunchMode {
   const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
   const lcdParam = params.get('lcd');
   if (lcdParam) {
@@ -84,6 +90,14 @@ export function parseTvDisplayLaunchFromSearch(search: string): TvDisplayLaunchM
     if (isValidTvCode(cleanLcd)) {
       return { mode: 'lcd', code: cleanLcd };
     }
+  }
+  const shortParam = params.get('c') ?? params.get('m');
+  if (shortParam !== null) {
+    const cleanShort = sanitizeTvCode(shortParam);
+    if (isValidTvCode(cleanShort)) {
+      return { mode: 'tv', code: cleanShort };
+    }
+    return { mode: 'tv-entry' };
   }
   const tvParam = params.get('tv');
   if (tvParam !== null) {
@@ -93,16 +107,31 @@ export function parseTvDisplayLaunchFromSearch(search: string): TvDisplayLaunchM
     }
     return { mode: 'tv-entry' };
   }
+
+  const trimmedPath = pathname.replace(/\/+$/, '');
+  const pathMatch = trimmedPath.match(/^\/(?:(?:c|tv|live|join)\/)?([0-9]{6})$/i);
+  if (pathMatch) {
+    return { mode: 'tv', code: pathMatch[1] };
+  }
   return { mode: 'none' };
 }
 
-export function buildTvCastUrl(code: string, kind: 'tv' | 'lcd' = 'tv'): string {
-  if (typeof window === 'undefined') return `?${kind}=${code}`;
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = '';
-  url.searchParams.set(kind, code);
-  return url.toString();
+export function parseTvDisplayLaunchFromSearch(search: string): TvDisplayLaunchMode {
+  return parseTvDisplayLaunchFromLocation('', search);
+}
+
+export function buildTvCastUrl(
+  code: string,
+  kind: 'short' | 'tv' | 'lcd' | 'mobile' = 'short'
+): string {
+  const param = kind === 'lcd' ? 'lcd' : 'c';
+  if (typeof window === 'undefined') return `?${param}=${code}`;
+  return `${window.location.origin}/?${param}=${code}`;
+}
+
+export function formatShortDisplayLink(code: string): string {
+  const full = buildTvCastUrl(code, 'short');
+  return full.replace(/^https?:\/\//i, '');
 }
 
 /**
