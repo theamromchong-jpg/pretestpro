@@ -25,6 +25,7 @@ import {
   Highlighter,
   ImagePlus,
   Italic,
+  Lasso,
   Lock,
   LogOut,
   Maximize2,
@@ -842,25 +843,44 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                 </div>
               </div>
 
-              <button
-                type="button"
-                data-testid="easy-touch-smart-shape-btn"
-                onClick={onToggleSmartShape}
-                aria-pressed={smartShapeEnabled}
-                className={`w-full min-h-[38px] px-3 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-between gap-2 transition ${
-                  smartShapeEnabled
-                    ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
-                    : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-1.5 min-w-0">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">គូសកែរូបរាង & បន្ទាត់ស្វ័យប្រវត្តិ</span>
-                </span>
-                <span className="shrink-0 whitespace-nowrap">
-                  {smartShapeEnabled ? 'បើក' : 'បិទ'}
-                </span>
-              </button>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="easy-touch-tool-lasso"
+                  onClick={() => {
+                    onSelectTool('lasso');
+                    setIsOpen(false);
+                  }}
+                  aria-pressed={tool === 'lasso'}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition ${
+                    tool === 'lasso'
+                      ? 'bg-purple-600 text-white shadow-xs'
+                      : 'bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/50 dark:hover:bg-purple-900/60 text-purple-700 dark:text-purple-200'
+                  }`}
+                >
+                  <Lasso className="w-3.5 h-3.5 shrink-0" />
+                  <span>គូសជ្រើសផ្លាស់ទី</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-smart-shape-btn"
+                  onClick={onToggleSmartShape}
+                  aria-pressed={smartShapeEnabled}
+                  className={`min-h-[38px] px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-between gap-1.5 transition ${
+                    smartShapeEnabled
+                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-1 min-w-0">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">រូបរាងស្វ័យប្រវត្តិ</span>
+                  </span>
+                  <span className="shrink-0 whitespace-nowrap">
+                    {smartShapeEnabled ? 'បើក' : 'បិទ'}
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 

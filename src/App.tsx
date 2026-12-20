@@ -951,7 +951,8 @@ export default function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-10">
+      <div className="flex-1 w-full lg:pl-14 flex flex-col">
+        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 pb-24 lg:pb-10">
         {activeTab === 'dashboard' && (
           <DashboardView
             questions={appData.questions}
@@ -1439,6 +1440,7 @@ export default function App() {
           />
         )}
       </main>
+      </div>
 
       <FloatingTimerWidget
         visible={timerVisible}

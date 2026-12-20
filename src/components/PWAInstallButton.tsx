@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import { Download, Share, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export const PWAInstallButton: React.FC = () => {
+interface PWAInstallButtonProps {
+  compact?: boolean;
+}
+
+export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
@@ -17,10 +21,12 @@ export const PWAInstallButton: React.FC = () => {
         onClick={() => void install()}
         title="ដំឡើងកម្មវិធីលើអេក្រង់ដើម"
         aria-label="ដំឡើងកម្មវិធី"
-        className="p-2 2xl:px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition whitespace-nowrap"
+        className={`rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition whitespace-nowrap ${
+          compact ? 'w-10 h-10 p-0' : 'p-2 2xl:px-2.5'
+        }`}
       >
         <Download className="w-4 h-4 sm:w-5 sm:h-5 2xl:w-4 2xl:h-4 shrink-0" />
-        <span className="hidden 2xl:inline">ដំឡើង</span>
+        {!compact && <span className="hidden 2xl:inline">ដំឡើង</span>}
       </button>
     );
   }
@@ -33,10 +39,12 @@ export const PWAInstallButton: React.FC = () => {
           onClick={() => setShowIOSGuide(true)}
           title="បង្កើត Shortcut លើ iPhone / iPad"
           aria-label="ដំឡើងកម្មវិធីលើ iOS"
-          className="p-2 2xl:px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap"
+          className={`rounded-xl border border-indigo-200 dark:border-indigo-700 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold flex items-center justify-center gap-1.5 transition whitespace-nowrap ${
+            compact ? 'w-10 h-10 p-0' : 'p-2 2xl:px-2.5'
+          }`}
         >
           <Download className="w-4 h-4 sm:w-5 sm:h-5 2xl:w-4 2xl:h-4 shrink-0" />
-          <span className="hidden 2xl:inline">ដំឡើង</span>
+          {!compact && <span className="hidden 2xl:inline">ដំឡើង</span>}
         </button>
 
         {showIOSGuide && (

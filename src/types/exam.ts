@@ -80,7 +80,8 @@ export type PenToolType =
   | 'parabola'
   | 'eraser'
   | 'text'
-  | 'select';
+  | 'select'
+  | 'lasso';
 
 export type KhmerFontId =
   | 'khmer-muollight'
