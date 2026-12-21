@@ -349,6 +349,10 @@
         },
         "active": { "type": "boolean" },
         "broadcasting": { "type": "boolean" },
+        "shareMode": {
+          "type": "string",
+          "enum": ["slides", "screen"]
+        },
         "slideJson": {
           "type": "string",
           "maxLength": 900000
@@ -369,7 +373,41 @@
         "pointerStyle",
         "active",
         "broadcasting",
+        "shareMode",
         "slideJson",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
+    "ScreenSharePeer": {
+      "title": "ScreenSharePeer",
+      "description": "WebRTC SDP/ICE signaling document per viewer for account-free live screen sharing.",
+      "type": "object",
+      "properties": {
+        "peerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerSdp": { "type": "string", "maxLength": 30000 },
+        "answerSdp": { "type": "string", "maxLength": 30000 },
+        "hostCandidates": { "type": "string", "maxLength": 20000 },
+        "viewerCandidates": { "type": "string", "maxLength": 20000 },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "offering", "connected", "closed"]
+        },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "peerId",
+        "offerSdp",
+        "answerSdp",
+        "hostCandidates",
+        "viewerCandidates",
+        "status",
         "updatedAtMs",
         "updatedAt"
       ]
@@ -403,6 +441,10 @@
     "/tvSessions/{code}": {
       "schema": { "$ref": "#/entities/TvSession" },
       "description": "Live slide broadcast rooms keyed by 6-digit code. Readable by exact code for Smart TV browsers; list disabled; writable only by the authenticated host."
+    },
+    "/tvSessions/{code}/peers/{peerId}": {
+      "schema": { "$ref": "#/entities/ScreenSharePeer" },
+      "description": "Per-viewer WebRTC signaling doc for live screen sharing. List allowed only for the authenticated host; viewers may only create/update their own handshake while room is in screen mode."
     }
   }
 }

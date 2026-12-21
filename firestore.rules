@@ -214,13 +214,13 @@ service cloud.firestore {
           'code', 'hostUid', 'slideIndex', 'totalSlides',
           'transition', 'durationMs', 'pointerVisible',
           'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'shareMode', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
           'code', 'hostUid', 'slideIndex', 'totalSlides',
           'transition', 'durationMs', 'pointerVisible',
           'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'shareMode', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]) &&
         isValidTvCode(data.code) &&
         data.code == code &&
@@ -246,7 +246,35 @@ service cloud.firestore {
         ) &&
         data.active is bool &&
         data.broadcasting is bool &&
+        (data.shareMode == 'slides' || data.shareMode == 'screen') &&
         data.slideJson is string && data.slideJson.size() <= 900000 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScreenSharePeer(data, peerId) {
+      return data.keys().hasAll([
+          'peerId', 'offerSdp', 'answerSdp',
+          'hostCandidates', 'viewerCandidates',
+          'status', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'peerId', 'offerSdp', 'answerSdp',
+          'hostCandidates', 'viewerCandidates',
+          'status', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.peerId) &&
+        data.peerId == peerId &&
+        data.offerSdp is string && data.offerSdp.size() <= 30000 &&
+        data.answerSdp is string && data.answerSdp.size() <= 30000 &&
+        data.hostCandidates is string && data.hostCandidates.size() <= 20000 &&
+        data.viewerCandidates is string && data.viewerCandidates.size() <= 20000 &&
+        (
+          data.status == 'waiting' ||
+          data.status == 'offering' ||
+          data.status == 'connected' ||
+          data.status == 'closed'
+        ) &&
         data.updatedAtMs is int && data.updatedAtMs >= 0 &&
         data.updatedAt is timestamp;
     }
@@ -479,12 +507,62 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'slideIndex', 'totalSlides', 'transition', 'durationMs',
           'pointerVisible', 'pointerNormX', 'pointerNormY', 'pointerStyle',
-          'active', 'broadcasting', 'slideJson', 'updatedAtMs', 'updatedAt'
+          'active', 'broadcasting', 'shareMode', 'slideJson', 'updatedAtMs', 'updatedAt'
         ]);
 
       allow delete: if isVerifiedUser() &&
         isValidTvCode(code) &&
         existing().hostUid == request.auth.uid;
+
+      // Account-free WebRTC signaling docs for live screen share (list restricted to verified host)
+      match /peers/{peerId} {
+        allow get: if isValidTvCode(code) && isValidId(peerId);
+        allow list: if isVerifiedUser() &&
+          isValidTvCode(code) &&
+          exists(/databases/$(database)/documents/tvSessions/$(code)) &&
+          get(/databases/$(database)/documents/tvSessions/$(code)).data.hostUid == request.auth.uid;
+
+        allow create: if isValidTvCode(code) &&
+          isValidId(peerId) &&
+          exists(/databases/$(database)/documents/tvSessions/$(code)) &&
+          get(/databases/$(database)/documents/tvSessions/$(code)).data.active == true &&
+          get(/databases/$(database)/documents/tvSessions/$(code)).data.shareMode == 'screen' &&
+          isValidScreenSharePeer(incoming(), peerId) &&
+          incoming().offerSdp == '' &&
+          incoming().answerSdp == '' &&
+          incoming().hostCandidates == '[]' &&
+          incoming().status == 'waiting' &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isValidTvCode(code) &&
+          isValidId(peerId) &&
+          exists(/databases/$(database)/documents/tvSessions/$(code)) &&
+          get(/databases/$(database)/documents/tvSessions/$(code)).data.active == true &&
+          isValidScreenSharePeer(incoming(), peerId) &&
+          incoming().peerId == existing().peerId &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              isVerifiedUser() &&
+              get(/databases/$(database)/documents/tvSessions/$(code)).data.hostUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'offerSdp', 'hostCandidates', 'status', 'updatedAtMs', 'updatedAt'
+              ])
+            ) ||
+            (
+              get(/databases/$(database)/documents/tvSessions/$(code)).data.shareMode == 'screen' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'answerSdp', 'viewerCandidates', 'status', 'updatedAtMs', 'updatedAt'
+              ]) &&
+              (incoming().status == 'connected' || incoming().status == 'offering' || incoming().status == 'closed')
+            )
+          );
+
+        allow delete: if isVerifiedUser() &&
+          isValidTvCode(code) &&
+          exists(/databases/$(database)/documents/tvSessions/$(code)) &&
+          get(/databases/$(database)/documents/tvSessions/$(code)).data.hostUid == request.auth.uid;
+      }
     }
   }
 }

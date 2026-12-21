@@ -917,6 +917,7 @@ export async function publishTvSessionToFirestore(
       pointerStyle: state.pointerStyle,
       active: Boolean(state.active),
       broadcasting: Boolean(state.broadcasting),
+      shareMode: state.shareMode === 'screen' ? 'screen' : 'slides',
       slideJson: state.slideJson.slice(0, 900_000),
       updatedAtMs: Math.max(0, Math.floor(state.updatedAtMs || Date.now())),
       updatedAt: serverTimestamp(),
@@ -967,6 +968,7 @@ export function subscribeTvSessionFromFirestore(
         pointerStyle: (raw.pointerStyle || 'laser') as TvCastSessionState['pointerStyle'],
         active: Boolean(raw.active),
         broadcasting: raw.broadcasting !== false,
+        shareMode: raw.shareMode === 'screen' ? 'screen' : 'slides',
         slideJson: typeof raw.slideJson === 'string' ? raw.slideJson : '',
         updatedAtMs: Number(raw.updatedAtMs) || 0,
       });
@@ -975,6 +977,159 @@ export function subscribeTvSessionFromFirestore(
       onError(error instanceof Error ? error : new Error(String(error)));
     }
   );
+}
+
+export interface ScreenSharePeerDoc {
+  peerId: string;
+  offerSdp: string;
+  answerSdp: string;
+  hostCandidates: string;
+  viewerCandidates: string;
+  status: 'waiting' | 'offering' | 'connected' | 'closed';
+  updatedAtMs: number;
+}
+
+export async function createViewerPeerDoc(
+  code: string,
+  peerId: string
+): Promise<void> {
+  if (!isValidTvCode(code) || !VALID_FIRESTORE_ID_RE.test(peerId)) return;
+  await setDoc(doc(db, 'tvSessions', code, 'peers', peerId), {
+    peerId,
+    offerSdp: '',
+    answerSdp: '',
+    hostCandidates: '[]',
+    viewerCandidates: '[]',
+    status: 'waiting',
+    updatedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function updateViewerPeerDoc(
+  code: string,
+  peerId: string,
+  patch: {
+    answerSdp?: string;
+    viewerCandidates?: string;
+    status: 'offering' | 'connected' | 'closed';
+  }
+): Promise<void> {
+  if (!isValidTvCode(code) || !VALID_FIRESTORE_ID_RE.test(peerId)) return;
+  const payload: Record<string, unknown> = {
+    status: patch.status,
+    updatedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.answerSdp !== undefined) {
+    payload.answerSdp = patch.answerSdp.slice(0, 30_000);
+  }
+  if (patch.viewerCandidates !== undefined) {
+    payload.viewerCandidates = patch.viewerCandidates.slice(0, 20_000);
+  }
+  await updateDoc(doc(db, 'tvSessions', code, 'peers', peerId), payload);
+}
+
+export function subscribeViewerPeerDoc(
+  code: string,
+  peerId: string,
+  onData: (peer: ScreenSharePeerDoc | null) => void
+): Unsubscribe {
+  if (!isValidTvCode(code) || !VALID_FIRESTORE_ID_RE.test(peerId)) {
+    onData(null);
+    return () => undefined;
+  }
+  return onSnapshot(
+    doc(db, 'tvSessions', code, 'peers', peerId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      const raw = snap.data();
+      onData({
+        peerId: String(raw.peerId || peerId),
+        offerSdp: typeof raw.offerSdp === 'string' ? raw.offerSdp : '',
+        answerSdp: typeof raw.answerSdp === 'string' ? raw.answerSdp : '',
+        hostCandidates: typeof raw.hostCandidates === 'string' ? raw.hostCandidates : '[]',
+        viewerCandidates: typeof raw.viewerCandidates === 'string' ? raw.viewerCandidates : '[]',
+        status: (raw.status || 'waiting') as ScreenSharePeerDoc['status'],
+        updatedAtMs: Number(raw.updatedAtMs) || 0,
+      });
+    },
+    () => {
+      onData(null);
+    }
+  );
+}
+
+export function subscribeHostPeersForRoom(
+  code: string,
+  onPeers: (peers: ScreenSharePeerDoc[]) => void
+): Unsubscribe {
+  if (!auth.currentUser?.uid || !isValidTvCode(code)) {
+    onPeers([]);
+    return () => undefined;
+  }
+  const peersRef = collection(db, 'tvSessions', code, 'peers');
+  return onSnapshot(
+    query(peersRef, limit(50)),
+    (snap) => {
+      const list: ScreenSharePeerDoc[] = snap.docs.map((d) => {
+        const raw = d.data();
+        return {
+          peerId: String(raw.peerId || d.id),
+          offerSdp: typeof raw.offerSdp === 'string' ? raw.offerSdp : '',
+          answerSdp: typeof raw.answerSdp === 'string' ? raw.answerSdp : '',
+          hostCandidates: typeof raw.hostCandidates === 'string' ? raw.hostCandidates : '[]',
+          viewerCandidates: typeof raw.viewerCandidates === 'string' ? raw.viewerCandidates : '[]',
+          status: (raw.status || 'waiting') as ScreenSharePeerDoc['status'],
+          updatedAtMs: Number(raw.updatedAtMs) || 0,
+        };
+      });
+      onPeers(list);
+    },
+    () => {
+      onPeers([]);
+    }
+  );
+}
+
+export async function updateHostPeerDoc(
+  code: string,
+  peerId: string,
+  patch: {
+    offerSdp?: string;
+    hostCandidates?: string;
+    status: 'waiting' | 'offering' | 'connected' | 'closed';
+  }
+): Promise<void> {
+  if (!auth.currentUser?.uid || !isValidTvCode(code) || !VALID_FIRESTORE_ID_RE.test(peerId)) {
+    return;
+  }
+  const payload: Record<string, unknown> = {
+    status: patch.status,
+    updatedAtMs: Date.now(),
+    updatedAt: serverTimestamp(),
+  };
+  if (patch.offerSdp !== undefined) {
+    payload.offerSdp = patch.offerSdp.slice(0, 30_000);
+  }
+  if (patch.hostCandidates !== undefined) {
+    payload.hostCandidates = patch.hostCandidates.slice(0, 20_000);
+  }
+  await updateDoc(doc(db, 'tvSessions', code, 'peers', peerId), payload);
+}
+
+export async function deleteHostPeerDoc(code: string, peerId: string): Promise<void> {
+  if (!auth.currentUser?.uid || !isValidTvCode(code) || !VALID_FIRESTORE_ID_RE.test(peerId)) {
+    return;
+  }
+  try {
+    await deleteDoc(doc(db, 'tvSessions', code, 'peers', peerId));
+  } catch {
+    // Ignore cleanup errors
+  }
 }
 
 

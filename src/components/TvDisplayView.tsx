@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Maximize2, MonitorPlay, Smartphone, Tv, WifiOff } from 'lucide-react';
+import { Maximize2, Monitor, MonitorPlay, Smartphone, Tv, WifiOff } from 'lucide-react';
 import { subscribeTvSessionFromFirestore } from '../firebase';
+import {
+  ViewerScreenShareClient,
+  type ScreenShareViewerStatus,
+} from '../utils/screenShare';
 import { formatPenSheetHeaderLabel } from '../utils/generalWorkspace';
 import {
   isPaperBackgroundDark,
@@ -28,7 +32,7 @@ const SLIDE_HEADER_HEIGHT = 72;
 interface TvDisplayViewProps {
   mode: 'tv-entry' | 'tv' | 'lcd';
   initialCode?: string;
-  onExit: () => void;
+  onExit?: () => void;
 }
 
 const NOOP = () => undefined;
@@ -36,7 +40,6 @@ const NOOP = () => undefined;
 export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   mode,
   initialCode = '',
-  onExit,
 }) => {
   const [activeCode, setActiveCode] = useState<string>(() =>
     isValidTvCode(initialCode) ? initialCode : ''
@@ -48,6 +51,9 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
   const [castState, setCastState] = useState<TvCastSessionState | null>(null);
   const [connectionError, setConnectionError] = useState<string>('');
   const [waitingTimedOut, setWaitingTimedOut] = useState<boolean>(false);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenStatus, setScreenStatus] = useState<ScreenShareViewerStatus>('connecting');
+  const screenVideoRef = useRef<HTMLVideoElement | null>(null);
   const [animSeq, setAnimSeq] = useState<number>(0);
   const [direction, setDirection] = useState<SlideDirection>('next');
   const prevSlideIdxRef = useRef<number>(0);
@@ -101,8 +107,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
       if (e.key === 'Escape') {
         if (document.fullscreenElement) {
           void document.exitFullscreen().catch(() => undefined);
-        } else {
-          onExit();
         }
       } else if ((e.key === 'f' || e.key === 'F') && activeCode) {
         if (document.fullscreenElement) {
@@ -114,7 +118,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [activeCode, onExit]);
+  }, [activeCode]);
 
   // Dual-transport subscription: instant local BroadcastChannel/localStorage + Firestore remote sync
   useEffect(() => {
@@ -174,6 +178,47 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     };
   }, [activeCode, mode]);
 
+  // Connect live WebRTC screen-share receiver whenever Admin activates shareMode === 'screen'
+  const isScreenShareActive = Boolean(
+    activeCode &&
+      castState?.active &&
+      castState?.broadcasting &&
+      castState?.shareMode === 'screen'
+  );
+
+  useEffect(() => {
+    if (!isScreenShareActive || !activeCode) {
+      setScreenStream(null);
+      setScreenStatus('connecting');
+      return;
+    }
+
+    const client = new ViewerScreenShareClient(activeCode, mode === 'lcd', {
+      onStream: (stream) => {
+        setScreenStream(stream);
+      },
+      onStatus: (status) => {
+        setScreenStatus(status);
+      },
+    });
+
+    return () => {
+      client.dispose();
+      setScreenStream(null);
+    };
+  }, [isScreenShareActive, activeCode, mode]);
+
+  useEffect(() => {
+    const videoEl = screenVideoRef.current;
+    if (!videoEl) return;
+    if (videoEl.srcObject !== screenStream) {
+      videoEl.srcObject = screenStream;
+    }
+    if (screenStream) {
+      void videoEl.play().catch(() => undefined);
+    }
+  }, [screenStream]);
+
   const handleConnectCode = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = sanitizeTvCode(codeInput);
@@ -218,16 +263,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         data-testid="tv-code-entry-screen"
         className="fixed inset-0 z-[100] bg-slate-950 text-white flex flex-col items-center justify-center p-6 select-none"
       >
-        <button
-          type="button"
-          onClick={onExit}
-          data-testid="tv-entry-exit-btn"
-          className="absolute top-5 left-5 min-h-[42px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold flex items-center gap-2 transition"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>ត្រឡប់ក្រោយ</span>
-        </button>
-
         <div className="w-full max-w-md rounded-3xl bg-slate-900/95 border border-slate-700/80 shadow-2xl p-7 sm:p-8 text-center">
           <div className="w-16 h-16 mx-auto rounded-2xl bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 flex items-center justify-center mb-4">
             <Tv className="w-8 h-8" />
@@ -281,16 +316,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         data-cast-code={activeCode}
         className="fixed inset-0 z-[100] bg-slate-950 text-white flex flex-col items-center justify-center p-6 select-none"
       >
-        <button
-          type="button"
-          onClick={onExit}
-          data-testid="tv-display-exit-btn"
-          className="absolute top-4 right-4 min-h-[38px] px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold flex items-center gap-1.5 opacity-60 hover:opacity-100 transition"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>ចាកចេញ</span>
-        </button>
-
         <div className="text-center max-w-md space-y-4">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-bold">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
@@ -330,16 +355,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         data-testid="tv-waiting-screen"
         className="fixed inset-0 z-[100] bg-slate-950 text-white flex flex-col items-center justify-center p-6 select-none"
       >
-        <button
-          type="button"
-          onClick={onExit}
-          data-testid="tv-display-exit-btn"
-          className="absolute top-4 right-4 min-h-[38px] px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold flex items-center gap-1.5 opacity-60 hover:opacity-100 transition"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>ចាកចេញ</span>
-        </button>
-
         <div className="text-center max-w-md space-y-4">
           <div className="w-16 h-16 mx-auto rounded-2xl bg-slate-900 border border-slate-700 text-indigo-300 flex items-center justify-center">
             {connectionError ? (
@@ -368,7 +383,72 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
     );
   }
 
-  // ── 3) PURE FULLSCREEN SLIDE VIEW (NO Admin Controls, NO Toolbars, NO Prev/Next!) ──
+  // ── 2C) LIVE FULLSCREEN SCREEN SHARE VIEW (Zero account, zero back button) ──
+  if (castState.shareMode === 'screen') {
+    return (
+      <div
+        ref={rootRef}
+        data-testid="tv-screen-share-view"
+        data-cast-code={activeCode}
+        onDoubleClick={handleToggleFullscreen}
+        onClick={() => {
+          if (showRotateHint) setShowRotateHint(false);
+        }}
+        className="fixed inset-0 z-[100] bg-black text-white flex items-center justify-center overflow-hidden select-none"
+      >
+        <video
+          ref={screenVideoRef}
+          autoPlay
+          playsInline
+          muted
+          className="w-full h-full object-contain bg-black"
+        />
+
+        {!screenStream && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-slate-950/95 p-6 text-center">
+            <div className="w-16 h-16 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 flex items-center justify-center">
+              <Monitor className="w-8 h-8 animate-pulse" />
+            </div>
+            <div className="inline-block px-4 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-2xl font-extrabold tracking-[0.2em] text-emerald-300 tabular-nums">
+              {formatTvCodeDisplay(activeCode)}
+            </div>
+            <h2 className="text-lg sm:text-xl font-bold text-white">
+              {screenStatus === 'error'
+                ? 'មិនអាចភ្ជាប់វីដេអូ Share Screen បានទេ — សូមពិនិត្យអ៊ីនធឺណិត'
+                : 'កំពុងភ្ជាប់អេក្រង់ Share Screen ផ្ទាល់ពី Admin...'}
+            </h2>
+            <p className="text-xs text-slate-400 max-w-md leading-relaxed">
+              រូបភាពអេក្រង់ Admin នឹងបង្ហាញនៅទីនេះដោយស្វ័យប្រវត្តិ — ពុំចាំបាច់មានគណនីឡើយ។
+            </p>
+          </div>
+        )}
+
+        {/* Subtle auto-hiding mobile portrait hint */}
+        {showRotateHint && viewport.width < 640 && viewport.height > viewport.width && (
+          <div className="pointer-events-none absolute bottom-4 inset-x-0 flex justify-center z-50 px-4">
+            <div className="px-3.5 py-1.5 rounded-full bg-slate-900/90 border border-slate-700 text-slate-200 text-[11px] font-semibold shadow-lg">
+              បង្វិលទូរស័ព្ទផ្តេកដើម្បីមើលធំជាងមុន
+            </div>
+          </div>
+        )}
+
+        {/* Discreet hover-only Fullscreen toggle */}
+        <div className="absolute top-3 right-3 z-50 flex items-center gap-1.5 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
+          <button
+            type="button"
+            onClick={handleToggleFullscreen}
+            title="ពេញអេក្រង់"
+            aria-label="ពេញអេក្រង់"
+            className="p-2 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-slate-200"
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ── 3) PURE FULLSCREEN SLIDE VIEW (NO Admin Controls, NO Toolbars, NO Prev/Next, NO Back!) ──
   const logicalW = slidePayload.logicalWidth;
   const bodyH = slidePayload.logicalHeight;
   const totalH = bodyH + SLIDE_HEADER_HEIGHT;
@@ -406,7 +486,7 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
         </div>
       )}
 
-      {/* Hidden-by-default corner controls — only revealed on pointer hover/focus */}
+      {/* Hidden-by-default fullscreen button — only revealed on pointer hover/focus */}
       <div className="absolute top-3 right-3 z-50 flex items-center gap-1.5 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-200">
         <button
           type="button"
@@ -416,17 +496,6 @@ export const TvDisplayView: React.FC<TvDisplayViewProps> = ({
           className="p-2 rounded-xl bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-slate-200"
         >
           <Maximize2 className="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          onClick={onExit}
-          data-testid="tv-display-exit-btn"
-          title="ចាកចេញពីអេក្រង់ TV"
-          aria-label="ចាកចេញពីអេក្រង់ TV"
-          className="px-3 py-2 rounded-xl bg-slate-900/85 hover:bg-rose-600 border border-slate-700 text-slate-200 text-xs font-bold flex items-center gap-1"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>ចាកចេញ</span>
         </button>
       </div>
 

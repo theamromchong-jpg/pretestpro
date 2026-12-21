@@ -39,6 +39,8 @@ export interface TvCastSessionState {
   active: boolean;
   /** True once Admin clicks "ចាប់ផ្តើមបញ្ចាំង"; false keeps viewers in synced waiting lobby */
   broadcasting: boolean;
+  /** Active broadcast media: synced slides or live WebRTC screen share */
+  shareMode: 'slides' | 'screen';
   slideJson: string;
   updatedAtMs: number;
 }
@@ -257,9 +259,13 @@ export function loadLocalTvCastState(code: string): TvCastSessionState | null {
   try {
     const raw = window.localStorage.getItem(`${TV_CAST_STORAGE_PREFIX}${code}`);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as TvCastSessionState;
+    const parsed = JSON.parse(raw) as Partial<TvCastSessionState>;
     if (parsed && parsed.code === code && typeof parsed.slideJson === 'string') {
-      return parsed;
+      return {
+        ...(parsed as TvCastSessionState),
+        broadcasting: parsed.broadcasting !== false,
+        shareMode: parsed.shareMode === 'screen' ? 'screen' : 'slides',
+      };
     }
     return null;
   } catch {
@@ -288,9 +294,13 @@ export function subscribeLocalTvCastState(
   try {
     if ('BroadcastChannel' in window) {
       ch = new BroadcastChannel(`${TV_CAST_CHANNEL_PREFIX}${code}`);
-      ch.onmessage = (evt: MessageEvent<TvCastSessionState>) => {
+      ch.onmessage = (evt: MessageEvent<Partial<TvCastSessionState>>) => {
         if (evt.data && evt.data.code === code) {
-          onUpdate(evt.data);
+          onUpdate({
+            ...(evt.data as TvCastSessionState),
+            broadcasting: evt.data.broadcasting !== false,
+            shareMode: evt.data.shareMode === 'screen' ? 'screen' : 'slides',
+          });
         }
       };
     }
@@ -301,9 +311,13 @@ export function subscribeLocalTvCastState(
   const handleStorage = (evt: StorageEvent) => {
     if (evt.key === `${TV_CAST_STORAGE_PREFIX}${code}` && evt.newValue) {
       try {
-        const parsed = JSON.parse(evt.newValue) as TvCastSessionState;
+        const parsed = JSON.parse(evt.newValue) as Partial<TvCastSessionState>;
         if (parsed && parsed.code === code) {
-          onUpdate(parsed);
+          onUpdate({
+            ...(parsed as TvCastSessionState),
+            broadcasting: parsed.broadcasting !== false,
+            shareMode: parsed.shareMode === 'screen' ? 'screen' : 'slides',
+          });
         }
       } catch {
         // Ignore invalid JSON

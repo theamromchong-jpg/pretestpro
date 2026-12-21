@@ -13,7 +13,6 @@ import {
   PenTool,
   ShieldCheck,
   Sun,
-  Tv,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -33,7 +32,6 @@ interface TopNavProps {
   onToggleCalc: () => void;
   timerVisible: boolean;
   onToggleTimerVisible: () => void;
-  onOpenTvReceiver?: () => void;
   authReady: boolean;
   userProfile: UserProfile | null;
   authLoading: boolean;
@@ -98,7 +96,6 @@ export const TopNav: React.FC<TopNavProps> = ({
   onToggleCalc,
   timerVisible,
   onToggleTimerVisible,
-  onOpenTvReceiver,
   authReady,
   userProfile,
   authLoading,
@@ -178,18 +175,6 @@ export const TopNav: React.FC<TopNavProps> = ({
           {/* Mobile / Small Tablet Top-Right Controls (< lg only, where nav is at bottom) */}
           <div className="flex lg:hidden items-center gap-1 sm:gap-1.5 shrink-0">
             <PWAInstallButton />
-            {onOpenTvReceiver && (
-              <button
-                type="button"
-                onClick={onOpenTvReceiver}
-                data-testid="topnav-tv-btn-mobile"
-                title="ទទួលស្លាយលើ Smart TV / LCD"
-                aria-label="ទទួលស្លាយលើ Smart TV"
-                className="p-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 transition"
-              >
-                <Tv className="w-4 h-4 sm:w-5 sm:h-5" />
-              </button>
-            )}
             <button
               type="button"
               onClick={onToggleCalc}
@@ -296,18 +281,6 @@ export const TopNav: React.FC<TopNavProps> = ({
       >
         <div className="flex flex-col items-center gap-2 w-full">
           <PWAInstallButton compact />
-          {onOpenTvReceiver && (
-            <button
-              type="button"
-              onClick={onOpenTvReceiver}
-              data-testid="topnav-tv-btn"
-              title="ទទួលស្លាយលើ Smart TV / LCD"
-              aria-label="ទទួលស្លាយលើ Smart TV"
-              className="w-10 h-10 rounded-xl bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-900/40 dark:hover:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center transition"
-            >
-              <Tv className="w-5 h-5" />
-            </button>
-          )}
           <button
             type="button"
             onClick={onToggleCalc}

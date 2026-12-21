@@ -19,6 +19,7 @@ import {
   LayoutGrid,
   Maximize2,
   Minimize2,
+  MonitorUp,
   MousePointer2,
   Paintbrush,
   Pause,
@@ -31,6 +32,7 @@ import {
   RotateCw,
   Scissors,
   Sparkles,
+  Square,
   Trash2,
   Tv,
   Type,
@@ -119,6 +121,10 @@ import {
   serializeSlideForTvCast,
   type TvCastSessionState,
 } from '../utils/tvCast';
+import {
+  HostScreenShareManager,
+  isScreenShareSupported,
+} from '../utils/screenShare';
 
 const SLIDE_HEADER_HEIGHT = 72;
 const MAX_INK_UNDO_STEPS = 12;
@@ -474,6 +480,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   // Smart TV, Wired LCD & Mobile QR Live Casting state
   const [castCode, setCastCode] = useState<string | null>(null);
   const [castBroadcasting, setCastBroadcasting] = useState<boolean>(false);
+  const [castShareMode, setCastShareMode] = useState<'slides' | 'screen'>('slides');
+  const [castPanelTab, setCastPanelTab] = useState<'slides' | 'screen'>('slides');
+  const [screenShareError, setScreenShareError] = useState<string>('');
+  const [screenSharePeerCount, setScreenSharePeerCount] = useState<number>(0);
   const [castPopoverOpen, setCastPopoverOpen] = useState<boolean>(false);
   const [castCloudStatus, setCastCloudStatus] = useState<
     'idle' | 'live' | 'needs-auth' | 'error'
@@ -483,6 +493,10 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   castCodeRef.current = castCode;
   const castBroadcastingRef = useRef<boolean>(false);
   castBroadcastingRef.current = castBroadcasting;
+  const castShareModeRef = useRef<'slides' | 'screen'>('slides');
+  castShareModeRef.current = castShareMode;
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenShareManagerRef = useRef<HostScreenShareManager | null>(null);
   const pointerNormRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const castCloudTimerRef = useRef<number | null>(null);
   const castPointerCloudAtRef = useRef<number>(0);
@@ -953,6 +967,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
         pointerStyle,
         active: isActive,
         broadcasting: isBroadcasting,
+        shareMode: isActive ? castShareModeRef.current : 'slides',
         slideJson,
         updatedAtMs: Date.now(),
       };
@@ -992,8 +1007,27 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       });
   }, []);
 
+  const cleanupScreenShare = useCallback(() => {
+    if (screenShareManagerRef.current) {
+      screenShareManagerRef.current.dispose();
+      screenShareManagerRef.current = null;
+    }
+    if (screenStreamRef.current) {
+      for (const track of screenStreamRef.current.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          // Ignore stop errors
+        }
+      }
+      screenStreamRef.current = null;
+    }
+    setScreenSharePeerCount(0);
+  }, []);
+
   const stopCastingSession = useCallback(
     (closePopover = true) => {
+      cleanupScreenShare();
       const code = castCodeRef.current;
       if (castCloudTimerRef.current !== null) {
         window.clearTimeout(castCloudTimerRef.current);
@@ -1006,6 +1040,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             ...last,
             active: false,
             broadcasting: false,
+            shareMode: 'slides',
             updatedAtMs: Date.now(),
           });
         }
@@ -1016,14 +1051,118 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       }
       castCodeRef.current = null;
       castBroadcastingRef.current = false;
+      castShareModeRef.current = 'slides';
       lastCastPayloadRef.current = null;
       setCastCode(null);
       setCastBroadcasting(false);
+      setCastShareMode('slides');
+      setCastPanelTab('slides');
+      setScreenShareError('');
       setCastCloudStatus('idle');
       if (closePopover) setCastPopoverOpen(false);
     },
-    []
+    [cleanupScreenShare]
   );
+
+  const handleStopScreenShare = useCallback(
+    (notify = true) => {
+      cleanupScreenShare();
+      castShareModeRef.current = 'slides';
+      setCastShareMode('slides');
+      setScreenShareError('');
+      const code = castCodeRef.current;
+      if (code) {
+        const payload = buildCurrentCastState(code, true, castBroadcastingRef.current);
+        if (payload) {
+          const slidePayload: TvCastSessionState = {
+            ...payload,
+            shareMode: 'slides',
+            updatedAtMs: Date.now(),
+          };
+          lastCastPayloadRef.current = slidePayload;
+          publishLocalTvCastState(slidePayload);
+          pushCastCloudState(slidePayload);
+        }
+      }
+      if (notify) {
+        showSlideToast('បានបញ្ឈប់ Share Screen — ត្រឡប់ទៅផ្ទាំងស្លាយវិញ');
+      }
+    },
+    [cleanupScreenShare, buildCurrentCastState, pushCastCloudState, showSlideToast]
+  );
+
+  const handleStartScreenShare = useCallback(async () => {
+    setScreenShareError('');
+    if (!isScreenShareSupported()) {
+      setScreenShareError(
+        'ឧបករណ៍ ឬកម្មវិធីរុករកនេះមិនគាំទ្រ Share Screen (getDisplayMedia) ទេ។ សូមប្រើលើកុំព្យូទ័រ ឬបន្តប្រើមុខងារ «បញ្ចាំងស្លាយ»។'
+      );
+      return;
+    }
+    const code = castCodeRef.current;
+    if (!code) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: 24, max: 30 },
+        },
+        audio: false,
+      });
+
+      cleanupScreenShare();
+      screenStreamRef.current = stream;
+
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.addEventListener('ended', () => {
+          if (castShareModeRef.current === 'screen') {
+            handleStopScreenShare(true);
+          }
+        });
+      }
+
+      castShareModeRef.current = 'screen';
+      castBroadcastingRef.current = true;
+      setCastShareMode('screen');
+      setCastPanelTab('screen');
+      setCastBroadcasting(true);
+
+      const basePayload = buildCurrentCastState(code, true, true);
+      if (basePayload) {
+        const screenPayload: TvCastSessionState = {
+          ...basePayload,
+          broadcasting: true,
+          shareMode: 'screen',
+          updatedAtMs: Date.now(),
+        };
+        lastCastPayloadRef.current = screenPayload;
+        publishLocalTvCastState(screenPayload);
+        pushCastCloudState(screenPayload);
+      }
+
+      screenShareManagerRef.current = new HostScreenShareManager(code, stream, (count) => {
+        setScreenSharePeerCount(count);
+      });
+
+      showSlideToast('កំពុង Share Screen ផ្ទាល់ទៅ TV · LCD · ទូរស័ព្ទ!');
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'AbortError') {
+        setScreenShareError('បានបោះបង់ការជ្រើសរើសអេក្រង់ Share Screen។');
+      } else {
+        setScreenShareError(
+          'មិនអាចចាប់ផ្តើម Share Screen បានទេ។ សូមសាកល្បងម្តងទៀត ឬប្រើមុខងារ «បញ្ចាំងស្លាយ»។'
+        );
+      }
+    }
+  }, [
+    cleanupScreenShare,
+    handleStopScreenShare,
+    buildCurrentCastState,
+    pushCastCloudState,
+    showSlideToast,
+  ]);
 
   const handleOpenCastLobby = useCallback(() => {
     if (!activeSlide) {
@@ -1033,8 +1172,12 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     const code = generateTvRoomCode();
     castCodeRef.current = code;
     castBroadcastingRef.current = false;
+    castShareModeRef.current = 'slides';
     setCastCode(code);
     setCastBroadcasting(false);
+    setCastShareMode('slides');
+    setCastPanelTab('slides');
+    setScreenShareError('');
     setCastPopoverOpen(true);
     const payload = buildCurrentCastState(code, true, false);
     if (payload) {
@@ -1048,32 +1191,61 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const handleLaunchBroadcast = useCallback(() => {
     const code = castCodeRef.current;
     if (!code) return;
+    if (castShareModeRef.current === 'screen') {
+      cleanupScreenShare();
+      castShareModeRef.current = 'slides';
+      setCastShareMode('slides');
+    }
     castBroadcastingRef.current = true;
     setCastBroadcasting(true);
     setCastPopoverOpen(false);
     const payload = buildCurrentCastState(code, true, true);
     if (payload) {
-      lastCastPayloadRef.current = payload;
-      publishLocalTvCastState(payload);
-      pushCastCloudState(payload);
+      const nextPayload: TvCastSessionState = {
+        ...payload,
+        broadcasting: true,
+        shareMode: 'slides',
+        updatedAtMs: Date.now(),
+      };
+      lastCastPayloadRef.current = nextPayload;
+      publishLocalTvCastState(nextPayload);
+      pushCastCloudState(nextPayload);
     }
     showSlideToast('កំពុងបញ្ចាំងស្របពេលគ្នាលើ Admin · TV · LCD · ទូរស័ព្ទ!');
     void enterFullscreenPresentation(slideIdx);
-  }, [buildCurrentCastState, pushCastCloudState, showSlideToast, enterFullscreenPresentation, slideIdx]);
+  }, [
+    cleanupScreenShare,
+    buildCurrentCastState,
+    pushCastCloudState,
+    showSlideToast,
+    enterFullscreenPresentation,
+    slideIdx,
+  ]);
 
   const handlePauseBroadcast = useCallback(() => {
     const code = castCodeRef.current;
     if (!code) return;
+    if (castShareModeRef.current === 'screen') {
+      cleanupScreenShare();
+      castShareModeRef.current = 'slides';
+      setCastShareMode('slides');
+    }
     castBroadcastingRef.current = false;
     setCastBroadcasting(false);
     const payload = buildCurrentCastState(code, true, false);
     if (payload) {
-      lastCastPayloadRef.current = payload;
-      publishLocalTvCastState(payload);
-      pushCastCloudState(payload);
+      const nextPayload: TvCastSessionState = {
+        ...payload,
+        broadcasting: false,
+        shareMode: 'slides',
+        updatedAtMs: Date.now(),
+      };
+      lastCastPayloadRef.current = nextPayload;
+      publishLocalTvCastState(nextPayload);
+      pushCastCloudState(nextPayload);
     }
     showSlideToast('បានផ្អាកអេក្រង់ទស្សនិកជនទៅផ្ទាំងរង់ចាំ');
-  }, [buildCurrentCastState, pushCastCloudState, showSlideToast]);
+  }, [cleanupScreenShare, buildCurrentCastState, pushCastCloudState, showSlideToast]);
 
   const handleCopyCastText = useCallback(
     async (text: string, field: 'code' | 'link') => {
@@ -2171,9 +2343,18 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                       castBroadcasting ? 'bg-emerald-400' : 'bg-amber-400'
                     }`}
                   />
-                  <Radio className="w-3.5 h-3.5 shrink-0" />
+                  {castShareMode === 'screen' ? (
+                    <MonitorUp className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <Radio className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="tabular-nums">
-                    {castBroadcasting ? 'LIVE' : 'រង់ចាំ'} · {formatTvCodeDisplay(castCode)}
+                    {castShareMode === 'screen'
+                      ? 'SHARE'
+                      : castBroadcasting
+                        ? 'LIVE'
+                        : 'រង់ចាំ'}{' '}
+                    · {formatTvCodeDisplay(castCode)}
                   </span>
                 </>
               ) : (
@@ -2233,6 +2414,44 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
               className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
             >
               <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 2-Tab Mode Switcher: Slideshow Cast vs Live Share Screen */}
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+            <button
+              type="button"
+              data-testid="tv-mode-slides-btn"
+              onClick={() => {
+                setCastPanelTab('slides');
+                if (castShareMode === 'screen') {
+                  handleStopScreenShare(true);
+                }
+              }}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                castPanelTab === 'slides'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              }`}
+            >
+              <Tv className="w-3.5 h-3.5 shrink-0" />
+              <span>បញ្ចាំងស្លាយ</span>
+            </button>
+            <button
+              type="button"
+              data-testid="tv-mode-screen-btn"
+              onClick={() => {
+                setCastPanelTab('screen');
+                setScreenShareError('');
+              }}
+              className={`min-h-[36px] px-2.5 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                castPanelTab === 'screen'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              }`}
+            >
+              <MonitorUp className="w-3.5 h-3.5 shrink-0" />
+              <span>Share Screen</span>
             </button>
           </div>
 
@@ -2311,27 +2530,83 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
             </div>
           </div>
 
-          {/* Primary Broadcast Start / Pause Control Button */}
-          {!castBroadcasting ? (
-            <button
-              type="button"
-              data-testid="tv-start-broadcast-btn"
-              onClick={handleLaunchBroadcast}
-              className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
-            >
-              <Play className="w-4 h-4 fill-current shrink-0" />
-              <span>ចាប់ផ្តើមបញ្ចាំងស្របពេលគ្នា</span>
-            </button>
+          {castPanelTab === 'slides' ? (
+            <>
+              {/* Primary Slideshow Broadcast Start / Pause Control Button */}
+              {!castBroadcasting || castShareMode === 'screen' ? (
+                <button
+                  type="button"
+                  data-testid="tv-start-broadcast-btn"
+                  onClick={handleLaunchBroadcast}
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
+                >
+                  <Play className="w-4 h-4 fill-current shrink-0" />
+                  <span>ចាប់ផ្តើមបញ្ចាំងស្របពេលគ្នា</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="tv-pause-broadcast-btn"
+                  onClick={handlePauseBroadcast}
+                  className="w-full min-h-[42px] px-4 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/60 text-amber-200 text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                >
+                  <Pause className="w-4 h-4 shrink-0" />
+                  <span>ផ្អាកអេក្រង់ទស្សនិកជនទៅផ្ទាំងរង់ចាំ</span>
+                </button>
+              )}
+            </>
           ) : (
-            <button
-              type="button"
-              data-testid="tv-pause-broadcast-btn"
-              onClick={handlePauseBroadcast}
-              className="w-full min-h-[42px] px-4 rounded-xl bg-amber-600/25 hover:bg-amber-600/40 border border-amber-500/60 text-amber-200 text-xs font-extrabold flex items-center justify-center gap-2 transition"
-            >
-              <Pause className="w-4 h-4 shrink-0" />
-              <span>ផ្អាកអេក្រង់ទស្សនិកជនទៅផ្ទាំងរង់ចាំ</span>
-            </button>
+            <div className="space-y-2.5" data-testid="tv-screen-share-panel">
+              {castShareMode === 'screen' ? (
+                <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-300">
+                    <span className="flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>កំពុង Share Screen ផ្ទាល់</span>
+                    </span>
+                    <span className="tabular-nums text-[11px] text-emerald-200">
+                      {screenSharePeerCount} ឧបករណ៍
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-100/80 leading-snug">
+                    Smart TV, LCD និងទូរស័ព្ទដែលស្កែន QR កំពុងមើលអេក្រង់របស់អ្នកផ្ទាល់ដោយមិនបាច់ចូលគណនី។
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="tv-stop-screen-share-btn"
+                    onClick={() => handleStopScreenShare(true)}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current shrink-0" />
+                    <span>បញ្ឈប់ Share Screen (ត្រឡប់ស្លាយ)</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
+                    បង្ហាញអេក្រង់កុំព្យូទ័រ ឬ Tab ផ្ទាល់ទៅ Smart TV, LCD និងទូរស័ព្ទដែលស្កែន QR ដោយប្រើលេខកូដដដែលនេះ — មិនបាច់ផ្លាស់ប្តូរ Link ទេ។
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="tv-start-screen-share-btn"
+                    onClick={() => void handleStartScreenShare()}
+                    className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
+                  >
+                    <MonitorUp className="w-4 h-4 shrink-0" />
+                    <span>ចាប់ផ្តើម Share Screen</span>
+                  </button>
+                </>
+              )}
+
+              {screenShareError && (
+                <div
+                  data-testid="tv-screen-share-error"
+                  className="text-[11px] rounded-xl px-3 py-2 border bg-rose-950/60 border-rose-500/50 text-rose-200 leading-snug"
+                >
+                  {screenShareError}
+                </div>
+              )}
+            </div>
           )}
 
           {/* Wired LCD / Extended Screen Direct Window Link */}

@@ -1733,10 +1733,6 @@ export default function App() {
           playSound('click');
           setTimerVisible((prev) => !prev);
         }}
-        onOpenTvReceiver={() => {
-          playSound('click');
-          setTvLaunchMode({ mode: 'tv-entry' });
-        }}
         authReady={authReady}
         userProfile={userProfile}
         authLoading={authLoading}
