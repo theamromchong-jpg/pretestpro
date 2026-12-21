@@ -27,11 +27,590 @@ type LocalSignalMessage =
   | { type: 'viewer-leave'; peerId: string }
   | { type: 'host-stop' };
 
+export type ScreenShareSourceMode = 'display' | 'app' | 'camera';
+
+export interface ScreenShareCapabilities {
+  supportsDisplayMedia: boolean;
+  supportsAppCanvasMirror: boolean;
+  supportsCameraShare: boolean;
+  isMobileOrTablet: boolean;
+  defaultSource: ScreenShareSourceMode;
+}
+
 export function isScreenShareSupported(): boolean {
   return (
     typeof navigator !== 'undefined' &&
     Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function')
   );
+}
+
+export function isCameraShareSupported(): boolean {
+  return (
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function')
+  );
+}
+
+export function isAppCanvasMirrorSupported(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const probe = document.createElement('canvas');
+    return typeof probe.captureStream === 'function';
+  } catch {
+    return false;
+  }
+}
+
+export function detectIsMobileOrTablet(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|Tablet|Silk|Kindle/i.test(ua)) {
+    return true;
+  }
+  // iPadOS 13+ desktop UA detection
+  if (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1) {
+    return true;
+  }
+  return false;
+}
+
+export function detectScreenShareCapabilities(): ScreenShareCapabilities {
+  const supportsDisplayMedia = isScreenShareSupported();
+  const supportsAppCanvasMirror = isAppCanvasMirrorSupported();
+  const supportsCameraShare = isCameraShareSupported();
+  const isMobileOrTablet = detectIsMobileOrTablet();
+
+  let defaultSource: ScreenShareSourceMode = 'app';
+  if (supportsDisplayMedia && !isMobileOrTablet) {
+    defaultSource = 'display';
+  } else if (supportsAppCanvasMirror) {
+    defaultSource = 'app';
+  } else if (supportsDisplayMedia) {
+    defaultSource = 'display';
+  } else if (supportsCameraShare) {
+    defaultSource = 'camera';
+  }
+
+  return {
+    supportsDisplayMedia,
+    supportsAppCanvasMirror,
+    supportsCameraShare,
+    isMobileOrTablet,
+    defaultSource,
+  };
+}
+
+/**
+ * Acquires a full-screen/window/tab MediaStream on PC and supported browsers/tablets.
+ * Gracefully relaxes constraints if the device rejects frameRate hints.
+ */
+export async function acquireDisplayShareStream(): Promise<MediaStream> {
+  if (!isScreenShareSupported()) {
+    throw Object.assign(new Error('getDisplayMedia not supported'), {
+      name: 'NotSupportedError',
+    });
+  }
+  try {
+    return await navigator.mediaDevices.getDisplayMedia({
+      video: {
+        frameRate: { ideal: 24, max: 30 },
+      },
+      audio: false,
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'OverconstrainedError' || name === 'TypeError') {
+      return await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * Acquires a live rear/front camera MediaStream (great for sharing physical paper/whiteboards
+ * from any Android phone, iPhone, Android tablet, iPad, or laptop webcam).
+ */
+export async function acquireCameraShareStream(
+  facingMode: 'environment' | 'user' = 'environment'
+): Promise<MediaStream> {
+  if (!isCameraShareSupported()) {
+    throw Object.assign(new Error('getUserMedia not supported'), {
+      name: 'NotSupportedError',
+    });
+  }
+  try {
+    return await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: facingMode },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
+      audio: false,
+    });
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    if (name === 'OverconstrainedError' || name === 'TypeError') {
+      return await navigator.mediaDevices.getUserMedia({
+        video: true,
+        audio: false,
+      });
+    }
+    throw err;
+  }
+}
+
+export interface AppMirrorFrameSnapshot {
+  headerLabel: string;
+  questionText: string;
+  paperStyle: string;
+  paperBackgroundCss?: string;
+  paperBackgroundDark?: boolean;
+  logicalWidth: number;
+  logicalHeight: number;
+  wordBlocks: Array<{
+    text: string;
+    fontSize?: number;
+    bold?: boolean;
+    italic?: boolean;
+    color?: string;
+    align?: 'left' | 'center' | 'right' | 'justify';
+  }>;
+  elements: Array<{
+    id: string;
+    type: 'textbox' | 'table' | 'image';
+    x: number;
+    y: number;
+    width: number;
+    height?: number;
+    text?: string;
+    fontSize?: number;
+    bold?: boolean;
+    italic?: boolean;
+    color?: string;
+    boxed?: boolean;
+    rows?: number;
+    cols?: number;
+    cells?: string[][];
+    borderRadius?: number;
+    borderWidth?: number;
+    borderColor?: string;
+    rotation?: number;
+    src?: string;
+    align?: 'left' | 'center' | 'right';
+    zIndex?: number;
+  }>;
+  inkCanvas?: HTMLCanvasElement | null;
+  inkDataUrl?: string;
+  pointerVisible?: boolean;
+  pointerNormX?: number;
+  pointerNormY?: number;
+  pointerStyle?: 'laser' | 'spotlight' | 'arrow';
+}
+
+function drawWrappedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  maxLines = 40,
+  align: CanvasTextAlign = 'left'
+): number {
+  if (!text) return y;
+  ctx.textAlign = align;
+  const paragraphs = text.split('\n');
+  let cursorY = y;
+  let lineCount = 0;
+
+  for (const para of paragraphs) {
+    if (lineCount >= maxLines) break;
+    if (!para) {
+      cursorY += lineHeight * 0.6;
+      lineCount += 1;
+      continue;
+    }
+    // Split by spaces first; for Khmer words without spaces also allow safe char-level wrap
+    const tokens = para.includes(' ') ? para.split(/(\s+)/) : Array.from(para);
+    let line = '';
+    for (const token of tokens) {
+      const candidate = line + token;
+      if (ctx.measureText(candidate).width > maxWidth && line.length > 0) {
+        ctx.fillText(line.trimEnd(), x, cursorY);
+        line = token.trimStart();
+        cursorY += lineHeight;
+        lineCount += 1;
+        if (lineCount >= maxLines) break;
+      } else {
+        line = candidate;
+      }
+    }
+    if (line && lineCount < maxLines) {
+      ctx.fillText(line.trimEnd(), x, cursorY);
+      cursorY += lineHeight;
+      lineCount += 1;
+    }
+  }
+  return cursorY;
+}
+
+function parseFirstColorStop(css?: string): string | null {
+  if (!css) return null;
+  const match = css.match(/(#[0-9a-fA-F]{3,8}|rgba?\([^)]+\))/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Generates a live WebRTC-compatible MediaStream mirroring the app's active slide stage,
+ * real-time pen strokes, text/image elements, and laser pointer at ~18fps.
+ * Works on ALL Android phones/WebAPK, iPhones, iPads, tablets, and desktop browsers.
+ */
+export class AppScreenMirrorStream {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly stream: MediaStream;
+  private readonly getSnapshot: () => AppMirrorFrameSnapshot | null;
+  private readonly imageCache = new Map<string, HTMLImageElement>();
+  private timerId: number | null = null;
+  private disposed = false;
+
+  constructor(
+    getSnapshot: () => AppMirrorFrameSnapshot | null,
+    options?: { width?: number; height?: number; fps?: number }
+  ) {
+    this.getSnapshot = getSnapshot;
+    const width = options?.width ?? 1280;
+    const height = options?.height ?? 720;
+    const fps = options?.fps ?? 18;
+
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = width;
+    this.canvas.height = height;
+    const ctx = this.canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context unavailable');
+    }
+    this.ctx = ctx;
+
+    // Initial frame immediately so WebRTC captures non-black video right away
+    this.renderFrame();
+    this.stream = this.canvas.captureStream(fps);
+
+    const intervalMs = Math.max(40, Math.round(1000 / fps));
+    this.timerId = window.setInterval(() => {
+      if (!this.disposed) {
+        this.renderFrame();
+      }
+    }, intervalMs);
+  }
+
+  getMediaStream(): MediaStream {
+    return this.stream;
+  }
+
+  private getCachedImage(src: string): HTMLImageElement | null {
+    if (!src) return null;
+    const existing = this.imageCache.get(src);
+    if (existing) {
+      return existing.complete && existing.naturalWidth > 0 ? existing : null;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = src;
+    this.imageCache.set(src, img);
+    if (this.imageCache.size > 24) {
+      const oldestKey = this.imageCache.keys().next().value;
+      if (oldestKey) this.imageCache.delete(oldestKey);
+    }
+    return null;
+  }
+
+  private renderFrame() {
+    const { ctx, canvas } = this;
+    const W = canvas.width;
+    const H = canvas.height;
+
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(0, 0, W, H);
+
+    const snap = this.getSnapshot();
+    if (!snap) {
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 28px "Battambang", "Noto Sans Khmer", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('កំពុងរៀបចំអេក្រង់ផ្ទាល់...', W / 2, H / 2);
+      return;
+    }
+
+    const headerH = 72;
+    const totalLogicalW = Math.max(400, snap.logicalWidth);
+    const totalLogicalH = Math.max(300, snap.logicalHeight) + headerH;
+    const pad = 16;
+    const scale = Math.min((W - pad * 2) / totalLogicalW, (H - pad * 2) / totalLogicalH);
+    const drawW = totalLogicalW * scale;
+    const drawH = totalLogicalH * scale;
+    const originX = (W - drawW) / 2;
+    const originY = (H - drawH) / 2;
+
+    ctx.save();
+    ctx.translate(originX, originY);
+    ctx.scale(scale, scale);
+
+    // Rounded card clip
+    ctx.beginPath();
+    ctx.roundRect(0, 0, totalLogicalW, totalLogicalH, 12);
+    ctx.clip();
+
+    // Header band
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, totalLogicalW, headerH);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(0, headerH - 1, totalLogicalW, 1);
+
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#4f46e5';
+    ctx.font = '700 13px "Battambang", "Noto Sans Khmer", sans-serif';
+    ctx.fillText(snap.headerLabel || '', 20, 12);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '700 15px "Battambang", "Noto Sans Khmer", sans-serif';
+    drawWrappedText(ctx, snap.questionText || '', 20, 32, totalLogicalW - 40, 20, 2, 'left');
+
+    // Paper body background
+    const bodyY = headerH;
+    const bodyH = Math.max(300, snap.logicalHeight);
+    const bgSolid = parseFirstColorStop(snap.paperBackgroundCss);
+    const isDark = Boolean(snap.paperBackgroundDark);
+
+    ctx.fillStyle = bgSolid || (isDark ? '#0f172a' : '#ffffff');
+    ctx.fillRect(0, bodyY, totalLogicalW, bodyH);
+
+    // Subtle paper pattern lines (grid / ruled) matching real sheet
+    if (snap.paperStyle.includes('grid')) {
+      ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.18)' : 'rgba(99,102,241,0.16)';
+      ctx.lineWidth = 1;
+      for (let gx = 0; gx < totalLogicalW; gx += 28) {
+        ctx.beginPath();
+        ctx.moveTo(gx, bodyY);
+        ctx.lineTo(gx, bodyY + bodyH);
+        ctx.stroke();
+      }
+      for (let gy = bodyY; gy < bodyY + bodyH; gy += 28) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(totalLogicalW, gy);
+        ctx.stroke();
+      }
+    } else if (snap.paperStyle.includes('ruled') || snap.paperStyle.includes('lined')) {
+      ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.2)' : 'rgba(59,130,246,0.2)';
+      ctx.lineWidth = 1;
+      for (let gy = bodyY + 34; gy < bodyY + bodyH; gy += 34) {
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        ctx.lineTo(totalLogicalW, gy);
+        ctx.stroke();
+      }
+    }
+
+    // Word blocks
+    let wordCursorY = bodyY + 28;
+    for (const block of snap.wordBlocks) {
+      if (!block.text) {
+        wordCursorY += 16;
+        continue;
+      }
+      const fSize = Math.max(11, Math.min(48, block.fontSize ?? 16));
+      ctx.font = `${block.italic ? 'italic ' : ''}${block.bold ? '700 ' : '400 '}${fSize}px "Battambang", "Noto Sans Khmer", sans-serif`;
+      ctx.fillStyle = block.color || (isDark ? '#f8fafc' : '#0f172a');
+      const align =
+        block.align === 'center' ? 'center' : block.align === 'right' ? 'right' : 'left';
+      const anchorX =
+        align === 'center'
+          ? totalLogicalW / 2
+          : align === 'right'
+            ? totalLogicalW - 36
+            : 36;
+      wordCursorY = drawWrappedText(
+        ctx,
+        block.text,
+        anchorX,
+        wordCursorY,
+        totalLogicalW - 72,
+        fSize * 1.55,
+        18,
+        align
+      );
+      wordCursorY += 6;
+      if (wordCursorY > bodyY + bodyH - 20) break;
+    }
+
+    // Sorted paper elements (images, textboxes, and tables)
+    const sortedEls = [...snap.elements].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    for (const el of sortedEls) {
+      ctx.save();
+      const ex = el.x;
+      const ey = bodyY + el.y;
+      const ew = Math.max(10, el.width);
+      const eh = Math.max(24, el.height ?? 48);
+
+      if (el.rotation) {
+        ctx.translate(ex + ew / 2, ey + eh / 2);
+        ctx.rotate((el.rotation * Math.PI) / 180);
+        ctx.translate(-(ex + ew / 2), -(ey + eh / 2));
+      }
+
+      if (el.type === 'image' && el.src) {
+        const img = this.getCachedImage(el.src);
+        if (img) {
+          if (el.borderRadius) {
+            ctx.beginPath();
+            ctx.roundRect(ex, ey, ew, eh, el.borderRadius);
+            ctx.clip();
+          }
+          ctx.drawImage(img, ex, ey, ew, eh);
+          if (el.borderWidth && el.borderColor) {
+            ctx.strokeStyle = el.borderColor;
+            ctx.lineWidth = el.borderWidth;
+            ctx.strokeRect(ex, ey, ew, eh);
+          }
+        }
+      } else if (el.type === 'textbox') {
+        if (el.boxed) {
+          ctx.fillStyle = isDark ? 'rgba(30,41,59,0.85)' : 'rgba(255,255,255,0.92)';
+          ctx.strokeStyle = isDark ? '#64748b' : '#cbd5e1';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(ex, ey, ew, eh, el.borderRadius ?? 6);
+          ctx.fill();
+          ctx.stroke();
+        }
+        const fSize = Math.max(11, Math.min(64, el.fontSize ?? 16));
+        ctx.font = `${el.italic ? 'italic ' : ''}${el.bold ? '700 ' : '400 '}${fSize}px "Battambang", "Noto Sans Khmer", sans-serif`;
+        ctx.fillStyle = el.color || (isDark ? '#f8fafc' : '#0f172a');
+        const align = el.align ?? 'left';
+        const anchorX =
+          align === 'center' ? ex + ew / 2 : align === 'right' ? ex + ew - 8 : ex + 8;
+        drawWrappedText(
+          ctx,
+          el.text || '',
+          anchorX,
+          ey + 8,
+          Math.max(20, ew - 16),
+          fSize * 1.4,
+          24,
+          align
+        );
+      } else if (el.type === 'table' && el.cells && el.cells.length > 0) {
+        const rows = Math.max(1, el.rows ?? el.cells.length);
+        const cols = Math.max(1, el.cols ?? (el.cells[0]?.length || 1));
+        const cellW = ew / cols;
+        const cellH = Math.max(32, Math.min(54, Math.max(32, (el.fontSize ?? 14) * 2.2)));
+        ctx.strokeStyle = isDark ? '#64748b' : '#94a3b8';
+        ctx.lineWidth = 1.2;
+        ctx.font = `400 ${Math.max(11, el.fontSize ?? 14)}px "Battambang", "Noto Sans Khmer", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        for (let r = 0; r < rows; r += 1) {
+          for (let c = 0; c < cols; c += 1) {
+            const cx = ex + c * cellW;
+            const cy = ey + r * cellH;
+            ctx.fillStyle =
+              r === 0
+                ? isDark
+                  ? 'rgba(51,65,85,0.8)'
+                  : 'rgba(241,245,249,0.95)'
+                : isDark
+                  ? 'rgba(15,23,42,0.5)'
+                  : 'rgba(255,255,255,0.85)';
+            ctx.fillRect(cx, cy, cellW, cellH);
+            ctx.strokeRect(cx, cy, cellW, cellH);
+            const cellText = el.cells[r]?.[c] ?? '';
+            if (cellText) {
+              ctx.fillStyle = el.color || (isDark ? '#f8fafc' : '#0f172a');
+              ctx.fillText(cellText.slice(0, 40), cx + 6, cy + cellH / 2, Math.max(8, cellW - 12));
+            }
+          }
+        }
+        ctx.textBaseline = 'top';
+      }
+      ctx.restore();
+    }
+
+    // Live ink layer: prefer active mounted canvas for instant real-time pen strokes!
+    if (snap.inkCanvas && snap.inkCanvas.width > 0 && snap.inkCanvas.height > 0) {
+      ctx.drawImage(snap.inkCanvas, 0, bodyY, totalLogicalW, bodyH);
+    } else if (snap.inkDataUrl) {
+      const inkImg = this.getCachedImage(snap.inkDataUrl);
+      if (inkImg) {
+        ctx.drawImage(inkImg, 0, bodyY, totalLogicalW, bodyH);
+      }
+    }
+
+    // Live laser pointer / spotlight / arrow overlay
+    if (snap.pointerVisible) {
+      const px = (snap.pointerNormX ?? 0.5) * totalLogicalW;
+      const py = (snap.pointerNormY ?? 0.5) * totalLogicalH;
+      ctx.save();
+      if (snap.pointerStyle === 'spotlight') {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.30)';
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(px, py, 32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (snap.pointerStyle === 'arrow') {
+        ctx.translate(px, py);
+        ctx.fillStyle = '#2563eb';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 26);
+        ctx.lineTo(7, 19);
+        ctx.lineTo(13, 30);
+        ctx.lineTo(17, 28);
+        ctx.lineTo(11, 17);
+        ctx.lineTo(20, 17);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.85)';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(px, py, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.timerId !== null) {
+      window.clearInterval(this.timerId);
+      this.timerId = null;
+    }
+    for (const track of this.stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
+    this.imageCache.clear();
+  }
 }
 
 function safeParseCandidates(raw: string): RTCIceCandidateInit[] {

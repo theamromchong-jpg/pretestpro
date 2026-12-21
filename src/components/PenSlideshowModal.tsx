@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bold,
+  Camera,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -28,9 +29,11 @@ import {
   Plus,
   Presentation,
   Radio,
+  RefreshCw,
   RotateCcw,
   RotateCw,
   Scissors,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -122,8 +125,13 @@ import {
   type TvCastSessionState,
 } from '../utils/tvCast';
 import {
+  AppScreenMirrorStream,
   HostScreenShareManager,
-  isScreenShareSupported,
+  acquireCameraShareStream,
+  acquireDisplayShareStream,
+  detectScreenShareCapabilities,
+  type AppMirrorFrameSnapshot,
+  type ScreenShareSourceMode,
 } from '../utils/screenShare';
 
 const SLIDE_HEADER_HEIGHT = 72;
@@ -478,10 +486,16 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const slideToastTimerRef = useRef<number | null>(null);
 
   // Smart TV, Wired LCD & Mobile QR Live Casting state
+  const screenShareCaps = useMemo(() => detectScreenShareCapabilities(), []);
   const [castCode, setCastCode] = useState<string | null>(null);
   const [castBroadcasting, setCastBroadcasting] = useState<boolean>(false);
   const [castShareMode, setCastShareMode] = useState<'slides' | 'screen'>('slides');
   const [castPanelTab, setCastPanelTab] = useState<'slides' | 'screen'>('slides');
+  const [screenShareSource, setScreenShareSource] = useState<ScreenShareSourceMode>(
+    () => screenShareCaps.defaultSource
+  );
+  const [activeScreenSource, setActiveScreenSource] = useState<ScreenShareSourceMode | null>(null);
+  const [cameraFacing, setCameraFacing] = useState<'environment' | 'user'>('environment');
   const [screenShareError, setScreenShareError] = useState<string>('');
   const [screenSharePeerCount, setScreenSharePeerCount] = useState<number>(0);
   const [castPopoverOpen, setCastPopoverOpen] = useState<boolean>(false);
@@ -496,6 +510,8 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
   const castShareModeRef = useRef<'slides' | 'screen'>('slides');
   castShareModeRef.current = castShareMode;
   const screenStreamRef = useRef<MediaStream | null>(null);
+  const appMirrorRef = useRef<AppScreenMirrorStream | null>(null);
+  const mirrorSnapshotRef = useRef<() => AppMirrorFrameSnapshot | null>(() => null);
   const screenShareManagerRef = useRef<HostScreenShareManager | null>(null);
   const pointerNormRef = useRef<{ x: number; y: number }>({ x: 0.5, y: 0.5 });
   const castCloudTimerRef = useRef<number | null>(null);
@@ -1007,10 +1023,96 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       });
   }, []);
 
+  // Always expose latest live slide, elements, ink canvas, and pointer to AppScreenMirrorStream
+  mirrorSnapshotRef.current = () => {
+    if (!activeSlide) return null;
+    const bgCss = resolvePaperBackgroundCss(activeSlide.paperBackground);
+    const bgDark = isPaperBackgroundDark(activeSlide.paperBackground);
+    return {
+      headerLabel: formatPenSheetHeaderLabel(activeSlide.meta),
+      questionText: activeQuestionText,
+      paperStyle: activeSlide.paperStyle,
+      paperBackgroundCss: bgCss || undefined,
+      paperBackgroundDark: bgDark,
+      logicalWidth: Math.max(400, Math.round(activeSlide.logicalWidth)),
+      logicalHeight: Math.max(300, Math.round(activeSlide.logicalHeight)),
+      wordBlocks: activeWordBlocks.map((b) => {
+        const firstRun = b.runs[0];
+        return {
+          text: b.runs.map((r) => r.text).join(''),
+          fontSize: firstRun?.fontSize,
+          bold: firstRun?.bold,
+          italic: firstRun?.italic,
+          color: firstRun?.color,
+          align: b.align,
+        };
+      }),
+      elements: activeElements.map((el, idx) => {
+        if (el.type === 'image') {
+          return {
+            id: el.id,
+            type: 'image' as const,
+            x: el.x,
+            y: el.y,
+            width: el.width,
+            height: el.height,
+            src: el.src,
+            rotation: el.rotation,
+            borderRadius: el.borderRadius,
+            borderWidth: el.borderWidth,
+            borderColor: el.borderColor,
+            zIndex: idx,
+          };
+        }
+        if (el.type === 'table') {
+          return {
+            id: el.id,
+            type: 'table' as const,
+            x: el.x,
+            y: el.y,
+            width: el.width,
+            rows: el.rows,
+            cols: el.cols,
+            cells: el.cells,
+            fontSize: el.fontSize,
+            color: el.color,
+            zIndex: idx,
+          };
+        }
+        return {
+          id: el.id,
+          type: 'textbox' as const,
+          x: el.x,
+          y: el.y,
+          width: el.width,
+          height: el.height,
+          text: el.text,
+          fontSize: el.fontSize,
+          bold: el.bold,
+          italic: el.italic,
+          color: el.color,
+          align: el.align,
+          boxed: el.boxed,
+          zIndex: idx,
+        };
+      }),
+      inkCanvas: viewMode === 'present' ? inkCanvasRef.current : null,
+      inkDataUrl: activeInkDataUrl,
+      pointerVisible: viewMode === 'present' && presentTool === 'pointer' && pointerVisible,
+      pointerNormX: pointerNormRef.current.x,
+      pointerNormY: pointerNormRef.current.y,
+      pointerStyle,
+    };
+  };
+
   const cleanupScreenShare = useCallback(() => {
     if (screenShareManagerRef.current) {
       screenShareManagerRef.current.dispose();
       screenShareManagerRef.current = null;
+    }
+    if (appMirrorRef.current) {
+      appMirrorRef.current.dispose();
+      appMirrorRef.current = null;
     }
     if (screenStreamRef.current) {
       for (const track of screenStreamRef.current.getTracks()) {
@@ -1022,6 +1124,7 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
       }
       screenStreamRef.current = null;
     }
+    setActiveScreenSource(null);
     setScreenSharePeerCount(0);
   }, []);
 
@@ -1091,78 +1194,144 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
     [cleanupScreenShare, buildCurrentCastState, pushCastCloudState, showSlideToast]
   );
 
-  const handleStartScreenShare = useCallback(async () => {
-    setScreenShareError('');
-    if (!isScreenShareSupported()) {
-      setScreenShareError(
-        'ឧបករណ៍ ឬកម្មវិធីរុករកនេះមិនគាំទ្រ Share Screen (getDisplayMedia) ទេ។ សូមប្រើលើកុំព្យូទ័រ ឬបន្តប្រើមុខងារ «បញ្ចាំងស្លាយ»។'
-      );
-      return;
-    }
-    const code = castCodeRef.current;
-    if (!code) return;
+  const handleStartScreenShare = useCallback(
+    async (requestedSource?: ScreenShareSourceMode, overrideFacing?: 'environment' | 'user') => {
+      setScreenShareError('');
+      const code = castCodeRef.current;
+      if (!code) return;
 
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          frameRate: { ideal: 24, max: 30 },
-        },
-        audio: false,
-      });
+      let chosen: ScreenShareSourceMode = requestedSource ?? screenShareSource;
+      const facing = overrideFacing ?? cameraFacing;
 
-      cleanupScreenShare();
-      screenStreamRef.current = stream;
+      const startWithStream = (stream: MediaStream, actualSource: ScreenShareSourceMode) => {
+        screenStreamRef.current = stream;
+        setActiveScreenSource(actualSource);
+        setScreenShareSource(actualSource);
 
-      const videoTrack = stream.getVideoTracks()[0];
-      if (videoTrack) {
-        videoTrack.addEventListener('ended', () => {
-          if (castShareModeRef.current === 'screen') {
-            handleStopScreenShare(true);
+        if (actualSource !== 'app') {
+          const videoTrack = stream.getVideoTracks()[0];
+          if (videoTrack) {
+            videoTrack.addEventListener('ended', () => {
+              if (castShareModeRef.current === 'screen') {
+                handleStopScreenShare(true);
+              }
+            });
           }
+        }
+
+        castShareModeRef.current = 'screen';
+        castBroadcastingRef.current = true;
+        setCastShareMode('screen');
+        setCastPanelTab('screen');
+        setCastBroadcasting(true);
+
+        const basePayload = buildCurrentCastState(code, true, true);
+        if (basePayload) {
+          const screenPayload: TvCastSessionState = {
+            ...basePayload,
+            broadcasting: true,
+            shareMode: 'screen',
+            updatedAtMs: Date.now(),
+          };
+          lastCastPayloadRef.current = screenPayload;
+          publishLocalTvCastState(screenPayload);
+          pushCastCloudState(screenPayload);
+        }
+
+        screenShareManagerRef.current = new HostScreenShareManager(code, stream, (count) => {
+          setScreenSharePeerCount(count);
         });
+
+        if (actualSource === 'app') {
+          showSlideToast('កំពុង Share អេក្រង់ផ្ទាល់ទៅ TV · LCD · ទូរស័ព្ទ!');
+        } else if (actualSource === 'camera') {
+          showSlideToast('កំពុង Share កាមេរ៉ាផ្ទាល់ទៅ TV · LCD · ទូរស័ព្ទ!');
+        } else {
+          showSlideToast('កំពុង Share Screen ផ្ទាល់ទៅ TV · LCD · ទូរស័ព្ទ!');
+        }
+      };
+
+      const startAppMirrorFallback = () => {
+        cleanupScreenShare();
+        const mirror = new AppScreenMirrorStream(() => mirrorSnapshotRef.current(), {
+          width: 1280,
+          height: 720,
+          fps: 18,
+        });
+        appMirrorRef.current = mirror;
+        startWithStream(mirror.getMediaStream(), 'app');
+      };
+
+      // If full-screen capture is requested but unavailable on this phone/tablet, smoothly use Live App Mirror
+      if (chosen === 'display' && !screenShareCaps.supportsDisplayMedia) {
+        if (screenShareCaps.supportsAppCanvasMirror) {
+          chosen = 'app';
+        } else if (screenShareCaps.supportsCameraShare) {
+          chosen = 'camera';
+        } else {
+          setScreenShareError('ឧបករណ៍នេះមិនគាំទ្រការថតវីដេអូផ្ទាល់ទេ សូមបន្តប្រើ «បញ្ចាំងស្លាយ»។');
+          return;
+        }
       }
 
-      castShareModeRef.current = 'screen';
-      castBroadcastingRef.current = true;
-      setCastShareMode('screen');
-      setCastPanelTab('screen');
-      setCastBroadcasting(true);
-
-      const basePayload = buildCurrentCastState(code, true, true);
-      if (basePayload) {
-        const screenPayload: TvCastSessionState = {
-          ...basePayload,
-          broadcasting: true,
-          shareMode: 'screen',
-          updatedAtMs: Date.now(),
-        };
-        lastCastPayloadRef.current = screenPayload;
-        publishLocalTvCastState(screenPayload);
-        pushCastCloudState(screenPayload);
+      if (chosen === 'app') {
+        try {
+          if (!screenShareCaps.supportsAppCanvasMirror) {
+            setScreenShareError('កម្មវិធីរុករកនេះមិនគាំទ្រអេក្រង់ផ្ទាល់ទេ សូមប្រើ «បញ្ចាំងស្លាយ» ឬ «កាមេរ៉ា»។');
+            return;
+          }
+          startAppMirrorFallback();
+        } catch {
+          setScreenShareError('មិនអាចចាប់ផ្តើមអេក្រង់ផ្ទាល់បានទេ សូមសាកល្បងម្តងទៀត។');
+        }
+        return;
       }
 
-      screenShareManagerRef.current = new HostScreenShareManager(code, stream, (count) => {
-        setScreenSharePeerCount(count);
-      });
-
-      showSlideToast('កំពុង Share Screen ផ្ទាល់ទៅ TV · LCD · ទូរស័ព្ទ!');
-    } catch (err) {
-      const name = err instanceof Error ? err.name : '';
-      if (name === 'NotAllowedError' || name === 'AbortError') {
-        setScreenShareError('បានបោះបង់ការជ្រើសរើសអេក្រង់ Share Screen។');
-      } else {
-        setScreenShareError(
-          'មិនអាចចាប់ផ្តើម Share Screen បានទេ។ សូមសាកល្បងម្តងទៀត ឬប្រើមុខងារ «បញ្ចាំងស្លាយ»។'
-        );
+      if (chosen === 'camera') {
+        try {
+          const stream = await acquireCameraShareStream(facing);
+          cleanupScreenShare();
+          setCameraFacing(facing);
+          startWithStream(stream, 'camera');
+        } catch (err) {
+          const name = err instanceof Error ? err.name : '';
+          if (name === 'NotAllowedError' || name === 'AbortError') {
+            setScreenShareError('សូមអនុញ្ញាតសិទ្ធិប្រើកាមេរ៉ា ដើម្បី Share ផ្ទាល់។');
+          } else {
+            setScreenShareError('មិនអាចបើកកាមេរ៉ាបានទេ សូមសាកល្បងជ្រើស «អេក្រង់ផ្ទាល់» ជំនួសវិញ។');
+          }
+        }
+        return;
       }
-    }
-  }, [
-    cleanupScreenShare,
-    handleStopScreenShare,
-    buildCurrentCastState,
-    pushCastCloudState,
-    showSlideToast,
-  ]);
+
+      // Full-screen / window / tab capture (PC & supported browsers/tablets)
+      try {
+        const stream = await acquireDisplayShareStream();
+        cleanupScreenShare();
+        startWithStream(stream, 'display');
+      } catch (err) {
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'AbortError') {
+          setScreenShareError('បានបោះបង់ការជ្រើសរើសអេក្រង់ — អ្នកអាចជ្រើស «អេក្រង់ផ្ទាល់» ដើម្បី Share ភ្លាមៗបាន។');
+        } else if (screenShareCaps.supportsAppCanvasMirror) {
+          // Automatic seamless fallback for mobile/tablet browsers blocking getDisplayMedia
+          startAppMirrorFallback();
+        } else {
+          setScreenShareError('មិនអាចចាប់ផ្តើម Share Screen បានទេ សូមសាកល្បងជ្រើស «អេក្រង់ផ្ទាល់»។');
+        }
+      }
+    },
+    [
+      screenShareSource,
+      cameraFacing,
+      screenShareCaps,
+      cleanupScreenShare,
+      handleStopScreenShare,
+      buildCurrentCastState,
+      pushCastCloudState,
+      showSlideToast,
+    ]
+  );
 
   const handleOpenCastLobby = useCallback(() => {
     if (!activeSlide) {
@@ -2558,24 +2727,62 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
           ) : (
             <div className="space-y-2.5" data-testid="tv-screen-share-panel">
               {castShareMode === 'screen' ? (
-                <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-3 space-y-2">
+                <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/50 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2 text-xs font-bold text-emerald-300">
                     <span className="flex items-center gap-1.5">
                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>កំពុង Share Screen ផ្ទាល់</span>
+                      <span>
+                        {activeScreenSource === 'camera'
+                          ? 'កំពុង Share កាមេរ៉ាផ្ទាល់'
+                          : activeScreenSource === 'app'
+                            ? 'កំពុង Share អេក្រង់ផ្ទាល់'
+                            : 'កំពុង Share Screen ពេញ'}
+                      </span>
                     </span>
                     <span className="tabular-nums text-[11px] text-emerald-200">
                       {screenSharePeerCount} ឧបករណ៍
                     </span>
                   </div>
                   <p className="text-[11px] text-emerald-100/80 leading-snug">
-                    Smart TV, LCD និងទូរស័ព្ទដែលស្កែន QR កំពុងមើលអេក្រង់របស់អ្នកផ្ទាល់ដោយមិនបាច់ចូលគណនី។
+                    {activeScreenSource === 'app'
+                      ? 'រាល់ការសរសេរ គូរ ប្តូរស្លាយ និង Pointer នឹងផ្សាយផ្ទាល់ទៅ TV, LCD និងទូរស័ព្ទភ្លាមៗ។'
+                      : 'Smart TV, LCD និងទូរស័ព្ទដែលស្កែន QR កំពុងមើលផ្ទាល់ដោយមិនបាច់ចូលគណនី។'}
                   </p>
+                  {activeScreenSource === 'app' && (
+                    <button
+                      type="button"
+                      data-testid="tv-mirror-present-btn"
+                      onClick={() => {
+                        setCastPopoverOpen(false);
+                        void enterFullscreenPresentation(slideIdx);
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current shrink-0" />
+                      <span>បន្តសរសេរ & បញ្ចាំងផ្ទាល់</span>
+                    </button>
+                  )}
+                  {activeScreenSource === 'camera' && (
+                    <button
+                      type="button"
+                      data-testid="tv-flip-camera-btn"
+                      onClick={() => {
+                        const nextFacing = cameraFacing === 'environment' ? 'user' : 'environment';
+                        void handleStartScreenShare('camera', nextFacing);
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        ប្តូរកាមេរ៉ា ({cameraFacing === 'environment' ? 'មុខ' : 'ក្រោយ'})
+                      </span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     data-testid="tv-stop-screen-share-btn"
                     onClick={() => handleStopScreenShare(true)}
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
+                    className="w-full min-h-[40px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold flex items-center justify-center gap-2 transition"
                   >
                     <Square className="w-3.5 h-3.5 fill-current shrink-0" />
                     <span>បញ្ឈប់ Share Screen (ត្រឡប់ស្លាយ)</span>
@@ -2583,17 +2790,88 @@ export const PenSlideshowModal: React.FC<PenSlideshowModalProps> = ({
                 </div>
               ) : (
                 <>
+                  {/* Universal 3-Source Selector: works on Phone, Tablet & PC */}
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-950 border border-slate-800">
+                    <button
+                      type="button"
+                      data-testid="tv-source-app-btn"
+                      onClick={() => {
+                        setScreenShareSource('app');
+                        setScreenShareError('');
+                      }}
+                      className={`min-h-[42px] px-1.5 py-1.5 rounded-lg text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition ${
+                        screenShareSource === 'app'
+                          ? 'bg-emerald-600/25 border border-emerald-500/70 text-emerald-200'
+                          : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                      <span className="leading-none">អេក្រង់ផ្ទាល់</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tv-source-display-btn"
+                      onClick={() => {
+                        setScreenShareSource('display');
+                        setScreenShareError('');
+                      }}
+                      className={`min-h-[42px] px-1.5 py-1.5 rounded-lg text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition ${
+                        screenShareSource === 'display'
+                          ? 'bg-emerald-600/25 border border-emerald-500/70 text-emerald-200'
+                          : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                      }`}
+                    >
+                      <MonitorUp className="w-3.5 h-3.5 shrink-0" />
+                      <span className="leading-none">អេក្រង់ពេញ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="tv-source-camera-btn"
+                      onClick={() => {
+                        setScreenShareSource('camera');
+                        setScreenShareError('');
+                      }}
+                      className={`min-h-[42px] px-1.5 py-1.5 rounded-lg text-[11px] font-bold flex flex-col items-center justify-center gap-1 transition ${
+                        screenShareSource === 'camera'
+                          ? 'bg-emerald-600/25 border border-emerald-500/70 text-emerald-200'
+                          : 'border border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                      }`}
+                    >
+                      <Camera className="w-3.5 h-3.5 shrink-0" />
+                      <span className="leading-none">កាមេរ៉ា</span>
+                    </button>
+                  </div>
+
                   <p className="text-[11px] text-slate-300 leading-relaxed bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
-                    បង្ហាញអេក្រង់កុំព្យូទ័រ ឬ Tab ផ្ទាល់ទៅ Smart TV, LCD និងទូរស័ព្ទដែលស្កែន QR ដោយប្រើលេខកូដដដែលនេះ — មិនបាច់ផ្លាស់ប្តូរ Link ទេ។
+                    {screenShareSource === 'app'
+                      ? 'ដំណើរការលើទូរស័ព្ទ Tablet និងកុំព្យូទ័រគ្រប់ប្រភេទ — ផ្សាយស្លាយ ការសរសេរផ្ទាល់ និង Pointer ទៅ TV, LCD និងទូរស័ព្ទ។'
+                      : screenShareSource === 'camera'
+                        ? 'បើកកាមេរ៉ាទូរស័ព្ទ/Tablet (មុខ ឬក្រោយ) ដើម្បីបង្ហាញក្រដាស ឬក្តារខៀនផ្ទាល់ទៅ TV, LCD និងទូរស័ព្ទ។'
+                        : screenShareCaps.supportsDisplayMedia
+                          ? 'បង្ហាញអេក្រង់កុំព្យូទ័រ កម្មវិធី ឬ Tab ពេញទៅ TV, LCD និងទូរស័ព្ទដោយប្រើលេខកូដដដែល។'
+                          : 'លើទូរស័ព្ទ/Tablet នេះ នឹងប្តូរទៅ «អេក្រង់ផ្ទាល់» ដោយស្វ័យប្រវត្តិពេលចុចចាប់ផ្តើម ដើម្បី Share បានភ្លាមៗ។'}
                   </p>
+
                   <button
                     type="button"
                     data-testid="tv-start-screen-share-btn"
-                    onClick={() => void handleStartScreenShare()}
+                    onClick={() => void handleStartScreenShare(screenShareSource)}
                     className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold flex items-center justify-center gap-2 shadow-lg transition"
                   >
-                    <MonitorUp className="w-4 h-4 shrink-0" />
-                    <span>ចាប់ផ្តើម Share Screen</span>
+                    {screenShareSource === 'camera' ? (
+                      <Camera className="w-4 h-4 shrink-0" />
+                    ) : screenShareSource === 'app' ? (
+                      <Smartphone className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <MonitorUp className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {screenShareSource === 'camera'
+                        ? 'ចាប់ផ្តើម Share កាមេរ៉ា'
+                        : screenShareSource === 'app'
+                          ? 'ចាប់ផ្តើម Share អេក្រង់ផ្ទាល់'
+                          : 'ចាប់ផ្តើម Share Screen'}
+                    </span>
                   </button>
                 </>
               )}
