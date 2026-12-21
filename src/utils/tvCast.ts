@@ -126,7 +126,15 @@ export function buildTvCastUrl(
 ): string {
   const param = kind === 'lcd' ? 'lcd' : 'c';
   if (typeof window === 'undefined') return `?${param}=${code}`;
-  return `${window.location.origin}/?${param}=${code}`;
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.pathname = url.pathname.replace(
+    /\/(?:(?:c|tv|live|join)\/)?[0-9]{6}\/?$/i,
+    '/'
+  );
+  url.searchParams.set(param, code);
+  return url.toString();
 }
 
 export function formatShortDisplayLink(code: string): string {
