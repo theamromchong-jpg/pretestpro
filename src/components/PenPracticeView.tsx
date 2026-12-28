@@ -199,6 +199,7 @@ import { PenSlideshowModal } from './PenSlideshowModal';
 import { EasyTouchFloatingMenu, renderEasyTouchLogoSvg } from './EasyTouchFloatingMenu';
 import {
   getEasyTouchLogoHotspot,
+  isPointInsideEasyTouchPointerLogo,
   loadEasyTouchLogo,
   loadEasyTouchNoRing,
   loadEasyTouchSize,
@@ -570,7 +571,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const pageLockedRef = useRef<boolean>(false);
   const fullScreenModeRef = useRef<boolean>(false);
   const zoomLockedRef = useRef<boolean>(false);
+  const manualZoomUnlockedRef = useRef<boolean>(false);
   const easyTouchPointerModeRef = useRef<boolean>(false);
+  const easyTouchPointerPosRef = useRef<{
+    x: number;
+    y: number;
+    pressing: boolean;
+  } | null>(null);
+  const pointerLogoTapRef = useRef<{
+    activeDown: {
+      pointerId: number;
+      startX: number;
+      startY: number;
+      startedOnLogo: boolean;
+      moved: boolean;
+    } | null;
+    lastTap: {
+      x: number;
+      y: number;
+      at: number;
+    } | null;
+  }>({ activeDown: null, lastTap: null });
   paperZoomRef.current = paperZoom;
   paperBaseScaleRef.current = paperBaseScale;
   paperSizeRef.current = paperSize;
@@ -579,6 +600,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   fullScreenModeRef.current = fullScreenMode;
   zoomLockedRef.current = zoomLocked;
   easyTouchPointerModeRef.current = easyTouchPointerMode;
+  easyTouchPointerPosRef.current = easyTouchPointerPos;
 
   // Drawing tool & Keyboard Word / Table / Image element state
   const [tool, setTool] = useState<PenToolType>('pen');
@@ -608,19 +630,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     }
   });
   const handleToggleUseLayersOnSelect = useCallback(() => {
-    setUseLayersOnSelect((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem('smart_exam_pro_use_layers_on_select_v1', String(next));
-      } catch {
-        // Ignore storage errors
-      }
-      if (!next) {
-        setShowLayersPanel(false);
-      }
-      return next;
-    });
-  }, []);
+    const next = !useLayersOnSelect;
+    setUseLayersOnSelect(next);
+    try {
+      window.localStorage.setItem('smart_exam_pro_use_layers_on_select_v1', String(next));
+    } catch {
+      // Ignore storage errors
+    }
+    if (!next) {
+      setShowLayersPanel(false);
+    }
+  }, [useLayersOnSelect]);
   const [, setLayerTick] = useState<number>(0);
   const [paperStyle, setPaperStyle] = useState<PaperStyle>('paper-exam');
   const [paperBackground, setPaperBackground] = useState<PaperBackgroundConfig>(
@@ -1171,6 +1191,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -1232,6 +1254,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -1393,6 +1417,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -1465,6 +1491,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -1979,6 +2007,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -2039,6 +2069,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperZoom(1);
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
+    manualZoomUnlockedRef.current = false;
+    zoomLockedRef.current = false;
     setZoomLocked(false);
     setFullScreenMode(true);
     setToolbarHidden(true);
@@ -2077,29 +2109,25 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (activeQ) {
       saveCurrentPageSnapshot(activeQ.id, activePageIndex);
     }
-    setToolbarHidden((prev) => {
-      const next = !prev;
-      if (next) {
-        setShowEasyTouch(true);
-        setFullScreenMode(true);
-      }
-      return next;
-    });
+    const next = !toolbarHidden;
+    setToolbarHidden(next);
+    if (next) {
+      setShowEasyTouch(true);
+      setFullScreenMode(true);
+    }
   };
 
   const handleToggleEasyTouch = () => {
-    setShowEasyTouch((prev) => {
-      const next = !prev;
-      if (!next) {
-        if (toolbarHidden) setToolbarHidden(false);
-        if (!pageLockedRef.current && fullScreenModeRef.current) {
-          setFullScreenMode(false);
-        }
-        setEasyTouchPointerMode(false);
-        setEasyTouchPointerPos(null);
+    const next = !showEasyTouch;
+    setShowEasyTouch(next);
+    if (!next) {
+      if (toolbarHidden) setToolbarHidden(false);
+      if (!pageLockedRef.current && fullScreenModeRef.current) {
+        setFullScreenMode(false);
       }
-      return next;
-    });
+      setEasyTouchPointerMode(false);
+      setEasyTouchPointerPos(null);
+    }
   };
 
   const handleChangeEasyTouchLogoId = (nextId: EasyTouchLogoId) => {
@@ -2113,36 +2141,43 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleToggleEasyTouchNoRing = () => {
-    setEasyTouchNoRing((prev) => {
-      const next = !prev;
-      saveEasyTouchNoRing(next);
-      return next;
-    });
+    const next = !easyTouchNoRing;
+    setEasyTouchNoRing(next);
+    saveEasyTouchNoRing(next);
   };
 
+  const exitEasyTouchPointerMode = useCallback(() => {
+    easyTouchPointerModeRef.current = false;
+    easyTouchPointerPosRef.current = null;
+    pointerLogoTapRef.current = { activeDown: null, lastTap: null };
+    setEasyTouchPointerMode(false);
+    setEasyTouchPointerPos(null);
+  }, []);
+
   const handleToggleEasyTouchPointerMode = () => {
-    setEasyTouchPointerMode((prev) => {
-      const next = !prev;
-      if (next) {
-        setSelectedElementId(null);
-        const wrapper = wrapperRef.current;
-        if (wrapper) {
-          setEasyTouchPointerPos({
-            x: Math.round(wrapper.clientWidth / 2),
-            y: Math.round(wrapper.clientHeight / 2),
-            pressing: false,
-          });
-        }
-        onNotify('កំពុងប្រើ Logo Easy Touch ធ្វើជា Pointer ចង្អុល', 'info');
-      } else {
-        setEasyTouchPointerPos(null);
-      }
-      return next;
-    });
+    const next = !easyTouchPointerModeRef.current;
+    if (next) {
+      setSelectedElementId(null);
+      const wrapper = wrapperRef.current;
+      const initialPos = {
+        x: wrapper ? Math.round(wrapper.clientWidth / 2) : 200,
+        y: wrapper ? Math.round(wrapper.clientHeight / 2) : 200,
+        pressing: false,
+      };
+      easyTouchPointerModeRef.current = true;
+      easyTouchPointerPosRef.current = initialPos;
+      pointerLogoTapRef.current = { activeDown: null, lastTap: null };
+      setEasyTouchPointerMode(true);
+      setEasyTouchPointerPos(initialPos);
+    } else {
+      exitEasyTouchPointerMode();
+    }
   };
 
   const handleToggleZoomLock = () => {
     const next = !zoomLockedRef.current;
+    manualZoomUnlockedRef.current = !next;
+    zoomLockedRef.current = next;
     setZoomLocked(next);
     onNotify(
       next
@@ -2783,31 +2818,30 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const logicalH = logicalSizeRef.current.height;
     const baseScale = paperBaseScaleRef.current;
 
-    setPaperZoom((prevZoom) => {
-      const nextZoom = clampPaperZoom(prevZoom + delta);
-      if (nextZoom !== prevZoom) {
-        const cx = wrapperW / 2;
-        const cy = paperPanRef.current.y === 0 && prevZoom <= 1 ? 0 : wrapperH / 2;
-        setPaperPan((prevPan) => {
-          const prevEff = baseScale * prevZoom;
-          const nextEff = baseScale * nextZoom;
-          const anchorX = (cx - prevPan.x) / prevEff;
-          const anchorY = (cy - prevPan.y) / prevEff;
-          return clampPaperPan(
-            {
-              x: cx - anchorX * nextEff,
-              y: cy - anchorY * nextEff,
-            },
-            wrapperW,
-            wrapperH,
-            logicalW,
-            logicalH,
-            nextEff
-          );
-        });
-      }
-      return nextZoom;
-    });
+    const prevZoom = paperZoomRef.current;
+    const nextZoom = clampPaperZoom(prevZoom + delta);
+    if (nextZoom !== prevZoom) {
+      const cx = wrapperW / 2;
+      const cy = paperPanRef.current.y === 0 && prevZoom <= 1 ? 0 : wrapperH / 2;
+      setPaperZoom(nextZoom);
+      setPaperPan((prevPan) => {
+        const prevEff = baseScale * prevZoom;
+        const nextEff = baseScale * nextZoom;
+        const anchorX = (cx - prevPan.x) / prevEff;
+        const anchorY = (cy - prevPan.y) / prevEff;
+        return clampPaperPan(
+          {
+            x: cx - anchorX * nextEff,
+            y: cy - anchorY * nextEff,
+          },
+          wrapperW,
+          wrapperH,
+          logicalW,
+          logicalH,
+          nextEff
+        );
+      });
+    }
   };
 
   const handleFitPaperPage = () => {
@@ -3096,6 +3130,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setPaperZoom(1);
       setPaperPan({ x: 0, y: 0 });
       setPageLocked(false);
+      manualZoomUnlockedRef.current = false;
+      zoomLockedRef.current = false;
       setZoomLocked(false);
       setFullScreenMode(true);
       setToolbarHidden(true);
@@ -3238,8 +3274,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const next = !palmRejection;
     setPalmRejection(next);
     if (next) {
+      manualZoomUnlockedRef.current = false;
+      if (!zoomLockedRef.current) {
+        zoomLockedRef.current = true;
+        setZoomLocked(true);
+      }
       onNotify(
-        'បានបើក Huawei Pen Only (អាចប្រើម្រាមដៃពីរពង្រីក/រំកិលក្រដាសបាន)',
+        'បានបើក Huawei Pen Only (បានចាក់សោរការពង្រីកបង្រួមស្វ័យប្រវត្តិ)',
         'success'
       );
     } else {
@@ -4298,16 +4339,40 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       easyTouchPointerModeRef.current &&
       !(e.pointerType === 'touch' && activeTouchesRef.current.size >= 2)
     ) {
-      const targetEl = e.target as HTMLElement | null;
-      if (!targetEl?.closest('[data-testid="pointer-mode-banner"]')) {
-        const wrapper = wrapperRef.current;
-        if (wrapper) {
-          const wRect = wrapper.getBoundingClientRect();
-          setEasyTouchPointerPos({
-            x: Math.max(0, Math.min(wRect.width, e.clientX - wRect.left)),
-            y: Math.max(0, Math.min(wRect.height, e.clientY - wRect.top)),
-            pressing: true,
-          });
+      const wrapper = wrapperRef.current;
+      if (wrapper) {
+        const wRect = wrapper.getBoundingClientRect();
+        const relX = Math.max(0, Math.min(wRect.width, e.clientX - wRect.left));
+        const relY = Math.max(0, Math.min(wRect.height, e.clientY - wRect.top));
+        const curPos = easyTouchPointerPosRef.current;
+        const startedOnLogo = Boolean(
+          curPos &&
+            isPointInsideEasyTouchPointerLogo(
+              relX,
+              relY,
+              curPos.x,
+              curPos.y,
+              easyTouchLogoSize,
+              easyTouchLogoId,
+              easyTouchNoRing
+            )
+        );
+        pointerLogoTapRef.current.activeDown = {
+          pointerId: e.pointerId,
+          startX: relX,
+          startY: relY,
+          startedOnLogo,
+          moved: false,
+        };
+        if (!startedOnLogo) {
+          pointerLogoTapRef.current.lastTap = null;
+          const nextPos = { x: relX, y: relY, pressing: true };
+          easyTouchPointerPosRef.current = nextPos;
+          setEasyTouchPointerPos(nextPos);
+        } else if (curPos) {
+          const nextPos = { ...curPos, pressing: true };
+          easyTouchPointerPosRef.current = nextPos;
+          setEasyTouchPointerPos(nextPos);
         }
       }
     }
@@ -4376,11 +4441,23 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const wrapper = wrapperRef.current;
       if (wrapper) {
         const wRect = wrapper.getBoundingClientRect();
-        setEasyTouchPointerPos({
-          x: Math.max(0, Math.min(wRect.width, e.clientX - wRect.left)),
-          y: Math.max(0, Math.min(wRect.height, e.clientY - wRect.top)),
-          pressing: e.buttons > 0 || e.pointerType !== 'mouse',
-        });
+        const relX = Math.max(0, Math.min(wRect.width, e.clientX - wRect.left));
+        const relY = Math.max(0, Math.min(wRect.height, e.clientY - wRect.top));
+        const activeDown = pointerLogoTapRef.current.activeDown;
+        if (activeDown && activeDown.pointerId === e.pointerId) {
+          if (Math.hypot(relX - activeDown.startX, relY - activeDown.startY) > 10) {
+            activeDown.moved = true;
+          }
+        }
+        if (!activeDown || !activeDown.startedOnLogo || activeDown.moved) {
+          const nextPos = {
+            x: relX,
+            y: relY,
+            pressing: e.buttons > 0 || e.pointerType !== 'mouse',
+          };
+          easyTouchPointerPosRef.current = nextPos;
+          setEasyTouchPointerPos(nextPos);
+        }
       }
     }
 
@@ -4426,7 +4503,45 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
   const handleWrapperPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
     if (easyTouchPointerModeRef.current) {
-      setEasyTouchPointerPos((prev) => (prev ? { ...prev, pressing: false } : prev));
+      const activeDown = pointerLogoTapRef.current.activeDown;
+      pointerLogoTapRef.current.activeDown = null;
+      if (
+        e.type !== 'pointercancel' &&
+        activeDown &&
+        activeDown.pointerId === e.pointerId &&
+        activeDown.startedOnLogo &&
+        !activeDown.moved
+      ) {
+        const wrapper = wrapperRef.current;
+        const wRect = wrapper?.getBoundingClientRect();
+        const relX = wRect
+          ? Math.max(0, Math.min(wRect.width, e.clientX - wRect.left))
+          : activeDown.startX;
+        const relY = wRect
+          ? Math.max(0, Math.min(wRect.height, e.clientY - wRect.top))
+          : activeDown.startY;
+        const now = Date.now();
+        const prevTap = pointerLogoTapRef.current.lastTap;
+        if (prevTap && now - prevTap.at <= 480 && Math.hypot(relX - prevTap.x, relY - prevTap.y) <= 48) {
+          if (e.pointerType === 'touch') {
+            activeTouchesRef.current.delete(e.pointerId);
+            if (activeTouchesRef.current.size < 2) {
+              pinchStateRef.current = null;
+            }
+          }
+          exitEasyTouchPointerMode();
+          return;
+        }
+        pointerLogoTapRef.current.lastTap = { x: relX, y: relY, at: now };
+      } else if (activeDown && activeDown.moved) {
+        pointerLogoTapRef.current.lastTap = null;
+      }
+
+      setEasyTouchPointerPos((prev) => {
+        const next = prev ? { ...prev, pressing: false } : prev;
+        easyTouchPointerPosRef.current = next;
+        return next;
+      });
     }
     if (e.pointerType !== 'touch') return;
     activeTouchesRef.current.delete(e.pointerId);
@@ -4687,6 +4802,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (tool === 'select') return;
     if (params.pointerType === 'touch' && activeTouchesRef.current.size >= 2) return;
     if (palmRejection && params.pointerType === 'touch') return;
+
+    if (
+      !zoomLockedRef.current &&
+      (!manualZoomUnlockedRef.current || params.pointerType === 'pen')
+    ) {
+      manualZoomUnlockedRef.current = false;
+      zoomLockedRef.current = true;
+      setZoomLocked(true);
+    }
 
     if (tool === 'lasso') {
       const canvasEl = canvasRef.current;
@@ -8082,11 +8206,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 type="button"
                 data-testid="toggle-multiselect-btn"
                 onClick={() => {
-                  setMultiSelectMode((prev) => {
-                    const next = !prev;
-                    if (next) setTool('select');
-                    return next;
-                  });
+                  const next = !multiSelectMode;
+                  setMultiSelectMode(next);
+                  if (next) setTool('select');
                 }}
                 aria-pressed={multiSelectMode}
                 title="បិទ/បើក ជ្រើសធាតុច្រើន (ឬប្រើ Shift+Click)"
@@ -9514,9 +9636,35 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerMove={handleWrapperPointerMove}
         onPointerUp={handleWrapperPointerUpOrCancel}
         onPointerCancel={handleWrapperPointerUpOrCancel}
+        onDoubleClick={(e) => {
+          if (!easyTouchPointerModeRef.current) return;
+          const wrapper = wrapperRef.current;
+          const curPos = easyTouchPointerPosRef.current;
+          if (!wrapper || !curPos) return;
+          const wRect = wrapper.getBoundingClientRect();
+          const relX = Math.max(0, Math.min(wRect.width, e.clientX - wRect.left));
+          const relY = Math.max(0, Math.min(wRect.height, e.clientY - wRect.top));
+          if (
+            isPointInsideEasyTouchPointerLogo(
+              relX,
+              relY,
+              curPos.x,
+              curPos.y,
+              easyTouchLogoSize,
+              easyTouchLogoId,
+              easyTouchNoRing
+            )
+          ) {
+            exitEasyTouchPointerMode();
+          }
+        }}
         onPointerLeave={(e) => {
           if (easyTouchPointerModeRef.current && e.pointerType === 'mouse') {
-            setEasyTouchPointerPos((prev) => (prev ? { ...prev, pressing: false } : null));
+            setEasyTouchPointerPos((prev) => {
+              const next = prev ? { ...prev, pressing: false } : prev;
+              easyTouchPointerPosRef.current = next;
+              return next;
+            });
           }
         }}
         style={{
@@ -9933,6 +10081,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 data-logo={easyTouchLogoId}
                 data-logo-size={easyTouchLogoSize}
                 data-logo-noring={easyTouchNoRing ? 'true' : 'false'}
+                title="ចុចពីរដងដើម្បីត្រឡប់ទៅមុខងារសរសេរ"
                 aria-hidden="true"
                 style={{
                   width: `${easyTouchLogoSize}px`,
@@ -9959,34 +10108,6 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             </>
           );
         })()}
-
-        {easyTouchPointerMode && (
-          <div
-            data-testid="pointer-mode-banner"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[44] px-3 py-1.5 rounded-2xl bg-slate-900/90 text-white shadow-lg border border-white/15 flex items-center gap-2 text-xs font-bold backdrop-blur-md"
-          >
-            {renderEasyTouchLogoSvg(
-              easyTouchLogoId,
-              penColor,
-              palmRejection,
-              'w-5 h-5',
-              easyTouchNoRing
-            )}
-            <span className="whitespace-nowrap">កំពុងប្រើ Logo ជា Pointer ចង្អុល</span>
-            <button
-              type="button"
-              data-testid="exit-pointer-mode-btn"
-              onClick={() => {
-                setEasyTouchPointerMode(false);
-                setEasyTouchPointerPos(null);
-              }}
-              className="px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold whitespace-nowrap transition"
-            >
-              បិទ Pointer
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Footer Controls (Hidden during Full-Page Lock so canvas fills screen height) */}
@@ -10288,11 +10409,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onInsertTable={handleInsertTable}
             onTriggerImageUpload={() => imageInputRef.current?.click()}
             onToggleMultiSelect={() => {
-              setMultiSelectMode((prev) => {
-                const next = !prev;
-                if (next) setTool('select');
-                return next;
-              });
+              const next = !multiSelectMode;
+              setMultiSelectMode(next);
+              if (next) setTool('select');
             }}
             onCopySelected={handleCopySelectedElements}
             onPasteElements={handlePasteCopiedElements}

@@ -14,6 +14,7 @@ import {
   didExceedEasyTouchDragThreshold,
   getDefaultEasyTouchPosition,
   getEasyTouchLogoHotspot,
+  isPointInsideEasyTouchPointerLogo,
   isValidEasyTouchLogoId,
   positionToRatio,
   ratioToPosition,
@@ -112,3 +113,22 @@ test('clampEasyTouchSize and getEasyTouchLogoHotspot enforce valid bounds across
     assert.ok(bare.yRatio > 0 && bare.yRatio < 1);
   }
 });
+
+test('isPointInsideEasyTouchPointerLogo detects taps on logo body including hotspot offsets', () => {
+  // Hand logo in no-ring mode at (200, 300), size 60px
+  assert.equal(
+    isPointInsideEasyTouchPointerLogo(200, 300, 200, 300, 60, 'hand', true),
+    true
+  );
+  // Center of hand logo visually sits below the fingertip hotspot
+  assert.equal(
+    isPointInsideEasyTouchPointerLogo(205, 330, 200, 300, 60, 'hand', true),
+    true
+  );
+  // Far away tap on canvas is outside logo bounds
+  assert.equal(
+    isPointInsideEasyTouchPointerLogo(340, 420, 200, 300, 60, 'hand', true),
+    false
+  );
+});
+

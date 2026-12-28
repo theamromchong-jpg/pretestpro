@@ -642,6 +642,12 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (pointerMode) {
+      setIsOpen(false);
+    }
+  }, [pointerMode]);
+
   useLayoutEffect(() => {
     if (!isOpen || !menuRef.current) return;
     const rect = menuRef.current.getBoundingClientRect();
@@ -819,49 +825,49 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         />
       )}
 
-      {/* Draggable Easy Touch Compact Logo Orb */}
-      <button
-        type="button"
-        data-testid="easy-touch-orb"
-        data-logo={logoId}
-        data-logo-size={effectiveOrbSize}
-        data-logo-noring={logoNoRing ? 'true' : 'false'}
-        data-pointer-mode={pointerMode ? 'true' : 'false'}
-        aria-label="បើក ឬបិទម៉ឺនុយរហ័ស Easy Touch"
-        aria-expanded={isOpen}
-        title="ចុចដើម្បីបើកឧបករណ៍ ឬអូសដាក់ទីតាំងណាមួយ"
-        onPointerDown={handleOrbPointerDown}
-        onPointerMove={handleOrbPointerMove}
-        onPointerUp={(e) => finishOrbPointer(e, false)}
-        onPointerCancel={(e) => finishOrbPointer(e, true)}
-        onClick={handleOrbClick}
-        style={{
-          width: `${effectiveOrbSize}px`,
-          height: `${effectiveOrbSize}px`,
-          transform: `translate3d(${orbPos.x}px, ${orbPos.y}px, 0)${
-            isDragging ? ' scale(1.06)' : ''
-          }`,
-          touchAction: 'none',
-        }}
-        className={`fixed top-0 left-0 z-[60] flex items-center justify-center select-none transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-          logoNoRing
-            ? 'rounded-xl bg-transparent ring-0 shadow-none opacity-95 hover:opacity-100'
-            : isOpen || isDragging
-              ? 'rounded-full opacity-100 bg-slate-900/95 dark:bg-slate-800/95 ring-2 ring-blue-400 shadow-[0_12px_28px_rgba(15,23,42,0.42)]'
-              : pointerMode
-                ? 'rounded-full opacity-100 bg-slate-900/90 dark:bg-slate-800/90 ring-2 ring-rose-400 shadow-[0_10px_24px_rgba(244,63,94,0.38)] backdrop-blur-md'
+      {/* Draggable Easy Touch Compact Logo Orb (hidden during live pointer mode so only one logo shows) */}
+      {!pointerMode && (
+        <button
+          type="button"
+          data-testid="easy-touch-orb"
+          data-logo={logoId}
+          data-logo-size={effectiveOrbSize}
+          data-logo-noring={logoNoRing ? 'true' : 'false'}
+          data-pointer-mode="false"
+          aria-label="បើក ឬបិទម៉ឺនុយរហ័ស Easy Touch"
+          aria-expanded={isOpen}
+          title="ចុចដើម្បីបើកឧបករណ៍ ឬអូសដាក់ទីតាំងណាមួយ"
+          onPointerDown={handleOrbPointerDown}
+          onPointerMove={handleOrbPointerMove}
+          onPointerUp={(e) => finishOrbPointer(e, false)}
+          onPointerCancel={(e) => finishOrbPointer(e, true)}
+          onClick={handleOrbClick}
+          style={{
+            width: `${effectiveOrbSize}px`,
+            height: `${effectiveOrbSize}px`,
+            transform: `translate3d(${orbPos.x}px, ${orbPos.y}px, 0)${
+              isDragging ? ' scale(1.06)' : ''
+            }`,
+            touchAction: 'none',
+          }}
+          className={`fixed top-0 left-0 z-[60] flex items-center justify-center select-none transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+            logoNoRing
+              ? 'rounded-xl bg-transparent ring-0 shadow-none opacity-95 hover:opacity-100'
+              : isOpen || isDragging
+                ? 'rounded-full opacity-100 bg-slate-900/95 dark:bg-slate-800/95 ring-2 ring-blue-400 shadow-[0_12px_28px_rgba(15,23,42,0.42)]'
                 : 'rounded-full opacity-85 hover:opacity-100 bg-slate-900/80 dark:bg-slate-800/85 ring-2 ring-white/85 dark:ring-slate-500/85 shadow-[0_8px_22px_rgba(15,23,42,0.32)] backdrop-blur-md'
-        }`}
-      >
-        {renderEasyTouchLogoSvg(
-          logoId,
-          activeAccentColor,
-          palmRejection,
-          'w-8 h-8',
-          logoNoRing,
-          Math.round(effectiveOrbSize * (logoNoRing ? 0.92 : 0.72))
-        )}
-      </button>
+          }`}
+        >
+          {renderEasyTouchLogoSvg(
+            logoId,
+            activeAccentColor,
+            palmRejection,
+            'w-8 h-8',
+            logoNoRing,
+            Math.round(effectiveOrbSize * (logoNoRing ? 0.92 : 0.72))
+          )}
+        </button>
+      )}
 
       {/* Expanded Complete Easy Touch Command Center */}
       {isOpen && (

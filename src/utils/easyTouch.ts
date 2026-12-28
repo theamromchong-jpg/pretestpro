@@ -143,6 +143,29 @@ export function getEasyTouchLogoHotspot(
   }
 }
 
+export function isPointInsideEasyTouchPointerLogo(
+  px: number,
+  py: number,
+  pointerX: number,
+  pointerY: number,
+  logoSize: number,
+  logoId: EasyTouchLogoId,
+  noRing: boolean,
+  padding?: number
+): boolean {
+  const hotspot = getEasyTouchLogoHotspot(logoId, noRing);
+  const safeSize = clampEasyTouchSize(logoSize);
+  const left = pointerX - safeSize * hotspot.xRatio;
+  const top = pointerY - safeSize * hotspot.yRatio;
+  const pad = padding ?? Math.max(14, Math.round(safeSize * 0.25));
+  return (
+    px >= left - pad &&
+    px <= left + safeSize + pad &&
+    py >= top - pad &&
+    py <= top + safeSize + pad
+  );
+}
+
 export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   if (max < min) return min;
