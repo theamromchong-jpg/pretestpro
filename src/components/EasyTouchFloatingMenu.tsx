@@ -80,13 +80,13 @@ import {
 import {
   EASY_TOUCH_LOGO_OPTIONS,
   EASY_TOUCH_MARGIN,
-  EASY_TOUCH_ORB_SIZE,
+  EASY_TOUCH_MAX_ORB_SIZE,
+  EASY_TOUCH_MIN_ORB_SIZE,
   clampEasyTouchPosition,
+  clampEasyTouchSize,
   computeEasyTouchMenuAnchor,
   didExceedEasyTouchDragThreshold,
-  loadEasyTouchLogo,
   loadEasyTouchPosition,
-  saveEasyTouchLogo,
   saveEasyTouchPosition,
   type EasyTouchLogoId,
   type EasyTouchPoint,
@@ -201,210 +201,269 @@ interface EasyTouchFloatingMenuProps {
   onHideEasyTouch: () => void;
   onExit: () => void;
   isFullViewport?: boolean;
+  logoId: EasyTouchLogoId;
+  onChangeLogoId: (id: EasyTouchLogoId) => void;
+  logoSize: number;
+  onChangeLogoSize: (size: number) => void;
+  logoNoRing: boolean;
+  onToggleLogoNoRing: () => void;
+  pointerMode: boolean;
+  onTogglePointerMode: () => void;
 }
 
-function renderEasyTouchLogoSvg(
+export function renderEasyTouchLogoSvg(
   logoId: EasyTouchLogoId,
   activeAccentColor: string,
   palmRejection: boolean,
-  sizeClass: string = 'w-8 h-8'
+  sizeClass: string = 'w-8 h-8',
+  noRing: boolean = false,
+  pixelSize?: number
 ): React.ReactNode {
   const innerRingStroke = logoId === 'laser' ? '#f43f5e' : activeAccentColor;
+  const strokeWidthBare = noRing ? 1.25 : 0.9;
 
   return (
     <svg
       viewBox="0 0 40 40"
-      className={`${sizeClass} pointer-events-none shrink-0`}
+      style={{
+        ...(pixelSize ? { width: `${pixelSize}px`, height: `${pixelSize}px` } : {}),
+        ...(noRing ? { filter: 'drop-shadow(0 2px 5px rgba(15,23,42,0.45))' } : {}),
+      }}
+      className={`${pixelSize ? '' : sizeClass} pointer-events-none shrink-0`}
       aria-hidden="true"
     >
-      <circle
-        cx="20"
-        cy="20"
-        r="16.5"
-        fill="none"
-        stroke={palmRejection ? '#34d399' : '#e2e8f0'}
-        strokeOpacity={palmRejection ? 0.95 : 0.45}
-        strokeWidth="2"
-      />
-      <circle
-        cx="20"
-        cy="20"
-        r="12.5"
-        fill="#1e293b"
-        stroke={innerRingStroke}
-        strokeWidth="1.6"
-      />
-
-      {logoId === 'hand' && (
-        <g>
-          <circle cx="18.6" cy="10.8" r="2.6" fill={activeAccentColor} fillOpacity="0.4" />
-          <path
-            d="M18.6 10.6C19.5 10.6 20.1 11.2 20.1 12.1V17.4C20.8 16.9 21.7 17.0 22.2 17.7C22.9 17.3 23.8 17.5 24.3 18.2C25.0 17.9 25.9 18.3 26.0 19.2V23.5C26.0 26.7 23.4 28.9 20.1 28.9H18.9C16.6 28.9 14.9 27.6 14.0 25.6L12.3 21.8C11.9 21.0 12.4 20.1 13.3 19.9C14.1 19.7 14.9 20.2 15.3 20.9L17.1 23.3V12.1C17.1 11.2 17.7 10.6 18.6 10.6Z"
-            fill="#ffffff"
-            stroke="#0f172a"
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
-          <circle cx="18.6" cy="12.1" r="1.0" fill={activeAccentColor} />
-        </g>
-      )}
-
-      {logoId === 'arrow' && (
-        <g>
-          <path
-            d="M14.2 10.6L26.8 18.4L20.8 20.3L23.9 26.5L21.3 27.9L18.2 21.7L14.2 25.9Z"
-            fill="#ffffff"
-            stroke="#0f172a"
-            strokeWidth="1.0"
-            strokeLinejoin="round"
-          />
-          <circle cx="15.4" cy="12.5" r="1.2" fill={activeAccentColor} />
-        </g>
-      )}
-
-      {logoId === 'laser' && (
-        <g>
-          <circle cx="20" cy="20" r="8.8" fill="#fb7185" fillOpacity="0.24" />
-          <circle cx="20" cy="20" r="5.6" fill="#f43f5e" fillOpacity="0.52" />
-          <line
-            x1="20"
-            y1="10.2"
-            x2="20"
-            y2="14.2"
-            stroke="#fda4af"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-          <line
-            x1="20"
-            y1="25.8"
-            x2="20"
-            y2="29.8"
-            stroke="#fda4af"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-          <line
-            x1="10.2"
-            y1="20"
-            x2="14.2"
-            y2="20"
-            stroke="#fda4af"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
-          <line
-            x1="25.8"
-            y1="20"
-            x2="29.8"
-            y2="20"
-            stroke="#fda4af"
-            strokeWidth="1.4"
-            strokeLinecap="round"
-          />
+      {!noRing && (
+        <>
           <circle
             cx="20"
             cy="20"
-            r="3.1"
-            fill="#ffffff"
-            stroke="#e11d48"
-            strokeWidth="1.3"
-          />
-        </g>
-      )}
-
-      {logoId === 'pen' && (
-        <g>
-          <path d="M20 10.5L26.2 19.6L23.1 26.8H16.9L13.8 19.6L20 10.5Z" fill="#ffffff" />
-          <line
-            x1="20"
-            y1="10.5"
-            x2="20"
-            y2="19.8"
-            stroke="#0f172a"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          />
-          <circle cx="20" cy="20.6" r="1.7" fill={activeAccentColor} />
-        </g>
-      )}
-
-      {logoId === 'target' && (
-        <g>
-          <circle cx="20" cy="20" r="7.5" fill="none" stroke="#ffffff" strokeWidth="1.5" />
-          <circle
-            cx="20"
-            cy="20"
-            r="4.1"
+            r="16.5"
             fill="none"
-            stroke={activeAccentColor}
-            strokeWidth="1.5"
+            stroke={palmRejection ? '#34d399' : '#e2e8f0'}
+            strokeOpacity={palmRejection ? 0.95 : 0.45}
+            strokeWidth="2"
           />
-          <line x1="20" y1="10.4" x2="20" y2="14.0" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-          <line x1="20" y1="26.0" x2="20" y2="29.6" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-          <line x1="10.4" y1="20" x2="14.0" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-          <line x1="26.0" y1="20" x2="29.6" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-          <circle cx="20" cy="20" r="1.8" fill="#ffffff" />
-        </g>
-      )}
-
-      {logoId === 'spark' && (
-        <g>
-          <path
-            d="M20 10.2L22.2 17.8L29.8 20L22.2 22.2L20 29.8L17.8 22.2L10.2 20L17.8 17.8Z"
-            fill="#ffffff"
-          />
-          <circle cx="26.2" cy="13.8" r="1.6" fill={activeAccentColor} />
-          <circle cx="20" cy="20" r="2.0" fill={activeAccentColor} />
-        </g>
-      )}
-
-      {logoId === 'orb' && (
-        <g>
-          <circle cx="20" cy="20" r="9.4" fill="#ffffff" fillOpacity="0.22" />
-          <circle cx="20" cy="20" r="6.7" fill="#ffffff" fillOpacity="0.46" />
           <circle
             cx="20"
             cy="20"
-            r="3.8"
-            fill="#ffffff"
-            stroke={activeAccentColor}
-            strokeWidth="1.3"
+            r="12.5"
+            fill="#1e293b"
+            stroke={innerRingStroke}
+            strokeWidth="1.6"
           />
-        </g>
+        </>
       )}
 
-      {logoId === 'wand' && (
-        <g>
-          <circle cx="25.5" cy="14.5" r="4.0" fill={activeAccentColor} fillOpacity="0.35" />
-          <line
-            x1="12.8"
-            y1="27.2"
-            x2="24.2"
-            y2="15.8"
-            stroke="#ffffff"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <line
-            x1="12.8"
-            y1="27.2"
-            x2="17.2"
-            y2="22.8"
-            stroke="#94a3b8"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <circle
-            cx="25.5"
-            cy="14.5"
-            r="2.4"
-            fill="#ffffff"
-            stroke={activeAccentColor}
-            strokeWidth="1.2"
-          />
-        </g>
-      )}
+      <g transform={noRing ? 'translate(20 20) scale(1.38) translate(-20 -20)' : undefined}>
+        {logoId === 'hand' && (
+          <g>
+            <circle cx="18.6" cy="10.8" r="2.6" fill={activeAccentColor} fillOpacity="0.4" />
+            <path
+              d="M18.6 10.6C19.5 10.6 20.1 11.2 20.1 12.1V17.4C20.8 16.9 21.7 17.0 22.2 17.7C22.9 17.3 23.8 17.5 24.3 18.2C25.0 17.9 25.9 18.3 26.0 19.2V23.5C26.0 26.7 23.4 28.9 20.1 28.9H18.9C16.6 28.9 14.9 27.6 14.0 25.6L12.3 21.8C11.9 21.0 12.4 20.1 13.3 19.9C14.1 19.7 14.9 20.2 15.3 20.9L17.1 23.3V12.1C17.1 11.2 17.7 10.6 18.6 10.6Z"
+              fill="#ffffff"
+              stroke="#0f172a"
+              strokeWidth={strokeWidthBare}
+              strokeLinejoin="round"
+            />
+            <circle cx="18.6" cy="12.1" r="1.0" fill={activeAccentColor} />
+          </g>
+        )}
+
+        {logoId === 'arrow' && (
+          <g>
+            <path
+              d="M14.2 10.6L26.8 18.4L20.8 20.3L23.9 26.5L21.3 27.9L18.2 21.7L14.2 25.9Z"
+              fill="#ffffff"
+              stroke="#0f172a"
+              strokeWidth={noRing ? 1.3 : 1.0}
+              strokeLinejoin="round"
+            />
+            <circle cx="15.4" cy="12.5" r="1.2" fill={activeAccentColor} />
+          </g>
+        )}
+
+        {logoId === 'laser' && (
+          <g>
+            <circle cx="20" cy="20" r="8.8" fill="#fb7185" fillOpacity="0.28" />
+            <circle cx="20" cy="20" r="5.6" fill="#f43f5e" fillOpacity="0.58" />
+            <line
+              x1="20"
+              y1="10.2"
+              x2="20"
+              y2="14.2"
+              stroke={noRing ? '#e11d48' : '#fda4af'}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <line
+              x1="20"
+              y1="25.8"
+              x2="20"
+              y2="29.8"
+              stroke={noRing ? '#e11d48' : '#fda4af'}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <line
+              x1="10.2"
+              y1="20"
+              x2="14.2"
+              y2="20"
+              stroke={noRing ? '#e11d48' : '#fda4af'}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <line
+              x1="25.8"
+              y1="20"
+              x2="29.8"
+              y2="20"
+              stroke={noRing ? '#e11d48' : '#fda4af'}
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="3.2"
+              fill="#ffffff"
+              stroke="#e11d48"
+              strokeWidth="1.4"
+            />
+          </g>
+        )}
+
+        {logoId === 'pen' && (
+          <g>
+            <path
+              d="M20 10.5L26.2 19.6L23.1 26.8H16.9L13.8 19.6L20 10.5Z"
+              fill="#ffffff"
+              stroke="#0f172a"
+              strokeWidth={noRing ? 1.25 : 0.4}
+              strokeLinejoin="round"
+            />
+            <line
+              x1="20"
+              y1="10.5"
+              x2="20"
+              y2="19.8"
+              stroke="#0f172a"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+            <circle cx="20" cy="20.6" r="1.7" fill={activeAccentColor} />
+          </g>
+        )}
+
+        {logoId === 'target' && (
+          <g>
+            {noRing && (
+              <>
+                <circle cx="20" cy="20" r="7.5" fill="none" stroke="#0f172a" strokeWidth="2.7" strokeOpacity="0.82" />
+                <line x1="20" y1="10.4" x2="20" y2="14.0" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="20" y1="26.0" x2="20" y2="29.6" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="10.4" y1="20" x2="14.0" y2="20" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="26.0" y1="20" x2="29.6" y2="20" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+              </>
+            )}
+            <circle cx="20" cy="20" r="7.5" fill="none" stroke="#ffffff" strokeWidth="1.5" />
+            <circle
+              cx="20"
+              cy="20"
+              r="4.1"
+              fill="none"
+              stroke={activeAccentColor}
+              strokeWidth="1.6"
+            />
+            <line x1="20" y1="10.4" x2="20" y2="14.0" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="20" y1="26.0" x2="20" y2="29.6" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="10.4" y1="20" x2="14.0" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="26.0" y1="20" x2="29.6" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
+            <circle cx="20" cy="20" r="1.8" fill="#ffffff" stroke="#0f172a" strokeWidth={noRing ? 0.8 : 0} />
+          </g>
+        )}
+
+        {logoId === 'spark' && (
+          <g>
+            <path
+              d="M20 10.2L22.2 17.8L29.8 20L22.2 22.2L20 29.8L17.8 22.2L10.2 20L17.8 17.8Z"
+              fill="#ffffff"
+              stroke="#0f172a"
+              strokeWidth={noRing ? 1.15 : 0.3}
+              strokeLinejoin="round"
+            />
+            <circle cx="26.2" cy="13.8" r="1.6" fill={activeAccentColor} />
+            <circle cx="20" cy="20" r="2.0" fill={activeAccentColor} />
+          </g>
+        )}
+
+        {logoId === 'orb' && (
+          <g>
+            <circle
+              cx="20"
+              cy="20"
+              r="9.4"
+              fill={noRing ? '#0f172a' : '#ffffff'}
+              fillOpacity={noRing ? 0.18 : 0.22}
+              stroke={noRing ? '#0f172a' : 'none'}
+              strokeOpacity={0.3}
+              strokeWidth="0.9"
+            />
+            <circle cx="20" cy="20" r="6.7" fill="#ffffff" fillOpacity="0.62" />
+            <circle
+              cx="20"
+              cy="20"
+              r="3.8"
+              fill="#ffffff"
+              stroke={activeAccentColor}
+              strokeWidth="1.5"
+            />
+          </g>
+        )}
+
+        {logoId === 'wand' && (
+          <g>
+            <circle cx="25.5" cy="14.5" r="4.0" fill={activeAccentColor} fillOpacity="0.38" />
+            {noRing && (
+              <line
+                x1="12.8"
+                y1="27.2"
+                x2="24.2"
+                y2="15.8"
+                stroke="#0f172a"
+                strokeWidth="4.2"
+                strokeLinecap="round"
+              />
+            )}
+            <line
+              x1="12.8"
+              y1="27.2"
+              x2="24.2"
+              y2="15.8"
+              stroke="#ffffff"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <line
+              x1="12.8"
+              y1="27.2"
+              x2="17.2"
+              y2="22.8"
+              stroke="#94a3b8"
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <circle
+              cx="25.5"
+              cy="14.5"
+              r="2.4"
+              fill="#ffffff"
+              stroke={activeAccentColor}
+              strokeWidth="1.3"
+            />
+          </g>
+        )}
+      </g>
     </svg>
   );
 }
@@ -518,12 +577,20 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onHideEasyTouch,
   onExit,
   isFullViewport = false,
+  logoId,
+  onChangeLogoId,
+  logoSize,
+  onChangeLogoSize,
+  logoNoRing,
+  onToggleLogoNoRing,
+  pointerMode,
+  onTogglePointerMode,
 }) => {
+  const effectiveOrbSize = clampEasyTouchSize(logoSize);
   const [viewport, setViewport] = useState<EasyTouchSize>(() => getViewportSize());
   const [orbPos, setOrbPos] = useState<EasyTouchPoint>(() =>
-    loadEasyTouchPosition(getViewportSize(), EASY_TOUCH_ORB_SIZE, EASY_TOUCH_MARGIN)
+    loadEasyTouchPosition(getViewportSize(), effectiveOrbSize, EASY_TOUCH_MARGIN)
   );
-  const [logoId, setLogoId] = useState<EasyTouchLogoId>(() => loadEasyTouchLogo());
   const [showLogoPicker, setShowLogoPicker] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<EasyTouchTabId>('draw');
@@ -551,12 +618,18 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
       const nextVp = getViewportSize();
       setViewport(nextVp);
       setOrbPos((prev) =>
-        clampEasyTouchPosition(prev, nextVp, EASY_TOUCH_ORB_SIZE, EASY_TOUCH_MARGIN)
+        clampEasyTouchPosition(prev, nextVp, effectiveOrbSize, EASY_TOUCH_MARGIN)
       );
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  }, [effectiveOrbSize]);
+
+  useEffect(() => {
+    setOrbPos((prev) =>
+      clampEasyTouchPosition(prev, viewport, effectiveOrbSize, EASY_TOUCH_MARGIN)
+    );
+  }, [effectiveOrbSize, viewport]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -585,6 +658,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     showTablePicker,
     showLogoPicker,
     logoId,
+    logoSize,
+    logoNoRing,
+    pointerMode,
     tool,
     palmRejection,
     pageLocked,
@@ -630,7 +706,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         y: drag.startOrb.y + (currentClient.y - drag.startClient.y),
       },
       viewport,
-      EASY_TOUCH_ORB_SIZE,
+      effectiveOrbSize,
       EASY_TOUCH_MARGIN
     );
     orbPosRef.current = nextPos;
@@ -656,7 +732,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
 
     if (wasMoved) {
       suppressNextClickRef.current = true;
-      saveEasyTouchPosition(orbPosRef.current, viewport, EASY_TOUCH_ORB_SIZE, EASY_TOUCH_MARGIN);
+      saveEasyTouchPosition(orbPosRef.current, viewport, effectiveOrbSize, EASY_TOUCH_MARGIN);
     } else if (!cancelled) {
       suppressNextClickRef.current = true;
       setIsOpen((prev) => !prev);
@@ -677,7 +753,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     orbPos,
     viewport,
     { width: menuWidth, height: measuredMenuSize.height },
-    EASY_TOUCH_ORB_SIZE,
+    effectiveOrbSize,
     EASY_TOUCH_MARGIN
   );
 
@@ -748,6 +824,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         type="button"
         data-testid="easy-touch-orb"
         data-logo={logoId}
+        data-logo-size={effectiveOrbSize}
+        data-logo-noring={logoNoRing ? 'true' : 'false'}
+        data-pointer-mode={pointerMode ? 'true' : 'false'}
         aria-label="បើក ឬបិទម៉ឺនុយរហ័ស Easy Touch"
         aria-expanded={isOpen}
         title="ចុចដើម្បីបើកឧបករណ៍ ឬអូសដាក់ទីតាំងណាមួយ"
@@ -757,20 +836,31 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
         onPointerCancel={(e) => finishOrbPointer(e, true)}
         onClick={handleOrbClick}
         style={{
-          width: `${EASY_TOUCH_ORB_SIZE}px`,
-          height: `${EASY_TOUCH_ORB_SIZE}px`,
+          width: `${effectiveOrbSize}px`,
+          height: `${effectiveOrbSize}px`,
           transform: `translate3d(${orbPos.x}px, ${orbPos.y}px, 0)${
             isDragging ? ' scale(1.06)' : ''
           }`,
           touchAction: 'none',
         }}
-        className={`fixed top-0 left-0 z-[60] rounded-full flex items-center justify-center select-none transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-          isOpen || isDragging
-            ? 'opacity-100 bg-slate-900/95 dark:bg-slate-800/95 ring-2 ring-blue-400 shadow-[0_12px_28px_rgba(15,23,42,0.42)]'
-            : 'opacity-85 hover:opacity-100 bg-slate-900/80 dark:bg-slate-800/85 ring-2 ring-white/85 dark:ring-slate-500/85 shadow-[0_8px_22px_rgba(15,23,42,0.32)] backdrop-blur-md'
+        className={`fixed top-0 left-0 z-[60] flex items-center justify-center select-none transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+          logoNoRing
+            ? 'rounded-xl bg-transparent ring-0 shadow-none opacity-95 hover:opacity-100'
+            : isOpen || isDragging
+              ? 'rounded-full opacity-100 bg-slate-900/95 dark:bg-slate-800/95 ring-2 ring-blue-400 shadow-[0_12px_28px_rgba(15,23,42,0.42)]'
+              : pointerMode
+                ? 'rounded-full opacity-100 bg-slate-900/90 dark:bg-slate-800/90 ring-2 ring-rose-400 shadow-[0_10px_24px_rgba(244,63,94,0.38)] backdrop-blur-md'
+                : 'rounded-full opacity-85 hover:opacity-100 bg-slate-900/80 dark:bg-slate-800/85 ring-2 ring-white/85 dark:ring-slate-500/85 shadow-[0_8px_22px_rgba(15,23,42,0.32)] backdrop-blur-md'
         }`}
       >
-        {renderEasyTouchLogoSvg(logoId, activeAccentColor, palmRejection, 'w-8 h-8')}
+        {renderEasyTouchLogoSvg(
+          logoId,
+          activeAccentColor,
+          palmRejection,
+          'w-8 h-8',
+          logoNoRing,
+          Math.round(effectiveOrbSize * (logoNoRing ? 0.92 : 0.72))
+        )}
       </button>
 
       {/* Expanded Complete Easy Touch Command Center */}
@@ -805,14 +895,14 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                 data-testid="easy-touch-logo-toggle-btn"
                 onClick={() => setShowLogoPicker((prev) => !prev)}
                 aria-expanded={showLogoPicker}
-                title="ប្តូរ Logo Easy Touch"
+                title="ប្តូរ Logo ទំហំ & Pointer"
                 className={`min-h-[34px] px-2 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap transition ${
                   showLogoPicker
                     ? 'bg-indigo-600 text-white shadow-xs'
                     : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200'
                 }`}
               >
-                {renderEasyTouchLogoSvg(logoId, activeAccentColor, palmRejection, 'w-4 h-4')}
+                {renderEasyTouchLogoSvg(logoId, activeAccentColor, palmRejection, 'w-4 h-4', logoNoRing)}
                 <span>ប្តូរ Logo</span>
               </button>
               <button
@@ -838,18 +928,19 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             </div>
           </div>
 
-          {/* Selectable Logo Picker Grid */}
+          {/* Selectable Logo Picker Grid + Size, Borderless & Pointer Options */}
           {showLogoPicker && (
             <div
               data-testid="easy-touch-logo-picker"
-              className="p-2 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 space-y-1.5"
+              className="p-2.5 rounded-2xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 space-y-2"
             >
               <div className="flex items-center justify-between text-[11px] font-bold text-slate-600 dark:text-slate-300 px-0.5">
-                <span>ជ្រើសរើសរូប Logo ប៊ូតុង Easy Touch</span>
+                <span>ជ្រើសរូប Logo Easy Touch</span>
                 <span className="text-indigo-600 dark:text-indigo-300">
                   {EASY_TOUCH_LOGO_OPTIONS.find((item) => item.id === logoId)?.label}
                 </span>
               </div>
+
               <div className="grid grid-cols-4 gap-1.5">
                 {EASY_TOUCH_LOGO_OPTIONS.map((opt) => {
                   const selected = logoId === opt.id;
@@ -859,21 +950,104 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                       type="button"
                       data-testid={`easy-touch-logo-option-${opt.id}`}
                       aria-pressed={selected}
-                      onClick={() => {
-                        setLogoId(opt.id);
-                        saveEasyTouchLogo(opt.id);
-                      }}
+                      onClick={() => onChangeLogoId(opt.id)}
                       className={`py-1.5 px-1 rounded-xl flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition ${
                         selected
                           ? 'bg-indigo-600 text-white ring-2 ring-indigo-300 shadow-xs'
                           : 'bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-600/70'
                       }`}
                     >
-                      {renderEasyTouchLogoSvg(opt.id, activeAccentColor, palmRejection, 'w-7 h-7')}
+                      {renderEasyTouchLogoSvg(
+                        opt.id,
+                        activeAccentColor,
+                        palmRejection,
+                        'w-7 h-7',
+                        logoNoRing
+                      )}
                       <span className="truncate max-w-full leading-tight">{opt.label}</span>
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Logo Size Slider (- / slider / +) */}
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/70 border border-slate-200/80 dark:border-slate-600/80 space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className="text-slate-700 dark:text-slate-200">ពង្រីក / បង្រួមទំហំ Logo</span>
+                  <span
+                    data-testid="easy-touch-logo-size-value"
+                    className="text-indigo-600 dark:text-indigo-300 tabular-nums"
+                  >
+                    {effectiveOrbSize}px
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="easy-touch-logo-size-minus"
+                    aria-label="បង្រួមទំហំ Logo"
+                    onClick={() => onChangeLogoSize(clampEasyTouchSize(effectiveOrbSize - 6))}
+                    disabled={effectiveOrbSize <= EASY_TOUCH_MIN_ORB_SIZE}
+                    className="min-h-[30px] min-w-[30px] rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-600 disabled:opacity-40 flex items-center justify-center transition"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <input
+                    type="range"
+                    data-testid="easy-touch-logo-size-slider"
+                    aria-label="ពង្រីក ឬបង្រួមទំហំ Logo Easy Touch"
+                    min={EASY_TOUCH_MIN_ORB_SIZE}
+                    max={EASY_TOUCH_MAX_ORB_SIZE}
+                    step={2}
+                    value={effectiveOrbSize}
+                    onChange={(e) => onChangeLogoSize(clampEasyTouchSize(Number(e.target.value)))}
+                    className="flex-1 accent-indigo-600 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    data-testid="easy-touch-logo-size-plus"
+                    aria-label="ពង្រីកទំហំ Logo"
+                    onClick={() => onChangeLogoSize(clampEasyTouchSize(effectiveOrbSize + 6))}
+                    disabled={effectiveOrbSize >= EASY_TOUCH_MAX_ORB_SIZE}
+                    className="min-h-[30px] min-w-[30px] rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-600 disabled:opacity-40 flex items-center justify-center transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Borderless (No Ring) & Pointer Mode Toggles */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  data-testid="easy-touch-no-ring-btn"
+                  onClick={onToggleLogoNoRing}
+                  aria-pressed={logoNoRing}
+                  className={`min-h-[36px] px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    logoNoRing
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs'
+                      : 'bg-white dark:bg-slate-700 hover:bg-slate-100 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600'
+                  }`}
+                >
+                  <span>{logoNoRing ? 'គ្មានរង្វង់ ✓' : 'គ្មានរង្វង់ព័ទ្ធ'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="easy-touch-pointer-mode-btn"
+                  onClick={() => {
+                    onTogglePointerMode();
+                    if (!pointerMode) setIsOpen(false);
+                  }}
+                  aria-pressed={pointerMode}
+                  className={`min-h-[36px] px-2 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition whitespace-nowrap ${
+                    pointerMode
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
+                      : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-800'
+                  }`}
+                >
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{pointerMode ? 'បិទ Pointer' : 'ធ្វើជា Pointer'}</span>
+                </button>
               </div>
             </div>
           )}
@@ -899,15 +1073,15 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             </span>
           </button>
 
-          {/* Persistent Quick Row: Undo / Clear / Zoom Lock */}
-          <div className="grid grid-cols-3 gap-1.5">
+          {/* Persistent Quick Row: Undo / Clear / Pointer / Zoom Lock */}
+          <div className="grid grid-cols-4 gap-1">
             <button
               type="button"
               data-testid="easy-touch-undo-btn"
               onClick={onUndo}
               title="ត្រឡប់ក្រោយ"
               aria-label="ត្រឡប់ក្រោយ"
-              className="min-h-[38px] px-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
+              className="min-h-[38px] px-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
             >
               <Undo2 className="w-3.5 h-3.5 shrink-0" />
               <span>ត្រឡប់</span>
@@ -921,10 +1095,28 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               }}
               title="សម្អាតទឹកប៊ិក"
               aria-label="សម្អាតទឹកប៊ិកទាំងអស់"
-              className="min-h-[38px] px-2 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
+              className="min-h-[38px] px-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-300 text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition"
             >
               <Trash2 className="w-3.5 h-3.5 shrink-0" />
               <span>សម្អាត</span>
+            </button>
+            <button
+              type="button"
+              data-testid="easy-touch-quick-pointer-btn"
+              onClick={() => {
+                onTogglePointerMode();
+                if (!pointerMode) setIsOpen(false);
+              }}
+              aria-pressed={pointerMode}
+              title="យក Logo ធ្វើជា Pointer ចង្អុល"
+              className={`min-h-[38px] px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition ${
+                pointerMode
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+              <span>ចង្អុល</span>
             </button>
             <button
               type="button"
@@ -933,7 +1125,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               aria-pressed={zoomLocked}
               title={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
               aria-label={zoomLocked ? 'ដោះសោរពង្រីកបង្រួម' : 'ចាក់សោរពង្រីកបង្រួម'}
-              className={`min-h-[38px] px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition ${
+              className={`min-h-[38px] px-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 whitespace-nowrap transition ${
                 zoomLocked
                   ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
                   : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
@@ -944,7 +1136,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               ) : (
                 <Unlock className="w-3.5 h-3.5 shrink-0" />
               )}
-              <span>{zoomLocked ? 'បានសោរពង្រីក' : 'សោរពង្រីក'}</span>
+              <span>{zoomLocked ? 'បានសោរ' : 'សោរ'}</span>
             </button>
           </div>
 

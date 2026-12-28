@@ -5,11 +5,15 @@ import {
   EASY_TOUCH_DRAG_THRESHOLD_PX,
   EASY_TOUCH_LOGO_OPTIONS,
   EASY_TOUCH_MARGIN,
+  EASY_TOUCH_MAX_ORB_SIZE,
+  EASY_TOUCH_MIN_ORB_SIZE,
   EASY_TOUCH_ORB_SIZE,
   clampEasyTouchPosition,
+  clampEasyTouchSize,
   computeEasyTouchMenuAnchor,
   didExceedEasyTouchDragThreshold,
   getDefaultEasyTouchPosition,
+  getEasyTouchLogoHotspot,
   isValidEasyTouchLogoId,
   positionToRatio,
   ratioToPosition,
@@ -91,4 +95,20 @@ test('computeEasyTouchMenuAnchor caps maxHeight so a tall menu never overlaps th
   const anchor = computeEasyTouchMenuAnchor(orb, vp, { width: 344, height: 710 });
   assert.ok(anchor.top >= orb.y + EASY_TOUCH_ORB_SIZE + 10);
   assert.ok(anchor.top + anchor.maxHeight <= vp.height - EASY_TOUCH_MARGIN);
+});
+
+test('clampEasyTouchSize and getEasyTouchLogoHotspot enforce valid bounds across all logos', () => {
+  assert.equal(clampEasyTouchSize(10), EASY_TOUCH_MIN_ORB_SIZE);
+  assert.equal(clampEasyTouchSize(999), EASY_TOUCH_MAX_ORB_SIZE);
+  assert.equal(clampEasyTouchSize('not-a-number'), EASY_TOUCH_ORB_SIZE);
+  assert.equal(clampEasyTouchSize(72.4), 72);
+
+  for (const opt of EASY_TOUCH_LOGO_OPTIONS) {
+    const framed = getEasyTouchLogoHotspot(opt.id, false);
+    const bare = getEasyTouchLogoHotspot(opt.id, true);
+    assert.ok(framed.xRatio > 0 && framed.xRatio < 1);
+    assert.ok(framed.yRatio > 0 && framed.yRatio < 1);
+    assert.ok(bare.xRatio > 0 && bare.xRatio < 1);
+    assert.ok(bare.yRatio > 0 && bare.yRatio < 1);
+  }
 });

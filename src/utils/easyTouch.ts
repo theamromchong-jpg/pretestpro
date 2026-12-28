@@ -42,7 +42,11 @@ export const EASY_TOUCH_LOGO_OPTIONS: EasyTouchLogoOption[] = [
 export const DEFAULT_EASY_TOUCH_LOGO: EasyTouchLogoId = 'hand';
 export const EASY_TOUCH_STORAGE_KEY = 'smart_exam_pro_easytouch_pos_v1';
 export const EASY_TOUCH_LOGO_STORAGE_KEY = 'smart_exam_pro_easytouch_logo_v1';
+export const EASY_TOUCH_SIZE_STORAGE_KEY = 'smart_exam_pro_easytouch_size_v1';
+export const EASY_TOUCH_NO_RING_STORAGE_KEY = 'smart_exam_pro_easytouch_no_ring_v1';
 export const EASY_TOUCH_ORB_SIZE = 52;
+export const EASY_TOUCH_MIN_ORB_SIZE = 36;
+export const EASY_TOUCH_MAX_ORB_SIZE = 104;
 export const EASY_TOUCH_MARGIN = 12;
 export const EASY_TOUCH_DRAG_THRESHOLD_PX = 6;
 
@@ -69,6 +73,73 @@ export function saveEasyTouchLogo(logoId: EasyTouchLogoId): void {
     window.localStorage.setItem(EASY_TOUCH_LOGO_STORAGE_KEY, logoId);
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function clampEasyTouchSize(value: unknown): number {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return EASY_TOUCH_ORB_SIZE;
+  return Math.round(
+    Math.min(EASY_TOUCH_MAX_ORB_SIZE, Math.max(EASY_TOUCH_MIN_ORB_SIZE, num))
+  );
+}
+
+export function loadEasyTouchSize(): number {
+  if (typeof window === 'undefined') return EASY_TOUCH_ORB_SIZE;
+  try {
+    const raw = window.localStorage.getItem(EASY_TOUCH_SIZE_STORAGE_KEY);
+    return raw === null ? EASY_TOUCH_ORB_SIZE : clampEasyTouchSize(raw);
+  } catch {
+    return EASY_TOUCH_ORB_SIZE;
+  }
+}
+
+export function saveEasyTouchSize(size: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(EASY_TOUCH_SIZE_STORAGE_KEY, String(clampEasyTouchSize(size)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadEasyTouchNoRing(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(EASY_TOUCH_NO_RING_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveEasyTouchNoRing(noRing: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(EASY_TOUCH_NO_RING_STORAGE_KEY, noRing ? 'true' : 'false');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function getEasyTouchLogoHotspot(
+  logoId: EasyTouchLogoId,
+  noRing: boolean
+): { xRatio: number; yRatio: number } {
+  switch (logoId) {
+    case 'hand':
+      return noRing ? { xRatio: 0.45, yRatio: 0.16 } : { xRatio: 0.47, yRatio: 0.28 };
+    case 'arrow':
+      return noRing ? { xRatio: 0.3, yRatio: 0.16 } : { xRatio: 0.36, yRatio: 0.26 };
+    case 'pen':
+      return noRing ? { xRatio: 0.5, yRatio: 0.16 } : { xRatio: 0.5, yRatio: 0.27 };
+    case 'wand':
+      return noRing ? { xRatio: 0.7, yRatio: 0.28 } : { xRatio: 0.64, yRatio: 0.36 };
+    case 'laser':
+    case 'target':
+    case 'spark':
+    case 'orb':
+    default:
+      return { xRatio: 0.5, yRatio: 0.5 };
   }
 }
 

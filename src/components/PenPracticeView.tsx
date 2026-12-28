@@ -196,7 +196,17 @@ import {
 import { QuestionPickerPanel, type QuestionSelectionMode } from './QuestionPickerPanel';
 import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import { PenSlideshowModal } from './PenSlideshowModal';
-import { EasyTouchFloatingMenu } from './EasyTouchFloatingMenu';
+import { EasyTouchFloatingMenu, renderEasyTouchLogoSvg } from './EasyTouchFloatingMenu';
+import {
+  getEasyTouchLogoHotspot,
+  loadEasyTouchLogo,
+  loadEasyTouchNoRing,
+  loadEasyTouchSize,
+  saveEasyTouchLogo,
+  saveEasyTouchNoRing,
+  saveEasyTouchSize,
+  type EasyTouchLogoId,
+} from '../utils/easyTouch';
 import { EditQuestionModal } from './EditQuestionModal';
 import { ImageEditorModal } from './ImageEditorModal';
 import { PaperBackgroundPicker } from './PaperBackgroundPicker';
@@ -529,6 +539,17 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [zoomLocked, setZoomLocked] = useState<boolean>(false);
   const [toolbarHidden, setToolbarHidden] = useState<boolean>(false);
   const [showEasyTouch, setShowEasyTouch] = useState<boolean>(false);
+  const [easyTouchLogoId, setEasyTouchLogoId] = useState<EasyTouchLogoId>(() =>
+    loadEasyTouchLogo()
+  );
+  const [easyTouchLogoSize, setEasyTouchLogoSize] = useState<number>(() => loadEasyTouchSize());
+  const [easyTouchNoRing, setEasyTouchNoRing] = useState<boolean>(() => loadEasyTouchNoRing());
+  const [easyTouchPointerMode, setEasyTouchPointerMode] = useState<boolean>(false);
+  const [easyTouchPointerPos, setEasyTouchPointerPos] = useState<{
+    x: number;
+    y: number;
+    pressing: boolean;
+  } | null>(null);
   const activeGeneralDocIdRef = useRef<string | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [showDocSwitcherModal, setShowDocSwitcherModal] = useState<boolean>(false);
@@ -549,6 +570,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const pageLockedRef = useRef<boolean>(false);
   const fullScreenModeRef = useRef<boolean>(false);
   const zoomLockedRef = useRef<boolean>(false);
+  const easyTouchPointerModeRef = useRef<boolean>(false);
   paperZoomRef.current = paperZoom;
   paperBaseScaleRef.current = paperBaseScale;
   paperSizeRef.current = paperSize;
@@ -556,6 +578,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   pageLockedRef.current = pageLocked;
   fullScreenModeRef.current = fullScreenMode;
   zoomLockedRef.current = zoomLocked;
+  easyTouchPointerModeRef.current = easyTouchPointerMode;
 
   // Drawing tool & Keyboard Word / Table / Image element state
   const [tool, setTool] = useState<PenToolType>('pen');
@@ -1489,6 +1512,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setZoomLocked(false);
     setToolbarHidden(false);
     setShowEasyTouch(false);
+    setEasyTouchPointerMode(false);
+    setEasyTouchPointerPos(null);
     setShowExportModal(false);
     setShowDocSwitcherModal(false);
     setSlideshowOpen(false);
@@ -2070,6 +2095,47 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         if (!pageLockedRef.current && fullScreenModeRef.current) {
           setFullScreenMode(false);
         }
+        setEasyTouchPointerMode(false);
+        setEasyTouchPointerPos(null);
+      }
+      return next;
+    });
+  };
+
+  const handleChangeEasyTouchLogoId = (nextId: EasyTouchLogoId) => {
+    setEasyTouchLogoId(nextId);
+    saveEasyTouchLogo(nextId);
+  };
+
+  const handleChangeEasyTouchLogoSize = (nextSize: number) => {
+    setEasyTouchLogoSize(nextSize);
+    saveEasyTouchSize(nextSize);
+  };
+
+  const handleToggleEasyTouchNoRing = () => {
+    setEasyTouchNoRing((prev) => {
+      const next = !prev;
+      saveEasyTouchNoRing(next);
+      return next;
+    });
+  };
+
+  const handleToggleEasyTouchPointerMode = () => {
+    setEasyTouchPointerMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setSelectedElementId(null);
+        const wrapper = wrapperRef.current;
+        if (wrapper) {
+          setEasyTouchPointerPos({
+            x: Math.round(wrapper.clientWidth / 2),
+            y: Math.round(wrapper.clientHeight / 2),
+            pressing: false,
+          });
+        }
+        onNotify('កំពុងប្រើ Logo Easy Touch ធ្វើជា Pointer ចង្អុល', 'info');
+      } else {
+        setEasyTouchPointerPos(null);
       }
       return next;
     });
@@ -4224,8 +4290,29 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
   // Wrapper touch tracking so two-finger pinch-to-zoom & pan work (throttled with rAF & clamped cleanly)
   const handleWrapperPointerDownCapture = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (
+      easyTouchPointerModeRef.current &&
+      !(e.pointerType === 'touch' && activeTouchesRef.current.size >= 2)
+    ) {
+      const targetEl = e.target as HTMLElement | null;
+      if (!targetEl?.closest('[data-testid="pointer-mode-banner"]')) {
+        const wrapper = wrapperRef.current;
+        if (wrapper) {
+          const wRect = wrapper.getBoundingClientRect();
+          setEasyTouchPointerPos({
+            x: Math.max(0, Math.min(wRect.width, e.clientX - wRect.left)),
+            y: Math.max(0, Math.min(wRect.height, e.clientY - wRect.top)),
+            pressing: true,
+          });
+        }
+      }
+    }
+
     if (e.pointerType !== 'touch') return;
-    activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (activeTouchesRef.current.size === 2) {
       if (smartHoldTimerRef.current !== null) {
@@ -4278,8 +4365,26 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleWrapperPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch' && activeTouchesRef.current.has(e.pointerId)) {
+      activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (
+      easyTouchPointerModeRef.current &&
+      !(e.pointerType === 'touch' && activeTouchesRef.current.size >= 2)
+    ) {
+      const wrapper = wrapperRef.current;
+      if (wrapper) {
+        const wRect = wrapper.getBoundingClientRect();
+        setEasyTouchPointerPos({
+          x: Math.max(0, Math.min(wRect.width, e.clientX - wRect.left)),
+          y: Math.max(0, Math.min(wRect.height, e.clientY - wRect.top)),
+          pressing: e.buttons > 0 || e.pointerType !== 'mouse',
+        });
+      }
+    }
+
     if (e.pointerType !== 'touch' || !activeTouchesRef.current.has(e.pointerId)) return;
-    activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (!canChangePaperZoom(zoomLockedRef.current)) return;
 
@@ -4320,6 +4425,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   };
 
   const handleWrapperPointerUpOrCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (easyTouchPointerModeRef.current) {
+      setEasyTouchPointerPos((prev) => (prev ? { ...prev, pressing: false } : prev));
+    }
     if (e.pointerType !== 'touch') return;
     activeTouchesRef.current.delete(e.pointerId);
     if (activeTouchesRef.current.size < 2) {
@@ -4571,6 +4679,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pressure: number;
     captureEl?: HTMLElement;
   }) => {
+    if (easyTouchPointerModeRef.current) return;
     if (tool === 'text') {
       wordEditorRef.current?.focus();
       return;
@@ -9405,7 +9514,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerMove={handleWrapperPointerMove}
         onPointerUp={handleWrapperPointerUpOrCancel}
         onPointerCancel={handleWrapperPointerUpOrCancel}
-        style={{ touchAction: 'none' }}
+        onPointerLeave={(e) => {
+          if (easyTouchPointerModeRef.current && e.pointerType === 'mouse') {
+            setEasyTouchPointerPos((prev) => (prev ? { ...prev, pressing: false } : null));
+          }
+        }}
+        style={{
+          touchAction: 'none',
+          cursor: easyTouchPointerMode ? 'none' : undefined,
+        }}
         className={`relative rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/80 dark:bg-slate-900/90 transition-colors ${
           isFullViewport
             ? pageLocked
@@ -9439,7 +9556,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     }
                   : {}),
               }}
-              className={`relative shadow-md ${
+              className={`relative shadow-md ${easyTouchPointerMode ? 'pointer-events-none' : ''} ${
                 activePaperBgCss
                   ? activePaperBgDark
                     ? 'paper-bg-dark'
@@ -9791,6 +9908,85 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             />
           </div>
         )}
+
+        {easyTouchPointerMode && easyTouchPointerPos && (() => {
+          const hotspot = getEasyTouchLogoHotspot(easyTouchLogoId, easyTouchNoRing);
+          const pointerAccent =
+            tool === 'highlighter' ? highlighterColor : tool === 'eraser' ? '#f43f5e' : penColor;
+          const leftPx = Math.round(easyTouchPointerPos.x - easyTouchLogoSize * hotspot.xRatio);
+          const topPx = Math.round(easyTouchPointerPos.y - easyTouchLogoSize * hotspot.yRatio);
+          return (
+            <>
+              {easyTouchPointerPos.pressing && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    left: `${Math.round(easyTouchPointerPos.x)}px`,
+                    top: `${Math.round(easyTouchPointerPos.y)}px`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className="pointer-events-none absolute z-[41] w-8 h-8 rounded-full bg-rose-500/25 ring-2 ring-rose-500/60 animate-ping"
+                />
+              )}
+              <div
+                data-testid="easy-touch-live-pointer"
+                data-logo={easyTouchLogoId}
+                data-logo-size={easyTouchLogoSize}
+                data-logo-noring={easyTouchNoRing ? 'true' : 'false'}
+                aria-hidden="true"
+                style={{
+                  width: `${easyTouchLogoSize}px`,
+                  height: `${easyTouchLogoSize}px`,
+                  transform: `translate3d(${leftPx}px, ${topPx}px, 0)${
+                    easyTouchPointerPos.pressing ? ' scale(0.94)' : ''
+                  }`,
+                }}
+                className={`pointer-events-none absolute top-0 left-0 z-[42] flex items-center justify-center ${
+                  easyTouchNoRing
+                    ? 'bg-transparent'
+                    : 'rounded-full bg-slate-900/90 ring-2 ring-white/90 shadow-[0_8px_22px_rgba(15,23,42,0.38)]'
+                }`}
+              >
+                {renderEasyTouchLogoSvg(
+                  easyTouchLogoId,
+                  pointerAccent,
+                  palmRejection,
+                  'w-8 h-8',
+                  easyTouchNoRing,
+                  Math.round(easyTouchLogoSize * (easyTouchNoRing ? 0.92 : 0.72))
+                )}
+              </div>
+            </>
+          );
+        })()}
+
+        {easyTouchPointerMode && (
+          <div
+            data-testid="pointer-mode-banner"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 z-[44] px-3 py-1.5 rounded-2xl bg-slate-900/90 text-white shadow-lg border border-white/15 flex items-center gap-2 text-xs font-bold backdrop-blur-md"
+          >
+            {renderEasyTouchLogoSvg(
+              easyTouchLogoId,
+              penColor,
+              palmRejection,
+              'w-5 h-5',
+              easyTouchNoRing
+            )}
+            <span className="whitespace-nowrap">កំពុងប្រើ Logo ជា Pointer ចង្អុល</span>
+            <button
+              type="button"
+              data-testid="exit-pointer-mode-btn"
+              onClick={() => {
+                setEasyTouchPointerMode(false);
+                setEasyTouchPointerPos(null);
+              }}
+              className="px-2.5 py-1 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold whitespace-nowrap transition"
+            >
+              បិទ Pointer
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Footer Controls (Hidden during Full-Page Lock so canvas fills screen height) */}
@@ -10069,12 +10265,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             generalFolders={generalLibrary.folders}
             generalTargetFolderId={generalTargetFolderId}
             onSelectTool={(nextTool) => {
+              setEasyTouchPointerMode(false);
+              setEasyTouchPointerPos(null);
               if (nextTool !== 'select' && nextTool !== 'text') {
                 setSelectedElementId(null);
               }
               setTool(nextTool);
             }}
-            onActivateWord={activateWordPaperMode}
+            onActivateWord={() => {
+              setEasyTouchPointerMode(false);
+              setEasyTouchPointerPos(null);
+              activateWordPaperMode();
+            }}
             onSelectPenColor={setPenColor}
             onSelectHighlighterColor={setHighlighterColor}
             onSelectPenWidth={handleChangeActiveToolSize}
@@ -10192,8 +10394,18 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onToggleToolbarHidden={handleToggleToolbarHidden}
             onTogglePageLock={handleTogglePageLock}
             isFullViewport={isFullViewport}
+            logoId={easyTouchLogoId}
+            onChangeLogoId={handleChangeEasyTouchLogoId}
+            logoSize={easyTouchLogoSize}
+            onChangeLogoSize={handleChangeEasyTouchLogoSize}
+            logoNoRing={easyTouchNoRing}
+            onToggleLogoNoRing={handleToggleEasyTouchNoRing}
+            pointerMode={easyTouchPointerMode}
+            onTogglePointerMode={handleToggleEasyTouchPointerMode}
             onHideEasyTouch={() => {
               setShowEasyTouch(false);
+              setEasyTouchPointerMode(false);
+              setEasyTouchPointerPos(null);
               if (toolbarHidden) setToolbarHidden(false);
               if (!pageLockedRef.current && fullScreenModeRef.current) {
                 setFullScreenMode(false);
