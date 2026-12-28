@@ -40,10 +40,30 @@ export const EASY_TOUCH_LOGO_OPTIONS: EasyTouchLogoOption[] = [
 ];
 
 export const DEFAULT_EASY_TOUCH_LOGO: EasyTouchLogoId = 'hand';
+export const DEFAULT_EASY_TOUCH_BG_COLOR = '#ffffff';
+export const DEFAULT_EASY_TOUCH_BORDER_COLOR = '#0f172a';
+export const EASY_TOUCH_BG_COLOR_PRESETS = [
+  '#ffffff',
+  '#0f172a',
+  '#fef08a',
+  '#bae6fd',
+  '#fbcfe8',
+  '#bbf7d0',
+];
+export const EASY_TOUCH_BORDER_COLOR_PRESETS = [
+  '#0f172a',
+  '#ffffff',
+  '#2563eb',
+  '#dc2626',
+  '#16a34a',
+  '#d97706',
+];
 export const EASY_TOUCH_STORAGE_KEY = 'smart_exam_pro_easytouch_pos_v1';
 export const EASY_TOUCH_LOGO_STORAGE_KEY = 'smart_exam_pro_easytouch_logo_v1';
 export const EASY_TOUCH_SIZE_STORAGE_KEY = 'smart_exam_pro_easytouch_size_v1';
 export const EASY_TOUCH_NO_RING_STORAGE_KEY = 'smart_exam_pro_easytouch_no_ring_v1';
+export const EASY_TOUCH_BG_COLOR_STORAGE_KEY = 'smart_exam_pro_easytouch_bg_color_v1';
+export const EASY_TOUCH_BORDER_COLOR_STORAGE_KEY = 'smart_exam_pro_easytouch_border_color_v1';
 export const EASY_TOUCH_ORB_SIZE = 52;
 export const EASY_TOUCH_MIN_ORB_SIZE = 36;
 export const EASY_TOUCH_MAX_ORB_SIZE = 104;
@@ -121,6 +141,69 @@ export function saveEasyTouchNoRing(noRing: boolean): void {
   }
 }
 
+export function normalizeEasyTouchHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(trimmed) ? trimmed : fallback;
+}
+
+export function isDarkHexColor(hex: string): boolean {
+  const clean = normalizeEasyTouchHexColor(hex, '#ffffff');
+  const r = parseInt(clean.slice(1, 3), 16) / 255;
+  const g = parseInt(clean.slice(3, 5), 16) / 255;
+  const b = parseInt(clean.slice(5, 7), 16) / 255;
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance < 0.28;
+}
+
+export function loadEasyTouchBgColor(): string {
+  if (typeof window === 'undefined') return DEFAULT_EASY_TOUCH_BG_COLOR;
+  try {
+    return normalizeEasyTouchHexColor(
+      window.localStorage.getItem(EASY_TOUCH_BG_COLOR_STORAGE_KEY),
+      DEFAULT_EASY_TOUCH_BG_COLOR
+    );
+  } catch {
+    return DEFAULT_EASY_TOUCH_BG_COLOR;
+  }
+}
+
+export function saveEasyTouchBgColor(color: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      EASY_TOUCH_BG_COLOR_STORAGE_KEY,
+      normalizeEasyTouchHexColor(color, DEFAULT_EASY_TOUCH_BG_COLOR)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadEasyTouchBorderColor(): string {
+  if (typeof window === 'undefined') return DEFAULT_EASY_TOUCH_BORDER_COLOR;
+  try {
+    return normalizeEasyTouchHexColor(
+      window.localStorage.getItem(EASY_TOUCH_BORDER_COLOR_STORAGE_KEY),
+      DEFAULT_EASY_TOUCH_BORDER_COLOR
+    );
+  } catch {
+    return DEFAULT_EASY_TOUCH_BORDER_COLOR;
+  }
+}
+
+export function saveEasyTouchBorderColor(color: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      EASY_TOUCH_BORDER_COLOR_STORAGE_KEY,
+      normalizeEasyTouchHexColor(color, DEFAULT_EASY_TOUCH_BORDER_COLOR)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function getEasyTouchLogoHotspot(
   logoId: EasyTouchLogoId,
   noRing: boolean
@@ -143,6 +226,10 @@ export function getEasyTouchLogoHotspot(
   }
 }
 
+export function getEasyTouchTouchDragHotspot(): { xRatio: number; yRatio: number } {
+  return { xRatio: 0.5, yRatio: 0.88 };
+}
+
 export function isPointInsideEasyTouchPointerLogo(
   px: number,
   py: number,
@@ -151,9 +238,12 @@ export function isPointInsideEasyTouchPointerLogo(
   logoSize: number,
   logoId: EasyTouchLogoId,
   noRing: boolean,
-  padding?: number
+  padding?: number,
+  touchAnchor: boolean = false
 ): boolean {
-  const hotspot = getEasyTouchLogoHotspot(logoId, noRing);
+  const hotspot = touchAnchor
+    ? getEasyTouchTouchDragHotspot()
+    : getEasyTouchLogoHotspot(logoId, noRing);
   const safeSize = clampEasyTouchSize(logoSize);
   const left = pointerX - safeSize * hotspot.xRatio;
   const top = pointerY - safeSize * hotspot.yRatio;

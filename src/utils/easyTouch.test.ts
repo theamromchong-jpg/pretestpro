@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_EASY_TOUCH_BG_COLOR,
+  DEFAULT_EASY_TOUCH_BORDER_COLOR,
   DEFAULT_EASY_TOUCH_LOGO,
   EASY_TOUCH_DRAG_THRESHOLD_PX,
   EASY_TOUCH_LOGO_OPTIONS,
@@ -14,8 +16,11 @@ import {
   didExceedEasyTouchDragThreshold,
   getDefaultEasyTouchPosition,
   getEasyTouchLogoHotspot,
+  getEasyTouchTouchDragHotspot,
+  isDarkHexColor,
   isPointInsideEasyTouchPointerLogo,
   isValidEasyTouchLogoId,
+  normalizeEasyTouchHexColor,
   positionToRatio,
   ratioToPosition,
 } from './easyTouch.ts';
@@ -131,4 +136,36 @@ test('isPointInsideEasyTouchPointerLogo detects taps on logo body including hots
     false
   );
 });
+
+test('touch-drag bottom anchor places logo above finger and hits reliably', () => {
+  const touchHotspot = getEasyTouchTouchDragHotspot();
+  assert.equal(touchHotspot.xRatio, 0.5);
+  assert.ok(touchHotspot.yRatio > 0.8);
+
+  // Touching bottom (200, 300) puts visual logo top at ~247..307 -> top tip (200, 255) is inside
+  assert.equal(
+    isPointInsideEasyTouchPointerLogo(200, 255, 200, 300, 60, 'pen', true, undefined, true),
+    true
+  );
+  // Tapping below finger (outside logo bottom) is outside
+  assert.equal(
+    isPointInsideEasyTouchPointerLogo(200, 345, 200, 300, 60, 'pen', true, undefined, true),
+    false
+  );
+});
+
+test('normalizeEasyTouchHexColor and isDarkHexColor validate colors safely', () => {
+  assert.equal(
+    normalizeEasyTouchHexColor('#FF00AA', DEFAULT_EASY_TOUCH_BG_COLOR),
+    '#ff00aa'
+  );
+  assert.equal(
+    normalizeEasyTouchHexColor('not-hex', DEFAULT_EASY_TOUCH_BORDER_COLOR),
+    DEFAULT_EASY_TOUCH_BORDER_COLOR
+  );
+  assert.equal(isDarkHexColor('#0f172a'), true);
+  assert.equal(isDarkHexColor('#ffffff'), false);
+  assert.equal(isDarkHexColor('#fef08a'), false);
+});
+
 

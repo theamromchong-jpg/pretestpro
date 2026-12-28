@@ -78,6 +78,10 @@ import {
   MIN_FONT_SIZE,
 } from '../utils/paperElements';
 import {
+  DEFAULT_EASY_TOUCH_BG_COLOR,
+  DEFAULT_EASY_TOUCH_BORDER_COLOR,
+  EASY_TOUCH_BG_COLOR_PRESETS,
+  EASY_TOUCH_BORDER_COLOR_PRESETS,
   EASY_TOUCH_LOGO_OPTIONS,
   EASY_TOUCH_MARGIN,
   EASY_TOUCH_MAX_ORB_SIZE,
@@ -86,6 +90,7 @@ import {
   clampEasyTouchSize,
   computeEasyTouchMenuAnchor,
   didExceedEasyTouchDragThreshold,
+  isDarkHexColor,
   loadEasyTouchPosition,
   saveEasyTouchPosition,
   type EasyTouchLogoId,
@@ -102,6 +107,7 @@ interface EasyTouchFloatingMenuProps {
   workspaceMode: PenWorkspaceMode;
   tool: PenToolType;
   penColor: string;
+  pencilColor: string;
   highlighterColor: string;
   penWidth: number;
   palmRejection: boolean;
@@ -113,6 +119,7 @@ interface EasyTouchFloatingMenuProps {
   minZoom: number;
   maxZoom: number;
   penColors: string[];
+  pencilColors: string[];
   highlighterColors: string[];
   // Word, Elements & Clipboard
   multiSelectMode: boolean;
@@ -146,6 +153,7 @@ interface EasyTouchFloatingMenuProps {
   onSelectTool: (tool: PenToolType) => void;
   onActivateWord: () => void;
   onSelectPenColor: (color: string) => void;
+  onSelectPencilColor: (color: string) => void;
   onSelectHighlighterColor: (color: string) => void;
   onSelectPenWidth: (width: number) => void;
   onTogglePalmRejection: () => void;
@@ -207,6 +215,10 @@ interface EasyTouchFloatingMenuProps {
   onChangeLogoSize: (size: number) => void;
   logoNoRing: boolean;
   onToggleLogoNoRing: () => void;
+  logoBgColor: string;
+  onChangeLogoBgColor: (color: string) => void;
+  logoBorderColor: string;
+  onChangeLogoBorderColor: (color: string) => void;
   pointerMode: boolean;
   onTogglePointerMode: () => void;
 }
@@ -217,10 +229,23 @@ export function renderEasyTouchLogoSvg(
   palmRejection: boolean,
   sizeClass: string = 'w-8 h-8',
   noRing: boolean = false,
-  pixelSize?: number
+  pixelSize?: number,
+  bgColor: string = DEFAULT_EASY_TOUCH_BG_COLOR,
+  borderColor: string = DEFAULT_EASY_TOUCH_BORDER_COLOR
 ): React.ReactNode {
-  const innerRingStroke = logoId === 'laser' ? '#f43f5e' : activeAccentColor;
-  const strokeWidthBare = noRing ? 1.25 : 0.9;
+  const customBorderActive = borderColor !== DEFAULT_EASY_TOUCH_BORDER_COLOR;
+  const innerRingStroke = customBorderActive
+    ? borderColor
+    : logoId === 'laser'
+      ? '#f43f5e'
+      : activeAccentColor;
+  const outerRingStroke = customBorderActive
+    ? borderColor
+    : palmRejection
+      ? '#34d399'
+      : '#e2e8f0';
+  const innerDiscFill = isDarkHexColor(bgColor) ? '#f8fafc' : '#1e293b';
+  const strokeWidthBare = noRing ? 1.3 : 1.0;
 
   return (
     <svg
@@ -239,15 +264,15 @@ export function renderEasyTouchLogoSvg(
             cy="20"
             r="16.5"
             fill="none"
-            stroke={palmRejection ? '#34d399' : '#e2e8f0'}
-            strokeOpacity={palmRejection ? 0.95 : 0.45}
+            stroke={outerRingStroke}
+            strokeOpacity={customBorderActive || palmRejection ? 0.95 : 0.45}
             strokeWidth="2"
           />
           <circle
             cx="20"
             cy="20"
             r="12.5"
-            fill="#1e293b"
+            fill={innerDiscFill}
             stroke={innerRingStroke}
             strokeWidth="1.6"
           />
@@ -260,8 +285,8 @@ export function renderEasyTouchLogoSvg(
             <circle cx="18.6" cy="10.8" r="2.6" fill={activeAccentColor} fillOpacity="0.4" />
             <path
               d="M18.6 10.6C19.5 10.6 20.1 11.2 20.1 12.1V17.4C20.8 16.9 21.7 17.0 22.2 17.7C22.9 17.3 23.8 17.5 24.3 18.2C25.0 17.9 25.9 18.3 26.0 19.2V23.5C26.0 26.7 23.4 28.9 20.1 28.9H18.9C16.6 28.9 14.9 27.6 14.0 25.6L12.3 21.8C11.9 21.0 12.4 20.1 13.3 19.9C14.1 19.7 14.9 20.2 15.3 20.9L17.1 23.3V12.1C17.1 11.2 17.7 10.6 18.6 10.6Z"
-              fill="#ffffff"
-              stroke="#0f172a"
+              fill={bgColor}
+              stroke={borderColor}
               strokeWidth={strokeWidthBare}
               strokeLinejoin="round"
             />
@@ -273,8 +298,8 @@ export function renderEasyTouchLogoSvg(
           <g>
             <path
               d="M14.2 10.6L26.8 18.4L20.8 20.3L23.9 26.5L21.3 27.9L18.2 21.7L14.2 25.9Z"
-              fill="#ffffff"
-              stroke="#0f172a"
+              fill={bgColor}
+              stroke={borderColor}
               strokeWidth={noRing ? 1.3 : 1.0}
               strokeLinejoin="round"
             />
@@ -284,14 +309,26 @@ export function renderEasyTouchLogoSvg(
 
         {logoId === 'laser' && (
           <g>
-            <circle cx="20" cy="20" r="8.8" fill="#fb7185" fillOpacity="0.28" />
-            <circle cx="20" cy="20" r="5.6" fill="#f43f5e" fillOpacity="0.58" />
+            <circle
+              cx="20"
+              cy="20"
+              r="8.8"
+              fill={customBorderActive ? borderColor : '#fb7185'}
+              fillOpacity="0.28"
+            />
+            <circle
+              cx="20"
+              cy="20"
+              r="5.6"
+              fill={customBorderActive ? borderColor : '#f43f5e'}
+              fillOpacity="0.58"
+            />
             <line
               x1="20"
               y1="10.2"
               x2="20"
               y2="14.2"
-              stroke={noRing ? '#e11d48' : '#fda4af'}
+              stroke={customBorderActive ? borderColor : noRing ? '#e11d48' : '#fda4af'}
               strokeWidth="1.5"
               strokeLinecap="round"
             />
@@ -300,7 +337,7 @@ export function renderEasyTouchLogoSvg(
               y1="25.8"
               x2="20"
               y2="29.8"
-              stroke={noRing ? '#e11d48' : '#fda4af'}
+              stroke={customBorderActive ? borderColor : noRing ? '#e11d48' : '#fda4af'}
               strokeWidth="1.5"
               strokeLinecap="round"
             />
@@ -309,7 +346,7 @@ export function renderEasyTouchLogoSvg(
               y1="20"
               x2="14.2"
               y2="20"
-              stroke={noRing ? '#e11d48' : '#fda4af'}
+              stroke={customBorderActive ? borderColor : noRing ? '#e11d48' : '#fda4af'}
               strokeWidth="1.5"
               strokeLinecap="round"
             />
@@ -318,7 +355,7 @@ export function renderEasyTouchLogoSvg(
               y1="20"
               x2="29.8"
               y2="20"
-              stroke={noRing ? '#e11d48' : '#fda4af'}
+              stroke={customBorderActive ? borderColor : noRing ? '#e11d48' : '#fda4af'}
               strokeWidth="1.5"
               strokeLinecap="round"
             />
@@ -326,8 +363,8 @@ export function renderEasyTouchLogoSvg(
               cx="20"
               cy="20"
               r="3.2"
-              fill="#ffffff"
-              stroke="#e11d48"
+              fill={bgColor}
+              stroke={customBorderActive ? borderColor : '#e11d48'}
               strokeWidth="1.4"
             />
           </g>
@@ -337,9 +374,9 @@ export function renderEasyTouchLogoSvg(
           <g>
             <path
               d="M20 10.5L26.2 19.6L23.1 26.8H16.9L13.8 19.6L20 10.5Z"
-              fill="#ffffff"
-              stroke="#0f172a"
-              strokeWidth={noRing ? 1.25 : 0.4}
+              fill={bgColor}
+              stroke={borderColor}
+              strokeWidth={noRing ? 1.25 : 0.9}
               strokeLinejoin="round"
             />
             <line
@@ -347,7 +384,7 @@ export function renderEasyTouchLogoSvg(
               y1="10.5"
               x2="20"
               y2="19.8"
-              stroke="#0f172a"
+              stroke={borderColor}
               strokeWidth="1.6"
               strokeLinecap="round"
             />
@@ -357,16 +394,16 @@ export function renderEasyTouchLogoSvg(
 
         {logoId === 'target' && (
           <g>
-            {noRing && (
+            {(noRing || customBorderActive) && (
               <>
-                <circle cx="20" cy="20" r="7.5" fill="none" stroke="#0f172a" strokeWidth="2.7" strokeOpacity="0.82" />
-                <line x1="20" y1="10.4" x2="20" y2="14.0" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
-                <line x1="20" y1="26.0" x2="20" y2="29.6" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
-                <line x1="10.4" y1="20" x2="14.0" y2="20" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
-                <line x1="26.0" y1="20" x2="29.6" y2="20" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" />
+                <circle cx="20" cy="20" r="7.5" fill="none" stroke={borderColor} strokeWidth="2.7" strokeOpacity="0.88" />
+                <line x1="20" y1="10.4" x2="20" y2="14.0" stroke={borderColor} strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="20" y1="26.0" x2="20" y2="29.6" stroke={borderColor} strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="10.4" y1="20" x2="14.0" y2="20" stroke={borderColor} strokeWidth="2.6" strokeLinecap="round" />
+                <line x1="26.0" y1="20" x2="29.6" y2="20" stroke={borderColor} strokeWidth="2.6" strokeLinecap="round" />
               </>
             )}
-            <circle cx="20" cy="20" r="7.5" fill="none" stroke="#ffffff" strokeWidth="1.5" />
+            <circle cx="20" cy="20" r="7.5" fill="none" stroke={bgColor} strokeWidth="1.5" />
             <circle
               cx="20"
               cy="20"
@@ -375,11 +412,11 @@ export function renderEasyTouchLogoSvg(
               stroke={activeAccentColor}
               strokeWidth="1.6"
             />
-            <line x1="20" y1="10.4" x2="20" y2="14.0" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-            <line x1="20" y1="26.0" x2="20" y2="29.6" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-            <line x1="10.4" y1="20" x2="14.0" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-            <line x1="26.0" y1="20" x2="29.6" y2="20" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" />
-            <circle cx="20" cy="20" r="1.8" fill="#ffffff" stroke="#0f172a" strokeWidth={noRing ? 0.8 : 0} />
+            <line x1="20" y1="10.4" x2="20" y2="14.0" stroke={bgColor} strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="20" y1="26.0" x2="20" y2="29.6" stroke={bgColor} strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="10.4" y1="20" x2="14.0" y2="20" stroke={bgColor} strokeWidth="1.4" strokeLinecap="round" />
+            <line x1="26.0" y1="20" x2="29.6" y2="20" stroke={bgColor} strokeWidth="1.4" strokeLinecap="round" />
+            <circle cx="20" cy="20" r="1.8" fill={bgColor} stroke={borderColor} strokeWidth={noRing || customBorderActive ? 0.9 : 0} />
           </g>
         )}
 
@@ -387,9 +424,9 @@ export function renderEasyTouchLogoSvg(
           <g>
             <path
               d="M20 10.2L22.2 17.8L29.8 20L22.2 22.2L20 29.8L17.8 22.2L10.2 20L17.8 17.8Z"
-              fill="#ffffff"
-              stroke="#0f172a"
-              strokeWidth={noRing ? 1.15 : 0.3}
+              fill={bgColor}
+              stroke={borderColor}
+              strokeWidth={noRing ? 1.15 : 0.85}
               strokeLinejoin="round"
             />
             <circle cx="26.2" cy="13.8" r="1.6" fill={activeAccentColor} />
@@ -403,19 +440,19 @@ export function renderEasyTouchLogoSvg(
               cx="20"
               cy="20"
               r="9.4"
-              fill={noRing ? '#0f172a' : '#ffffff'}
-              fillOpacity={noRing ? 0.18 : 0.22}
-              stroke={noRing ? '#0f172a' : 'none'}
-              strokeOpacity={0.3}
-              strokeWidth="0.9"
+              fill={bgColor}
+              fillOpacity={0.28}
+              stroke={borderColor}
+              strokeOpacity={noRing || customBorderActive ? 0.72 : 0.28}
+              strokeWidth="1.1"
             />
-            <circle cx="20" cy="20" r="6.7" fill="#ffffff" fillOpacity="0.62" />
+            <circle cx="20" cy="20" r="6.7" fill={bgColor} fillOpacity="0.72" />
             <circle
               cx="20"
               cy="20"
               r="3.8"
-              fill="#ffffff"
-              stroke={activeAccentColor}
+              fill={bgColor}
+              stroke={customBorderActive ? borderColor : activeAccentColor}
               strokeWidth="1.5"
             />
           </g>
@@ -424,13 +461,13 @@ export function renderEasyTouchLogoSvg(
         {logoId === 'wand' && (
           <g>
             <circle cx="25.5" cy="14.5" r="4.0" fill={activeAccentColor} fillOpacity="0.38" />
-            {noRing && (
+            {(noRing || customBorderActive) && (
               <line
                 x1="12.8"
                 y1="27.2"
                 x2="24.2"
                 y2="15.8"
-                stroke="#0f172a"
+                stroke={borderColor}
                 strokeWidth="4.2"
                 strokeLinecap="round"
               />
@@ -440,7 +477,7 @@ export function renderEasyTouchLogoSvg(
               y1="27.2"
               x2="24.2"
               y2="15.8"
-              stroke="#ffffff"
+              stroke={bgColor}
               strokeWidth="2.8"
               strokeLinecap="round"
             />
@@ -457,8 +494,8 @@ export function renderEasyTouchLogoSvg(
               cx="25.5"
               cy="14.5"
               r="2.4"
-              fill="#ffffff"
-              stroke={activeAccentColor}
+              fill={bgColor}
+              stroke={customBorderActive ? borderColor : activeAccentColor}
               strokeWidth="1.3"
             />
           </g>
@@ -482,6 +519,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   workspaceMode,
   tool,
   penColor,
+  pencilColor,
   highlighterColor,
   penWidth,
   palmRejection,
@@ -493,6 +531,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   minZoom,
   maxZoom,
   penColors,
+  pencilColors,
   highlighterColors,
   multiSelectMode,
   selectedCount,
@@ -522,6 +561,7 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onSelectTool,
   onActivateWord,
   onSelectPenColor,
+  onSelectPencilColor,
   onSelectHighlighterColor,
   onSelectPenWidth,
   onTogglePalmRejection,
@@ -583,6 +623,10 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   onChangeLogoSize,
   logoNoRing,
   onToggleLogoNoRing,
+  logoBgColor,
+  onChangeLogoBgColor,
+  logoBorderColor,
+  onChangeLogoBorderColor,
   pointerMode,
   onTogglePointerMode,
 }) => {
@@ -764,7 +808,13 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
   );
 
   const activeAccentColor =
-    tool === 'highlighter' ? highlighterColor : tool === 'eraser' ? '#94a3b8' : penColor;
+    tool === 'highlighter'
+      ? highlighterColor
+      : tool === 'pencil'
+        ? pencilColor
+        : tool === 'eraser'
+          ? '#94a3b8'
+          : penColor;
 
   const freehandButtons: Array<{
     id: PenToolType;
@@ -791,8 +841,18 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
     { id: 'parabola', label: '∪ ប៉ារ៉ាបូល' },
   ];
 
-  const activeSwatches = tool === 'highlighter' ? highlighterColors : penColors;
-  const activeColorValue = tool === 'highlighter' ? highlighterColor : penColor;
+  const activeSwatches =
+    tool === 'highlighter'
+      ? highlighterColors
+      : tool === 'pencil'
+        ? pencilColors
+        : penColors;
+  const activeColorValue =
+    tool === 'highlighter'
+      ? highlighterColor
+      : tool === 'pencil'
+        ? pencilColor
+        : penColor;
 
   const rulerItems: Array<{
     type: GeoOverlayType;
@@ -833,6 +893,8 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
           data-logo={logoId}
           data-logo-size={effectiveOrbSize}
           data-logo-noring={logoNoRing ? 'true' : 'false'}
+          data-logo-bg={logoBgColor}
+          data-logo-border={logoBorderColor}
           data-pointer-mode="false"
           aria-label="បើក ឬបិទម៉ឺនុយរហ័ស Easy Touch"
           aria-expanded={isOpen}
@@ -849,6 +911,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
               isDragging ? ' scale(1.06)' : ''
             }`,
             touchAction: 'none',
+            ...(!logoNoRing && logoBorderColor !== DEFAULT_EASY_TOUCH_BORDER_COLOR
+              ? { border: `2px solid ${logoBorderColor}` }
+              : {}),
           }}
           className={`fixed top-0 left-0 z-[60] flex items-center justify-center select-none transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
             logoNoRing
@@ -864,7 +929,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
             palmRejection,
             'w-8 h-8',
             logoNoRing,
-            Math.round(effectiveOrbSize * (logoNoRing ? 0.92 : 0.72))
+            Math.round(effectiveOrbSize * (logoNoRing ? 0.92 : 0.72)),
+            logoBgColor,
+            logoBorderColor
           )}
         </button>
       )}
@@ -968,7 +1035,10 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                         activeAccentColor,
                         palmRejection,
                         'w-7 h-7',
-                        logoNoRing
+                        logoNoRing,
+                        undefined,
+                        logoBgColor,
+                        logoBorderColor
                       )}
                       <span className="truncate max-w-full leading-tight">{opt.label}</span>
                     </button>
@@ -1019,6 +1089,87 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
+                </div>
+              </div>
+
+              {/* Logo Surface Fill & Border Color Controls */}
+              <div className="p-2 rounded-xl bg-white dark:bg-slate-700/70 border border-slate-200/80 dark:border-slate-600/80 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <span className="text-slate-700 dark:text-slate-200">ពណ៌ផ្ទៃ & គែម Logo</span>
+                  {(logoBgColor !== DEFAULT_EASY_TOUCH_BG_COLOR ||
+                    logoBorderColor !== DEFAULT_EASY_TOUCH_BORDER_COLOR) && (
+                    <button
+                      type="button"
+                      data-testid="easy-touch-logo-colors-reset"
+                      onClick={() => {
+                        onChangeLogoBgColor(DEFAULT_EASY_TOUCH_BG_COLOR);
+                        onChangeLogoBorderColor(DEFAULT_EASY_TOUCH_BORDER_COLOR);
+                      }}
+                      className="text-[10px] font-bold text-indigo-600 dark:text-indigo-300 hover:underline"
+                    >
+                      លំនាំដើម
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    ពណ៌ផ្ទៃ៖
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {EASY_TOUCH_BG_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={`bg-${c}`}
+                        type="button"
+                        aria-label={`ពណ៌ផ្ទៃ Logo ${c}`}
+                        onClick={() => onChangeLogoBgColor(c)}
+                        style={{ backgroundColor: c }}
+                        className={`w-5 h-5 rounded-full border transition ${
+                          logoBgColor === c
+                            ? 'ring-2 ring-indigo-500 border-white scale-110'
+                            : 'border-slate-300 dark:border-slate-500'
+                        }`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      data-testid="easy-touch-bg-color-input"
+                      aria-label="ជ្រើសពណ៌ផ្ទៃ Logo បន្ថែម"
+                      value={logoBgColor}
+                      onChange={(e) => onChangeLogoBgColor(e.target.value)}
+                      className="w-5 h-5 rounded cursor-pointer bg-transparent border-0"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                    ពណ៌គែម៖
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {EASY_TOUCH_BORDER_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={`border-${c}`}
+                        type="button"
+                        aria-label={`ពណ៌គែម Logo ${c}`}
+                        onClick={() => onChangeLogoBorderColor(c)}
+                        style={{ backgroundColor: c }}
+                        className={`w-5 h-5 rounded-full border transition ${
+                          logoBorderColor === c
+                            ? 'ring-2 ring-indigo-500 border-white scale-110'
+                            : 'border-slate-300 dark:border-slate-500'
+                        }`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      data-testid="easy-touch-border-color-input"
+                      aria-label="ជ្រើសពណ៌គែម Logo បន្ថែម"
+                      value={logoBorderColor}
+                      onChange={(e) => onChangeLogoBorderColor(e.target.value)}
+                      className="w-5 h-5 rounded cursor-pointer bg-transparent border-0"
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1243,7 +1394,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                       onClick={() =>
                         tool === 'highlighter'
                           ? onSelectHighlighterColor(color)
-                          : onSelectPenColor(color)
+                          : tool === 'pencil'
+                            ? onSelectPencilColor(color)
+                            : onSelectPenColor(color)
                       }
                       style={{ backgroundColor: color }}
                       className={`w-6 h-6 rounded-full border transition ${
@@ -1260,7 +1413,9 @@ export const EasyTouchFloatingMenu: React.FC<EasyTouchFloatingMenuProps> = ({
                     onChange={(e) =>
                       tool === 'highlighter'
                         ? onSelectHighlighterColor(e.target.value)
-                        : onSelectPenColor(e.target.value)
+                        : tool === 'pencil'
+                          ? onSelectPencilColor(e.target.value)
+                          : onSelectPenColor(e.target.value)
                     }
                     className="w-6 h-6 rounded cursor-pointer bg-transparent border-0"
                   />

@@ -359,61 +359,74 @@ export function renderVectorInkOpOnCtx(
       ctx.fillStyle = '#000000';
     }
 
-    for (const seg of op.segments) {
-      if (seg.points.length === 0) continue;
-      const p0 = seg.points[0];
-      if (seg.points.length === 1) {
-        const w0 = p0.w ?? op.baseWidth;
-        ctx.beginPath();
-        ctx.arc(p0.x, p0.y, w0 * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-        continue;
-      }
+    const drawFreehandSegments = (widthMultiplier: number) => {
+      for (const seg of op.segments) {
+        if (seg.points.length === 0) continue;
+        const p0 = seg.points[0];
+        if (seg.points.length === 1) {
+          const w0 = (p0.w ?? op.baseWidth) * widthMultiplier;
+          ctx.beginPath();
+          ctx.arc(p0.x, p0.y, w0 * 0.5, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
 
-      if (seg.mode === 'linear') {
+        if (seg.mode === 'linear') {
+          for (let i = 1; i < seg.points.length; i += 1) {
+            const prev = seg.points[i - 1];
+            const curr = seg.points[i];
+            ctx.lineWidth = (curr.w ?? op.baseWidth) * widthMultiplier;
+            ctx.beginPath();
+            ctx.moveTo(prev.x, prev.y);
+            ctx.lineTo(curr.x, curr.y);
+            ctx.stroke();
+          }
+          continue;
+        }
+
+        let batchWidth = (p0.w ?? op.baseWidth) * widthMultiplier;
+        let anchor: Point2D = { x: p0.x, y: p0.y };
+        ctx.lineWidth = batchWidth;
+        ctx.beginPath();
+        ctx.moveTo(anchor.x, anchor.y);
+
         for (let i = 1; i < seg.points.length; i += 1) {
           const prev = seg.points[i - 1];
           const curr = seg.points[i];
-          ctx.lineWidth = curr.w ?? op.baseWidth;
-          ctx.beginPath();
-          ctx.moveTo(prev.x, prev.y);
-          ctx.lineTo(curr.x, curr.y);
-          ctx.stroke();
+          const nextWidth = (curr.w ?? batchWidth / widthMultiplier) * widthMultiplier;
+          const mid = computeQuadraticMidpoint(prev, curr);
+
+          if (shouldFlushStrokeBatch(batchWidth, nextWidth)) {
+            ctx.stroke();
+            batchWidth = nextWidth;
+            ctx.lineWidth = nextWidth;
+            ctx.beginPath();
+            ctx.moveTo(anchor.x, anchor.y);
+          }
+
+          ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
+          anchor = mid;
         }
-        continue;
+        ctx.stroke();
+
+        const last = seg.points[seg.points.length - 1];
+        ctx.lineWidth = batchWidth;
+        ctx.beginPath();
+        ctx.moveTo(anchor.x, anchor.y);
+        ctx.lineTo(last.x, last.y);
+        ctx.stroke();
       }
+    };
 
-      let batchWidth = p0.w ?? op.baseWidth;
-      let anchor: Point2D = { x: p0.x, y: p0.y };
-      ctx.lineWidth = batchWidth;
-      ctx.beginPath();
-      ctx.moveTo(anchor.x, anchor.y);
-
-      for (let i = 1; i < seg.points.length; i += 1) {
-        const prev = seg.points[i - 1];
-        const curr = seg.points[i];
-        const nextWidth = curr.w ?? batchWidth;
-        const mid = computeQuadraticMidpoint(prev, curr);
-
-        if (shouldFlushStrokeBatch(batchWidth, nextWidth)) {
-          ctx.stroke();
-          batchWidth = nextWidth;
-          ctx.lineWidth = nextWidth;
-          ctx.beginPath();
-          ctx.moveTo(anchor.x, anchor.y);
-        }
-
-        ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
-        anchor = mid;
-      }
-      ctx.stroke();
-
-      const last = seg.points[seg.points.length - 1];
-      ctx.lineWidth = batchWidth;
-      ctx.beginPath();
-      ctx.moveTo(anchor.x, anchor.y);
-      ctx.lineTo(last.x, last.y);
-      ctx.stroke();
+    if (op.tool === 'pencil') {
+      ctx.globalAlpha = Math.max(0.2, op.alpha * 0.88);
+      drawFreehandSegments(1);
+      ctx.globalAlpha = Math.min(0.35, op.alpha * 0.3);
+      ctx.setLineDash([1.6, 1.4]);
+      drawFreehandSegments(1.22);
+      ctx.setLineDash([]);
+    } else {
+      drawFreehandSegments(1);
     }
 
     ctx.restore();

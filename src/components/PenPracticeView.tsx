@@ -198,11 +198,17 @@ import { PenExportModal, type PenExportRequest } from './PenExportModal';
 import { PenSlideshowModal } from './PenSlideshowModal';
 import { EasyTouchFloatingMenu, renderEasyTouchLogoSvg } from './EasyTouchFloatingMenu';
 import {
+  DEFAULT_EASY_TOUCH_BORDER_COLOR,
   getEasyTouchLogoHotspot,
+  getEasyTouchTouchDragHotspot,
   isPointInsideEasyTouchPointerLogo,
+  loadEasyTouchBgColor,
+  loadEasyTouchBorderColor,
   loadEasyTouchLogo,
   loadEasyTouchNoRing,
   loadEasyTouchSize,
+  saveEasyTouchBgColor,
+  saveEasyTouchBorderColor,
   saveEasyTouchLogo,
   saveEasyTouchNoRing,
   saveEasyTouchSize,
@@ -344,6 +350,7 @@ interface PenPracticeViewProps {
 }
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
+const PENCIL_COLOR_PRESETS = ['#52525b', '#3f3f46', '#71717a', '#2563eb', '#dc2626'];
 const HIGHLIGHTER_COLOR_PRESETS = ['#fde047', '#86efac', '#67e8f9', '#f9a8d4', '#fdba74'];
 const MAX_UNDO_STEPS = 24;
 
@@ -545,11 +552,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   );
   const [easyTouchLogoSize, setEasyTouchLogoSize] = useState<number>(() => loadEasyTouchSize());
   const [easyTouchNoRing, setEasyTouchNoRing] = useState<boolean>(() => loadEasyTouchNoRing());
+  const [easyTouchBgColor, setEasyTouchBgColor] = useState<string>(() => loadEasyTouchBgColor());
+  const [easyTouchBorderColor, setEasyTouchBorderColor] = useState<string>(() =>
+    loadEasyTouchBorderColor()
+  );
   const [easyTouchPointerMode, setEasyTouchPointerMode] = useState<boolean>(false);
   const [easyTouchPointerPos, setEasyTouchPointerPos] = useState<{
     x: number;
     y: number;
     pressing: boolean;
+    touchAnchor?: boolean;
   } | null>(null);
   const activeGeneralDocIdRef = useRef<string | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
@@ -577,6 +589,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     x: number;
     y: number;
     pressing: boolean;
+    touchAnchor?: boolean;
   } | null>(null);
   const pointerLogoTapRef = useRef<{
     activeDown: {
@@ -585,6 +598,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       startY: number;
       startedOnLogo: boolean;
       moved: boolean;
+      pointerType: string;
     } | null;
     lastTap: {
       x: number;
@@ -608,6 +622,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     'draw' | 'word' | 'geometry' | 'paper'
   >('draw');
   const [penColor, setPenColor] = useState<string>('#0f172a');
+  const [pencilColor, setPencilColor] = useState<string>('#52525b');
   const [highlighterColor, setHighlighterColor] = useState<string>('#fde047');
   const [toolSizes, setToolSizes] = useState<ToolSizesMap>(DEFAULT_TOOL_SIZES);
   const activeSizeKey = resolveToolSizeKey(tool);
@@ -2144,6 +2159,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     const next = !easyTouchNoRing;
     setEasyTouchNoRing(next);
     saveEasyTouchNoRing(next);
+  };
+
+  const handleChangeEasyTouchBgColor = (nextColor: string) => {
+    setEasyTouchBgColor(nextColor);
+    saveEasyTouchBgColor(nextColor);
+  };
+
+  const handleChangeEasyTouchBorderColor = (nextColor: string) => {
+    setEasyTouchBorderColor(nextColor);
+    saveEasyTouchBorderColor(nextColor);
   };
 
   const exitEasyTouchPointerMode = useCallback(() => {
@@ -4345,6 +4370,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         const relX = Math.max(0, Math.min(wRect.width, e.clientX - wRect.left));
         const relY = Math.max(0, Math.min(wRect.height, e.clientY - wRect.top));
         const curPos = easyTouchPointerPosRef.current;
+        const isTouchDrag = e.pointerType === 'touch';
         const startedOnLogo = Boolean(
           curPos &&
             isPointInsideEasyTouchPointerLogo(
@@ -4354,7 +4380,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               curPos.y,
               easyTouchLogoSize,
               easyTouchLogoId,
-              easyTouchNoRing
+              easyTouchNoRing,
+              undefined,
+              Boolean(curPos.touchAnchor)
             )
         );
         pointerLogoTapRef.current.activeDown = {
@@ -4363,10 +4391,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           startY: relY,
           startedOnLogo,
           moved: false,
+          pointerType: e.pointerType,
         };
         if (!startedOnLogo) {
           pointerLogoTapRef.current.lastTap = null;
-          const nextPos = { x: relX, y: relY, pressing: true };
+          const nextPos = { x: relX, y: relY, pressing: true, touchAnchor: isTouchDrag };
           easyTouchPointerPosRef.current = nextPos;
           setEasyTouchPointerPos(nextPos);
         } else if (curPos) {
@@ -4454,6 +4483,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             x: relX,
             y: relY,
             pressing: e.buttons > 0 || e.pointerType !== 'mouse',
+            touchAnchor: e.pointerType === 'touch',
           };
           easyTouchPointerPosRef.current = nextPos;
           setEasyTouchPointerPos(nextPos);
@@ -4701,7 +4731,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         overlays
       );
       ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = strokeTool === 'pencil' ? 0.75 : 1.0;
+      ctx.globalAlpha = strokeTool === 'pencil' ? 0.86 : 1.0;
       ctx.strokeStyle = strokeColor;
       ctx.fillStyle = strokeColor;
       ctx.lineWidth = strokeW;
@@ -4994,11 +5024,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       activeStrokeWidthRef.current = initW;
       ctx.lineWidth = initW;
 
+      const activeStrokeColor = tool === 'pencil' ? pencilColor : penColor;
       const op: VectorInkOp = {
         kind: 'freehand',
         tool,
-        color: penColor,
-        alpha: tool === 'pencil' ? 0.75 : 1.0,
+        color: activeStrokeColor,
+        alpha: tool === 'pencil' ? 0.86 : 1.0,
         baseWidth: initW,
         segments: [],
         clips: clipSnapshots,
@@ -5035,10 +5066,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         ctx.globalAlpha = 1.0;
         ctx.fillStyle = '#000000';
       } else {
+        const activeStrokeColor = tool === 'pencil' ? pencilColor : penColor;
         ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = tool === 'pencil' ? 0.75 : 1.0;
-        ctx.strokeStyle = penColor;
-        ctx.fillStyle = penColor;
+        ctx.globalAlpha = tool === 'pencil' ? 0.86 : 1.0;
+        ctx.strokeStyle = activeStrokeColor;
+        ctx.fillStyle = activeStrokeColor;
       }
 
       ctx.beginPath();
@@ -5289,7 +5321,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           smartSnapPayloadRef.current.points,
           bounds,
           tool,
-          penColor,
+          tool === 'pencil' ? pencilColor : penColor,
           uniformW
         );
         return;
@@ -5320,10 +5352,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           logicalSizeRef.current.height,
           overlays
         );
+        const activeStrokeColor = tool === 'pencil' ? pencilColor : penColor;
         ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = tool === 'pencil' ? 0.75 : 1.0;
-        ctx.strokeStyle = penColor;
-        ctx.fillStyle = penColor;
+        ctx.globalAlpha = tool === 'pencil' ? 0.86 : 1.0;
+        ctx.strokeStyle = activeStrokeColor;
+        ctx.fillStyle = activeStrokeColor;
       } else {
         ctx.globalCompositeOperation = 'destination-out';
         ctx.globalAlpha = 1.0;
@@ -5497,6 +5530,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       }
       if (batchOpen) {
         ctx.stroke();
+        if (tool === 'pencil') {
+          ctx.save();
+          ctx.globalAlpha = 0.24;
+          ctx.lineWidth = Math.max(1, activeStrokeWidthRef.current * 1.2);
+          ctx.setLineDash([1.6, 1.4]);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
       ctx.restore();
 
@@ -5508,7 +5549,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         );
         if (moveFromHold > 4.5 || smartHoldTimerRef.current === null) {
           smartHoldAnchorRef.current = { ...latest };
-          scheduleSmartHoldCheck(tool, penColor, penWidth);
+          scheduleSmartHoldCheck(tool, tool === 'pencil' ? pencilColor : penColor, penWidth);
         }
       }
       return;
@@ -5693,6 +5734,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           freehandOriginal
         ) {
           const payload = smartSnapPayloadRef.current;
+          const activeStrokeColor = tool === 'pencil' ? pencilColor : penColor;
           const clipSnapshots = captureOpenRulerClipSnapshots(overlays, 1.5);
           renderSmartShapePreviewOnCanvas(
             canvas,
@@ -5701,15 +5743,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             payload.points,
             payload.bounds,
             tool,
-            penColor,
+            activeStrokeColor,
             uniformW
           );
           committedOp = {
             kind: 'smart-shape',
             shapeType: payload.shapeType,
-            color: penColor,
+            color: activeStrokeColor,
             width: uniformW,
-            alpha: tool === 'pencil' ? 0.75 : 1.0,
+            alpha: tool === 'pencil' ? 0.86 : 1.0,
             points: payload.points,
             bounds: payload.bounds,
             clips: clipSnapshots,
@@ -5732,6 +5774,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               : null;
 
           if ((tool === 'pen' || tool === 'pencil') && closedOnRelease && freehandOriginal) {
+            const activeStrokeColor = tool === 'pencil' ? pencilColor : penColor;
             const clipSnapshots = captureOpenRulerClipSnapshots(overlays, 1.5);
             renderSmartShapePreviewOnCanvas(
               canvas,
@@ -5740,15 +5783,15 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               closedOnRelease.points,
               closedOnRelease.bounds,
               tool,
-              penColor,
+              activeStrokeColor,
               uniformW
             );
             committedOp = {
               kind: 'smart-shape',
               shapeType: closedOnRelease.shapeType,
-              color: penColor,
+              color: activeStrokeColor,
               width: uniformW,
-              alpha: tool === 'pencil' ? 0.75 : 1.0,
+              alpha: tool === 'pencil' ? 0.86 : 1.0,
               points: closedOnRelease.points,
               bounds: closedOnRelease.bounds,
               clips: clipSnapshots,
@@ -5771,8 +5814,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   overlays
                 );
                 ctx.globalCompositeOperation = 'source-over';
-                ctx.globalAlpha = tool === 'pencil' ? 0.75 : 1.0;
-                ctx.strokeStyle = penColor;
+                ctx.globalAlpha = tool === 'pencil' ? 0.86 : 1.0;
+                ctx.strokeStyle = tool === 'pencil' ? pencilColor : penColor;
               } else {
                 ctx.globalCompositeOperation = 'destination-out';
                 ctx.globalAlpha = 1.0;
@@ -7435,18 +7478,39 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
 
           <div className="flex flex-wrap items-center gap-1.5">
             <div className="hidden sm:flex items-center gap-1 bg-slate-100 dark:bg-slate-900/60 px-1.5 py-1 rounded-xl">
-              {COLOR_PRESETS.slice(0, 4).map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-label={`ពណ៌ ${c}`}
-                  onClick={() => setPenColor(c)}
-                  style={{ backgroundColor: c }}
-                  className={`w-4 h-4 rounded-full border transition ${
-                    penColor === c ? 'ring-2 ring-blue-500 border-white scale-110' : 'border-white'
-                  }`}
-                />
-              ))}
+              {(tool === 'pencil'
+                ? PENCIL_COLOR_PRESETS.slice(0, 4)
+                : tool === 'highlighter'
+                  ? HIGHLIGHTER_COLOR_PRESETS.slice(0, 4)
+                  : COLOR_PRESETS.slice(0, 4)
+              ).map((c) => {
+                const activeColor =
+                  tool === 'pencil'
+                    ? pencilColor
+                    : tool === 'highlighter'
+                      ? highlighterColor
+                      : penColor;
+                const onPick =
+                  tool === 'pencil'
+                    ? () => setPencilColor(c)
+                    : tool === 'highlighter'
+                      ? () => setHighlighterColor(c)
+                      : () => setPenColor(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`ពណ៌ ${c}`}
+                    onClick={onPick}
+                    style={{ backgroundColor: c }}
+                    className={`w-4 h-4 rounded-full border transition ${
+                      activeColor === c
+                        ? 'ring-2 ring-blue-500 border-white scale-110'
+                        : 'border-white'
+                    }`}
+                  />
+                );
+              })}
               <div className="ml-1">
                 <ToolSizeControl
                   sizeKey={activeSizeKey}
@@ -7936,6 +8000,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                         className="w-2.5 h-2.5 rounded-full border border-slate-400/50 shrink-0"
                       />
                     )}
+                    {btn.id === 'pencil' && (
+                      <span
+                        style={{ backgroundColor: pencilColor }}
+                        className="w-2.5 h-2.5 rounded-full border border-slate-400/50 shrink-0"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -7996,6 +8066,36 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                     aria-label="ជ្រើសរើសពណ៌ហាយឡាយបន្ថែម"
                     value={highlighterColor}
                     onChange={(e) => setHighlighterColor(e.target.value)}
+                    className="w-6 h-5 rounded cursor-pointer bg-transparent border-0"
+                  />
+                </div>
+              ) : tool === 'pencil' ? (
+                <div
+                  data-testid="pencil-color-strip"
+                  className="flex items-center gap-1.5 bg-white dark:bg-slate-800 border border-zinc-300 dark:border-zinc-600 p-1 rounded-xl"
+                >
+                  <span className="text-[10px] font-bold text-zinc-600 dark:text-zinc-300 px-1">
+                    ពណ៌ខ្មៅដៃ
+                  </span>
+                  {PENCIL_COLOR_PRESETS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`ពណ៌ខ្មៅដៃ ${c}`}
+                      onClick={() => setPencilColor(c)}
+                      style={{ backgroundColor: c }}
+                      className={`w-5 h-5 rounded-full border shadow-xs transition ${
+                        pencilColor === c
+                          ? 'ring-2 ring-zinc-600 border-white scale-110'
+                          : 'border-slate-300 dark:border-slate-600'
+                      }`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    aria-label="ជ្រើសរើសពណ៌ខ្មៅដៃបន្ថែម"
+                    value={pencilColor}
+                    onChange={(e) => setPencilColor(e.target.value)}
                     className="w-6 h-5 rounded cursor-pointer bg-transparent border-0"
                   />
                 </div>
@@ -9652,7 +9752,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               curPos.y,
               easyTouchLogoSize,
               easyTouchLogoId,
-              easyTouchNoRing
+              easyTouchNoRing,
+              undefined,
+              Boolean(curPos.touchAnchor)
             )
           ) {
             exitEasyTouchPointerMode();
@@ -10058,19 +10160,37 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         )}
 
         {easyTouchPointerMode && easyTouchPointerPos && (() => {
-          const hotspot = getEasyTouchLogoHotspot(easyTouchLogoId, easyTouchNoRing);
+          const tipHotspot = getEasyTouchLogoHotspot(easyTouchLogoId, easyTouchNoRing);
+          const anchorHotspot = easyTouchPointerPos.touchAnchor
+            ? getEasyTouchTouchDragHotspot()
+            : tipHotspot;
           const pointerAccent =
-            tool === 'highlighter' ? highlighterColor : tool === 'eraser' ? '#f43f5e' : penColor;
-          const leftPx = Math.round(easyTouchPointerPos.x - easyTouchLogoSize * hotspot.xRatio);
-          const topPx = Math.round(easyTouchPointerPos.y - easyTouchLogoSize * hotspot.yRatio);
+            tool === 'highlighter'
+              ? highlighterColor
+              : tool === 'pencil'
+                ? pencilColor
+                : tool === 'eraser'
+                  ? '#f43f5e'
+                  : penColor;
+          const leftPx = Math.round(
+            easyTouchPointerPos.x - easyTouchLogoSize * anchorHotspot.xRatio
+          );
+          const topPx = Math.round(
+            easyTouchPointerPos.y - easyTouchLogoSize * anchorHotspot.yRatio
+          );
+          const tipX = Math.round(leftPx + easyTouchLogoSize * tipHotspot.xRatio);
+          const tipY = Math.round(topPx + easyTouchLogoSize * tipHotspot.yRatio);
+          const hasCustomBorder =
+            !easyTouchNoRing &&
+            easyTouchBorderColor.toLowerCase() !== DEFAULT_EASY_TOUCH_BORDER_COLOR;
           return (
             <>
               {easyTouchPointerPos.pressing && (
                 <div
                   aria-hidden="true"
                   style={{
-                    left: `${Math.round(easyTouchPointerPos.x)}px`,
-                    top: `${Math.round(easyTouchPointerPos.y)}px`,
+                    left: `${tipX}px`,
+                    top: `${tipY}px`,
                     transform: 'translate(-50%, -50%)',
                   }}
                   className="pointer-events-none absolute z-[41] w-8 h-8 rounded-full bg-rose-500/25 ring-2 ring-rose-500/60 animate-ping"
@@ -10081,6 +10201,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 data-logo={easyTouchLogoId}
                 data-logo-size={easyTouchLogoSize}
                 data-logo-noring={easyTouchNoRing ? 'true' : 'false'}
+                data-logo-bg={easyTouchBgColor}
+                data-logo-border={easyTouchBorderColor}
+                data-touch-anchor={easyTouchPointerPos.touchAnchor ? 'true' : 'false'}
                 title="ចុចពីរដងដើម្បីត្រឡប់ទៅមុខងារសរសេរ"
                 aria-hidden="true"
                 style={{
@@ -10089,11 +10212,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   transform: `translate3d(${leftPx}px, ${topPx}px, 0)${
                     easyTouchPointerPos.pressing ? ' scale(0.94)' : ''
                   }`,
+                  ...(hasCustomBorder
+                    ? { border: `2.5px solid ${easyTouchBorderColor}` }
+                    : {}),
                 }}
                 className={`pointer-events-none absolute top-0 left-0 z-[42] flex items-center justify-center ${
                   easyTouchNoRing
                     ? 'bg-transparent'
-                    : 'rounded-full bg-slate-900/90 ring-2 ring-white/90 shadow-[0_8px_22px_rgba(15,23,42,0.38)]'
+                    : hasCustomBorder
+                      ? 'rounded-full bg-slate-900/90 shadow-[0_8px_22px_rgba(15,23,42,0.38)]'
+                      : 'rounded-full bg-slate-900/90 ring-2 ring-white/90 shadow-[0_8px_22px_rgba(15,23,42,0.38)]'
                 }`}
               >
                 {renderEasyTouchLogoSvg(
@@ -10102,7 +10230,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   palmRejection,
                   'w-8 h-8',
                   easyTouchNoRing,
-                  Math.round(easyTouchLogoSize * (easyTouchNoRing ? 0.92 : 0.72))
+                  Math.round(easyTouchLogoSize * (easyTouchNoRing ? 0.92 : 0.72)),
+                  easyTouchBgColor,
+                  easyTouchBorderColor
                 )}
               </div>
             </>
@@ -10332,6 +10462,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             workspaceMode={activeWorkspaceMode}
             tool={tool}
             penColor={penColor}
+            pencilColor={pencilColor}
             highlighterColor={highlighterColor}
             penWidth={penWidth}
             palmRejection={palmRejection}
@@ -10343,6 +10474,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             minZoom={MIN_PAPER_ZOOM}
             maxZoom={MAX_PAPER_ZOOM}
             penColors={COLOR_PRESETS}
+            pencilColors={PENCIL_COLOR_PRESETS}
             highlighterColors={HIGHLIGHTER_COLOR_PRESETS}
             multiSelectMode={multiSelectMode}
             selectedCount={selectedElementIds.length}
@@ -10399,6 +10531,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               activateWordPaperMode();
             }}
             onSelectPenColor={setPenColor}
+            onSelectPencilColor={setPencilColor}
             onSelectHighlighterColor={setHighlighterColor}
             onSelectPenWidth={handleChangeActiveToolSize}
             onTogglePalmRejection={handleTogglePalmRejection}
@@ -10519,6 +10652,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onChangeLogoSize={handleChangeEasyTouchLogoSize}
             logoNoRing={easyTouchNoRing}
             onToggleLogoNoRing={handleToggleEasyTouchNoRing}
+            logoBgColor={easyTouchBgColor}
+            onChangeLogoBgColor={handleChangeEasyTouchBgColor}
+            logoBorderColor={easyTouchBorderColor}
+            onChangeLogoBorderColor={handleChangeEasyTouchBorderColor}
             pointerMode={easyTouchPointerMode}
             onTogglePointerMode={handleToggleEasyTouchPointerMode}
             onHideEasyTouch={() => {
