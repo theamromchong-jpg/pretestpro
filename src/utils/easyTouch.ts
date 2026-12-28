@@ -13,10 +13,64 @@ export interface EasyTouchStoredPosition {
   yRatio: number;
 }
 
+export type EasyTouchLogoId =
+  | 'hand'
+  | 'arrow'
+  | 'laser'
+  | 'pen'
+  | 'target'
+  | 'spark'
+  | 'orb'
+  | 'wand';
+
+export interface EasyTouchLogoOption {
+  id: EasyTouchLogoId;
+  label: string;
+}
+
+export const EASY_TOUCH_LOGO_OPTIONS: EasyTouchLogoOption[] = [
+  { id: 'hand', label: 'ដៃចង្អុល' },
+  { id: 'arrow', label: 'រូបព្រួញ' },
+  { id: 'laser', label: 'Laser' },
+  { id: 'pen', label: 'ប៊ិក' },
+  { id: 'target', label: 'គោលដៅ' },
+  { id: 'spark', label: 'ផ្កាយ' },
+  { id: 'orb', label: 'រង្វង់ភ្លឺ' },
+  { id: 'wand', label: 'ដងចង្អុល' },
+];
+
+export const DEFAULT_EASY_TOUCH_LOGO: EasyTouchLogoId = 'hand';
 export const EASY_TOUCH_STORAGE_KEY = 'smart_exam_pro_easytouch_pos_v1';
+export const EASY_TOUCH_LOGO_STORAGE_KEY = 'smart_exam_pro_easytouch_logo_v1';
 export const EASY_TOUCH_ORB_SIZE = 52;
 export const EASY_TOUCH_MARGIN = 12;
 export const EASY_TOUCH_DRAG_THRESHOLD_PX = 6;
+
+export function isValidEasyTouchLogoId(value: unknown): value is EasyTouchLogoId {
+  return (
+    typeof value === 'string' &&
+    EASY_TOUCH_LOGO_OPTIONS.some((item) => item.id === value)
+  );
+}
+
+export function loadEasyTouchLogo(): EasyTouchLogoId {
+  if (typeof window === 'undefined') return DEFAULT_EASY_TOUCH_LOGO;
+  try {
+    const raw = window.localStorage.getItem(EASY_TOUCH_LOGO_STORAGE_KEY);
+    return isValidEasyTouchLogoId(raw) ? raw : DEFAULT_EASY_TOUCH_LOGO;
+  } catch {
+    return DEFAULT_EASY_TOUCH_LOGO;
+  }
+}
+
+export function saveEasyTouchLogo(logoId: EasyTouchLogoId): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(EASY_TOUCH_LOGO_STORAGE_KEY, logoId);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export function clampNumber(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -140,6 +194,7 @@ export function didExceedEasyTouchDragThreshold(
 export interface EasyTouchMenuAnchor {
   left: number;
   top: number;
+  maxHeight: number;
   transformOrigin: string;
 }
 
@@ -152,19 +207,26 @@ export function computeEasyTouchMenuAnchor(
   gap: number = 10
 ): EasyTouchMenuAnchor {
   const maxLeft = Math.max(margin, viewport.width - menuSize.width - margin);
-  const maxTop = Math.max(margin, viewport.height - menuSize.height - margin);
 
   const orbCenterX = orbPos.x + orbSize / 2;
   const openLeft = orbCenterX > viewport.width / 2;
   const rawLeft = openLeft ? orbPos.x + orbSize - menuSize.width : orbPos.x;
   const left = Math.round(clampNumber(rawLeft, margin, maxLeft));
 
-  const spaceBelow = viewport.height - (orbPos.y + orbSize + gap + margin);
-  const spaceAbove = orbPos.y - (gap + margin);
+  const spaceBelow = Math.max(0, viewport.height - (orbPos.y + orbSize + gap + margin));
+  const spaceAbove = Math.max(0, orbPos.y - (gap + margin));
   const openAbove = spaceBelow < menuSize.height && spaceAbove > spaceBelow;
 
+  const availableVerticalSpace = openAbove ? spaceAbove : spaceBelow;
+  const fallbackViewportMax = Math.max(200, viewport.height - margin * 2);
+  const maxHeight = Math.round(
+    availableVerticalSpace >= 220 ? availableVerticalSpace : fallbackViewportMax
+  );
+  const effectiveHeight = Math.min(menuSize.height, maxHeight);
+  const maxTop = Math.max(margin, viewport.height - effectiveHeight - margin);
+
   const rawTop = openAbove
-    ? orbPos.y - gap - menuSize.height
+    ? orbPos.y - gap - effectiveHeight
     : orbPos.y + orbSize + gap;
   const top = Math.round(clampNumber(rawTop, margin, maxTop));
 
@@ -174,6 +236,7 @@ export function computeEasyTouchMenuAnchor(
   return {
     left,
     top,
+    maxHeight,
     transformOrigin: `${originY} ${originX}`,
   };
 }

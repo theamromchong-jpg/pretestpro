@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_EASY_TOUCH_LOGO,
   EASY_TOUCH_DRAG_THRESHOLD_PX,
+  EASY_TOUCH_LOGO_OPTIONS,
   EASY_TOUCH_MARGIN,
   EASY_TOUCH_ORB_SIZE,
   clampEasyTouchPosition,
   computeEasyTouchMenuAnchor,
   didExceedEasyTouchDragThreshold,
   getDefaultEasyTouchPosition,
+  isValidEasyTouchLogoId,
   positionToRatio,
   ratioToPosition,
 } from './easyTouch.ts';
@@ -72,4 +75,20 @@ test('computeEasyTouchMenuAnchor keeps expanded menu inside viewport from all 4 
   assert.equal(tlAnchor.left, EASY_TOUCH_MARGIN);
   assert.ok(tlAnchor.top > 12 + EASY_TOUCH_ORB_SIZE);
   assert.ok(tlAnchor.top + menu.height <= vp.height - EASY_TOUCH_MARGIN);
+});
+
+test('EASY_TOUCH_LOGO_OPTIONS exposes hand, arrow, laser, pen, target, spark, orb, and wand logos', () => {
+  const ids = EASY_TOUCH_LOGO_OPTIONS.map((item) => item.id);
+  assert.deepEqual(ids, ['hand', 'arrow', 'laser', 'pen', 'target', 'spark', 'orb', 'wand']);
+  assert.equal(isValidEasyTouchLogoId(DEFAULT_EASY_TOUCH_LOGO), true);
+  assert.equal(isValidEasyTouchLogoId('laser'), true);
+  assert.equal(isValidEasyTouchLogoId('unknown-logo'), false);
+});
+
+test('computeEasyTouchMenuAnchor caps maxHeight so a tall menu never overlaps the orb', () => {
+  const vp = { width: 1024, height: 768 };
+  const orb = { x: 956, y: 76 };
+  const anchor = computeEasyTouchMenuAnchor(orb, vp, { width: 344, height: 710 });
+  assert.ok(anchor.top >= orb.y + EASY_TOUCH_ORB_SIZE + 10);
+  assert.ok(anchor.top + anchor.maxHeight <= vp.height - EASY_TOUCH_MARGIN);
 });

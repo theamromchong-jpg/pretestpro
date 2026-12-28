@@ -525,6 +525,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const [paperZoom, setPaperZoom] = useState<number>(1);
   const [paperPan, setPaperPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [pageLocked, setPageLocked] = useState<boolean>(false);
+  const [fullScreenMode, setFullScreenMode] = useState<boolean>(false);
   const [zoomLocked, setZoomLocked] = useState<boolean>(false);
   const [toolbarHidden, setToolbarHidden] = useState<boolean>(false);
   const [showEasyTouch, setShowEasyTouch] = useState<boolean>(false);
@@ -546,12 +547,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const paperSizeRef = useRef<PaperSizeMode>('screen');
   const paperPanRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const pageLockedRef = useRef<boolean>(false);
+  const fullScreenModeRef = useRef<boolean>(false);
   const zoomLockedRef = useRef<boolean>(false);
   paperZoomRef.current = paperZoom;
   paperBaseScaleRef.current = paperBaseScale;
   paperSizeRef.current = paperSize;
   paperPanRef.current = paperPan;
   pageLockedRef.current = pageLocked;
+  fullScreenModeRef.current = fullScreenMode;
   zoomLockedRef.current = zoomLocked;
 
   // Drawing tool & Keyboard Word / Table / Image element state
@@ -1050,7 +1053,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       window.clearTimeout(timerId);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [sessionQuestions, pageLocked, toolbarHidden, resizeCanvas, restorePageSnapshot]);
+  }, [sessionQuestions, pageLocked, fullScreenMode, toolbarHidden, resizeCanvas, restorePageSnapshot]);
 
   // Upgrade backing canvas resolution after zoom settles so ink stays razor-sharp at 150%-300% zoom
   useEffect(() => {
@@ -1146,7 +1149,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
   }, [overrideSession]);
 
@@ -1205,7 +1210,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ');
   };
 
@@ -1364,7 +1371,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
   };
 
   const handleStartGeneral = () => {
@@ -1434,7 +1443,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
   };
 
   const latestPenRef = useRef({
@@ -1474,6 +1485,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     onClearOverride();
     setSessionQuestions(null);
     setPageLocked(false);
+    setFullScreenMode(false);
     setZoomLocked(false);
     setToolbarHidden(false);
     setShowEasyTouch(false);
@@ -1497,9 +1509,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     undoStackRef.current = [];
   }, [onStopAndHideTimer, onClearOverride]);
 
-  // Lock outer document scrolling when Full-Page Lock is active while writing & allow Escape exit
+  // Lock outer document scrolling when Fullscreen / Full-Page Lock is active while writing & allow Escape exit
   useEffect(() => {
-    if (!sessionQuestions || !pageLocked) return;
+    if (!sessionQuestions || !(pageLocked || fullScreenMode)) return;
     const html = document.documentElement;
     const body = document.body;
     const prevHtmlOverflow = html.style.overflow;
@@ -1539,8 +1551,16 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       if (activeQ) {
         saveCurrentPageSnapshot(activeQ.id, cur.activePageIndex);
       }
+      const wasLocked = pageLockedRef.current;
       setPageLocked(false);
-      onNotify('បានដោះសោរទំព័រពេញ & ត្រឡប់មកទំហំធម្មតា', 'info');
+      setFullScreenMode(false);
+      setToolbarHidden(false);
+      onNotify(
+        wasLocked
+          ? 'បានដោះសោរទំព័រពេញ & ត្រឡប់មកទំហំធម្មតា'
+          : 'បានចេញពីអេក្រង់ពេញ & ត្រឡប់មកទំហំធម្មតា',
+        'info'
+      );
     };
     window.addEventListener('wheel', preventWheel, { passive: false });
     window.addEventListener('keydown', handleKeyDown);
@@ -1555,6 +1575,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   }, [
     sessionQuestions,
     pageLocked,
+    fullScreenMode,
     showExportModal,
     showDocSwitcherModal,
     slideshowOpen,
@@ -1934,7 +1955,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
     onStartTimer(mins, 'ហ្វឹកហាត់សរសេរ', secs);
   };
 
@@ -1992,7 +2015,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     setPaperPan({ x: 0, y: 0 });
     setPageLocked(false);
     setZoomLocked(false);
-    setToolbarHidden(false);
+    setFullScreenMode(true);
+    setToolbarHidden(true);
+    setShowEasyTouch(true);
   };
 
   const handleExit = () => {
@@ -2004,14 +2029,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     if (activeQ) {
       saveCurrentPageSnapshot(activeQ.id, activePageIndex);
     }
-    const next = !pageLockedRef.current;
-    setPageLocked(next);
-    onNotify(
-      next
-        ? 'បានចាក់សោរទំព័រ & បើកទំព័រពេញ'
-        : 'បានដោះសោរទំព័រ & ត្រឡប់មកទំហំធម្មតា',
-      next ? 'success' : 'info'
-    );
+    if (pageLockedRef.current || fullScreenModeRef.current) {
+      const wasLocked = pageLockedRef.current;
+      setPageLocked(false);
+      setFullScreenMode(false);
+      setToolbarHidden(false);
+      onNotify(
+        wasLocked
+          ? 'បានដោះសោរទំព័រ & ត្រឡប់មកទំហំធម្មតា'
+          : 'បានចេញពីអេក្រង់ពេញ & ត្រឡប់មកទំហំធម្មតា',
+        'info'
+      );
+    } else {
+      setPageLocked(true);
+      setFullScreenMode(true);
+      onNotify('បានចាក់សោរទំព័រ & បើកទំព័រពេញ', 'success');
+    }
   };
 
   const handleToggleToolbarHidden = () => {
@@ -2023,6 +2056,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       const next = !prev;
       if (next) {
         setShowEasyTouch(true);
+        setFullScreenMode(true);
       }
       return next;
     });
@@ -2031,8 +2065,11 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   const handleToggleEasyTouch = () => {
     setShowEasyTouch((prev) => {
       const next = !prev;
-      if (!next && toolbarHidden) {
-        setToolbarHidden(false);
+      if (!next) {
+        if (toolbarHidden) setToolbarHidden(false);
+        if (!pageLockedRef.current && fullScreenModeRef.current) {
+          setFullScreenMode(false);
+        }
       }
       return next;
     });
@@ -2994,7 +3031,9 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       setPaperPan({ x: 0, y: 0 });
       setPageLocked(false);
       setZoomLocked(false);
-      setToolbarHidden(false);
+      setFullScreenMode(true);
+      setToolbarHidden(true);
+      setShowEasyTouch(true);
       setSessionQuestions(hydrated.questions);
       setCurrentIndex(hydrated.activeQuestionIndex);
       setActivePageIndex(hydrated.activePageIndex);
@@ -6722,19 +6761,22 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         ? wordSelection.color
         : penColor;
 
+  const isFullViewport = pageLocked || fullScreenMode;
+
   return (
     <div
       data-testid="pen-workspace-root"
       data-fullpage-locked={pageLocked ? 'true' : 'false'}
-      style={pageLocked ? { touchAction: 'none', overscrollBehavior: 'none' } : undefined}
+      data-fullscreen-writing={isFullViewport ? 'true' : 'false'}
+      style={isFullViewport ? { touchAction: 'none', overscrollBehavior: 'none' } : undefined}
       className={
-        pageLocked
+        isFullViewport
           ? 'fixed inset-0 z-[45] bg-slate-100 dark:bg-slate-950 p-1.5 sm:p-2.5 flex flex-col gap-1.5 overflow-hidden select-none'
           : 'space-y-3'
       }
     >
-      {/* Workspace Header (Hidden during Full-Page Lock to maximize canvas height) */}
-      {!pageLocked && (
+      {/* Workspace Header (Hidden during Fullscreen / Full-Page Lock to maximize canvas height) */}
+      {!isFullViewport && (
       <div className="bg-white dark:bg-slate-800 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex items-start gap-3 min-w-0">
           <button
@@ -7001,9 +7043,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
       </div>
       )}
 
-      {/* Sample Solution Drawer (Study Mode Only, hidden in Full-Page Lock) */}
-      {!pageLocked && activeWorkspaceMode === 'study' && showSolution && (
-        <div className="bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-4 rounded-2xl">
+      {/* Sample Solution Drawer (Study Mode Only; compact scrollable when fullscreen) */}
+      {activeWorkspaceMode === 'study' && showSolution && (
+        <div
+          className={`bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 p-3.5 sm:p-4 rounded-2xl ${
+            isFullViewport ? 'max-h-36 overflow-y-auto shrink-0 shadow-sm' : ''
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
             <h4 className="font-bold text-sm text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
               <BookOpenCheck className="w-4 h-4" />
@@ -7036,8 +7082,8 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         </div>
       )}
 
-      {/* Full-Page Lock Compact Toolbar (Shown when Full-Page Lock is active and toolbar is visible) */}
-      {pageLocked && !toolbarHidden && (
+      {/* Fullscreen / Full-Page Lock Compact Toolbar (Shown when Fullscreen is active and toolbar is visible) */}
+      {isFullViewport && !toolbarHidden && (
         <div
           data-testid="fullpage-lock-toolbar"
           className="bg-white dark:bg-slate-800 px-2.5 py-2 rounded-2xl border border-amber-300 dark:border-amber-700/80 shadow-sm flex flex-wrap items-center justify-between gap-1.5 shrink-0"
@@ -7343,20 +7389,20 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
               type="button"
               data-testid="toggle-page-lock-btn"
               onClick={handleTogglePageLock}
-              aria-pressed={pageLocked}
-              aria-label="ដោះសោរទំព័រពេញ"
-              title="ដោះសោរទំព័រពេញ (Esc)"
+              aria-pressed={pageLocked || isFullViewport}
+              aria-label={pageLocked ? 'ដោះសោរទំព័រពេញ' : 'ចេញពីអេក្រង់ពេញ'}
+              title={pageLocked ? 'ដោះសោរទំព័រពេញ (Esc)' : 'ចេញពីអេក្រង់ពេញ (Esc)'}
               className="min-h-[36px] px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold flex items-center gap-1 shadow-xs transition whitespace-nowrap"
             >
               <Minimize2 className="w-3.5 h-3.5" />
-              <span>ដោះសោរ</span>
+              <span>{pageLocked ? 'ដោះសោរ' : 'ចេញពេញអេក្រង់'}</span>
             </button>
           </div>
         </div>
       )}
 
       {/* Categorized Studio Toolbar (Unified 4-Tab Bar across Mobile, Tablet & Desktop) */}
-      {!pageLocked && !toolbarHidden && (
+      {!isFullViewport && !toolbarHidden && (
       <div
         data-testid="studio-toolbar"
         className="bg-white dark:bg-slate-800 p-2.5 sm:p-3 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5 shadow-sm"
@@ -9361,8 +9407,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
         onPointerCancel={handleWrapperPointerUpOrCancel}
         style={{ touchAction: 'none' }}
         className={`relative rounded-2xl border-2 overflow-hidden shadow-inner bg-slate-200/80 dark:bg-slate-900/90 transition-colors ${
-          pageLocked
-            ? 'flex-1 min-h-0 w-full border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
+          isFullViewport
+            ? pageLocked
+              ? 'flex-1 min-h-0 w-full border-amber-400 dark:border-amber-500 ring-2 ring-amber-400/40'
+              : 'flex-1 min-h-0 w-full border-slate-200 dark:border-slate-700'
             : toolbarHidden
               ? 'w-full h-[calc(100dvh-210px)] min-h-[520px] sm:h-[680px] border-slate-200 dark:border-slate-700'
               : 'w-full h-[500px] sm:h-[600px] border-slate-200 dark:border-slate-700'
@@ -10143,9 +10191,13 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
             onTriggerImportPaperFile={() => paperFileInputRef.current?.click()}
             onToggleToolbarHidden={handleToggleToolbarHidden}
             onTogglePageLock={handleTogglePageLock}
+            isFullViewport={isFullViewport}
             onHideEasyTouch={() => {
               setShowEasyTouch(false);
               if (toolbarHidden) setToolbarHidden(false);
+              if (!pageLockedRef.current && fullScreenModeRef.current) {
+                setFullScreenMode(false);
+              }
             }}
             onExit={handleExit}
           />
