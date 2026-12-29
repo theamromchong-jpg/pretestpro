@@ -107,27 +107,34 @@ export const TopNav: React.FC<TopNavProps> = ({
   return (
     <>
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-800/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-700">
-        <div className="w-full px-2.5 sm:px-4 h-16 flex items-center justify-between gap-3">
-          {/* Brand */}
-          <button
-            type="button"
-            onClick={() => onSelectTab('dashboard')}
-            className="flex items-center gap-2.5 text-left shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xl"
-          >
-            <img
-              src="./icon.svg"
-              alt=""
-              className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shadow-md shrink-0"
+        <div className="w-full px-2.5 sm:px-4 h-16 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Brand + Optional Docked Floating Timer Slot */}
+          <div className="flex items-center gap-2 min-w-0 shrink-0">
+            <button
+              type="button"
+              onClick={() => onSelectTab('dashboard')}
+              className="flex items-center gap-2.5 text-left shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-xl"
+            >
+              <img
+                src="./icon.svg"
+                alt=""
+                className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl shadow-md shrink-0"
+              />
+              <div className="hidden sm:block">
+                <h1 className="font-bold text-base leading-tight whitespace-nowrap bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 bg-clip-text text-transparent">
+                  ត្រៀមប្រឡង Pro
+                </h1>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                  ប្រព័ន្ធហ្វឹកហាត់ និងវាស់ស្ទង់សមត្ថភាព
+                </p>
+              </div>
+            </button>
+            <div
+              id="top-nav-timer-slot"
+              data-testid="top-nav-timer-slot"
+              className="flex items-center shrink-0 empty:hidden"
             />
-            <div className="hidden sm:block">
-              <h1 className="font-bold text-base leading-tight whitespace-nowrap bg-gradient-to-r from-blue-600 to-indigo-600 dark:from-blue-400 dark:to-indigo-400 bg-clip-text text-transparent">
-                ត្រៀមប្រឡង Pro
-              </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                ប្រព័ន្ធហ្វឹកហាត់ និងវាស់ស្ទង់សមត្ថភាព
-              </p>
-            </div>
-          </button>
+          </div>
 
           {/* Desktop / Tablet Landscape Navigation — full space without right utilities */}
           <nav
