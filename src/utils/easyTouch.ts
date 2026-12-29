@@ -210,13 +210,13 @@ export function getEasyTouchLogoHotspot(
 ): { xRatio: number; yRatio: number } {
   switch (logoId) {
     case 'hand':
-      return noRing ? { xRatio: 0.45, yRatio: 0.16 } : { xRatio: 0.47, yRatio: 0.28 };
+      return noRing ? { xRatio: 0.456, yRatio: 0.249 } : { xRatio: 0.475, yRatio: 0.358 };
     case 'arrow':
-      return noRing ? { xRatio: 0.3, yRatio: 0.16 } : { xRatio: 0.36, yRatio: 0.26 };
+      return noRing ? { xRatio: 0.354, yRatio: 0.262 } : { xRatio: 0.417, yRatio: 0.365 };
     case 'pen':
-      return noRing ? { xRatio: 0.5, yRatio: 0.16 } : { xRatio: 0.5, yRatio: 0.27 };
+      return noRing ? { xRatio: 0.5, yRatio: 0.198 } : { xRatio: 0.5, yRatio: 0.329 };
     case 'wand':
-      return noRing ? { xRatio: 0.7, yRatio: 0.28 } : { xRatio: 0.64, yRatio: 0.36 };
+      return noRing ? { xRatio: 0.675, yRatio: 0.325 } : { xRatio: 0.599, yRatio: 0.401 };
     case 'laser':
     case 'target':
     case 'spark':

@@ -563,6 +563,10 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     pressing: boolean;
     touchAnchor?: boolean;
   } | null>(null);
+  const [pointerRipples, setPointerRipples] = useState<
+    Array<{ id: number; x: number; y: number }>
+  >([]);
+  const pointerRippleSeqRef = useRef<number>(0);
   const activeGeneralDocIdRef = useRef<string | null>(null);
   const [showExportModal, setShowExportModal] = useState<boolean>(false);
   const [showDocSwitcherModal, setShowDocSwitcherModal] = useState<boolean>(false);
@@ -2171,12 +2175,27 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
     saveEasyTouchBorderColor(nextColor);
   };
 
+  const spawnPointerRipple = useCallback(
+    (pos: { x: number; y: number; touchAnchor?: boolean }) => {
+      const tipHotspot = getEasyTouchLogoHotspot(easyTouchLogoId, easyTouchNoRing);
+      const anchorHotspot = pos.touchAnchor ? getEasyTouchTouchDragHotspot() : tipHotspot;
+      const leftPx = Math.round(pos.x - easyTouchLogoSize * anchorHotspot.xRatio);
+      const topPx = Math.round(pos.y - easyTouchLogoSize * anchorHotspot.yRatio);
+      const tipX = leftPx + easyTouchLogoSize * tipHotspot.xRatio;
+      const tipY = topPx + easyTouchLogoSize * tipHotspot.yRatio;
+      const id = ++pointerRippleSeqRef.current;
+      setPointerRipples((prev) => [...prev.slice(-3), { id, x: tipX, y: tipY }]);
+    },
+    [easyTouchLogoId, easyTouchNoRing, easyTouchLogoSize]
+  );
+
   const exitEasyTouchPointerMode = useCallback(() => {
     easyTouchPointerModeRef.current = false;
     easyTouchPointerPosRef.current = null;
     pointerLogoTapRef.current = { activeDown: null, lastTap: null };
     setEasyTouchPointerMode(false);
     setEasyTouchPointerPos(null);
+    setPointerRipples([]);
   }, []);
 
   const handleToggleEasyTouchPointerMode = () => {
@@ -4398,10 +4417,12 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           const nextPos = { x: relX, y: relY, pressing: true, touchAnchor: isTouchDrag };
           easyTouchPointerPosRef.current = nextPos;
           setEasyTouchPointerPos(nextPos);
+          spawnPointerRipple(nextPos);
         } else if (curPos) {
           const nextPos = { ...curPos, pressing: true };
           easyTouchPointerPosRef.current = nextPos;
           setEasyTouchPointerPos(nextPos);
+          spawnPointerRipple(nextPos);
         }
       }
     }
@@ -10178,24 +10199,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
           const topPx = Math.round(
             easyTouchPointerPos.y - easyTouchLogoSize * anchorHotspot.yRatio
           );
-          const tipX = Math.round(leftPx + easyTouchLogoSize * tipHotspot.xRatio);
-          const tipY = Math.round(topPx + easyTouchLogoSize * tipHotspot.yRatio);
+          const tipX = leftPx + easyTouchLogoSize * tipHotspot.xRatio;
+          const tipY = topPx + easyTouchLogoSize * tipHotspot.yRatio;
+          const rippleBasePx = Math.round(Math.max(26, Math.min(40, easyTouchLogoSize * 0.52)));
           const hasCustomBorder =
             !easyTouchNoRing &&
             easyTouchBorderColor.toLowerCase() !== DEFAULT_EASY_TOUCH_BORDER_COLOR;
           return (
             <>
-              {easyTouchPointerPos.pressing && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    left: `${tipX}px`,
-                    top: `${tipY}px`,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                  className="pointer-events-none absolute z-[41] w-8 h-8 rounded-full bg-rose-500/25 ring-2 ring-rose-500/60 animate-ping"
-                />
-              )}
               <div
                 data-testid="easy-touch-live-pointer"
                 data-logo={easyTouchLogoId}
@@ -10209,6 +10220,7 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                 style={{
                   width: `${easyTouchLogoSize}px`,
                   height: `${easyTouchLogoSize}px`,
+                  transformOrigin: `${tipHotspot.xRatio * 100}% ${tipHotspot.yRatio * 100}%`,
                   transform: `translate3d(${leftPx}px, ${topPx}px, 0)${
                     easyTouchPointerPos.pressing ? ' scale(0.94)' : ''
                   }`,
@@ -10235,6 +10247,46 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
                   easyTouchBorderColor
                 )}
               </div>
+              {easyTouchPointerPos.pressing && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    left: `${tipX}px`,
+                    top: `${tipY}px`,
+                    transform: 'translate(-50%, -50%)',
+                  }}
+                  className="pointer-events-none absolute z-[43] w-5 h-5 rounded-full border-2 border-red-500/85 bg-red-500/15"
+                />
+              )}
+              {pointerRipples.map((r) => (
+                <React.Fragment key={r.id}>
+                  <span
+                    aria-hidden="true"
+                    data-testid="easy-touch-pointer-ripple"
+                    style={{
+                      left: `${r.x}px`,
+                      top: `${r.y}px`,
+                      width: `${rippleBasePx}px`,
+                      height: `${rippleBasePx}px`,
+                    }}
+                    className="pointer-events-none absolute z-[43] rounded-full border-2 border-red-500 shadow-[0_0_8px_rgba(239,68,68,0.45)] pointer-ripple-ring"
+                  />
+                  <span
+                    aria-hidden="true"
+                    data-testid="easy-touch-pointer-ripple-outer"
+                    style={{
+                      left: `${r.x}px`,
+                      top: `${r.y}px`,
+                      width: `${rippleBasePx}px`,
+                      height: `${rippleBasePx}px`,
+                    }}
+                    onAnimationEnd={() =>
+                      setPointerRipples((prev) => prev.filter((item) => item.id !== r.id))
+                    }
+                    className="pointer-events-none absolute z-[43] rounded-full border border-red-500/75 pointer-ripple-ring-outer"
+                  />
+                </React.Fragment>
+              ))}
             </>
           );
         })()}

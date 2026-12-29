@@ -117,6 +117,15 @@ test('clampEasyTouchSize and getEasyTouchLogoHotspot enforce valid bounds across
     assert.ok(bare.xRatio > 0 && bare.xRatio < 1);
     assert.ok(bare.yRatio > 0 && bare.yRatio < 1);
   }
+
+  // Hand fingertip red dot (18.6, 12.1) exact transformed ratios
+  const handBare = getEasyTouchLogoHotspot('hand', true);
+  assert.ok(Math.abs(handBare.xRatio - 0.456) < 0.002);
+  assert.ok(Math.abs(handBare.yRatio - 0.249) < 0.002);
+
+  const handFramed = getEasyTouchLogoHotspot('hand', false);
+  assert.ok(Math.abs(handFramed.xRatio - 0.475) < 0.002);
+  assert.ok(Math.abs(handFramed.yRatio - 0.358) < 0.002);
 });
 
 test('isPointInsideEasyTouchPointerLogo detects taps on logo body including hotspot offsets', () => {
