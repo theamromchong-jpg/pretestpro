@@ -341,6 +341,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUsageLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'uid', 'id', 'section', 'startedAtMs', 'endedAtMs', 'durationSec', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'id', 'section', 'startedAtMs', 'endedAtMs', 'durationSec', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        (
+          data.section == 'dashboard' ||
+          data.section == 'mcq' ||
+          data.section == 'pen_study' ||
+          data.section == 'pen_general' ||
+          data.section == 'exam' ||
+          data.section == 'mistakes' ||
+          data.section == 'progress' ||
+          data.section == 'bank'
+        ) &&
+        data.startedAtMs is int && data.startedAtMs >= 0 &&
+        data.endedAtMs is int && data.endedAtMs >= data.startedAtMs &&
+        data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Connection test doc
@@ -516,6 +543,36 @@ service cloud.firestore {
           ]);
 
         allow delete: if false;
+      }
+
+      // Owner-Only App Section Usage History Logs
+      match /usageLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidUsageLog(incoming(), userId, logId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidUsageLog(incoming(), userId, logId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'section', 'startedAtMs', 'endedAtMs', 'durationSec', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId);
       }
     }
 

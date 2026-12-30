@@ -15,10 +15,13 @@ import {
   deleteGeneralDocInFirestore,
   deleteGeneralFolderInFirestore,
   deleteQuestionInFirestore,
+  deleteUsageLogInFirestore,
+  deleteUsageLogsBatchInFirestore,
   ensureUserProfile,
   fetchUserActivityLogsFromFirestore,
   fetchUserGamificationFromFirestore,
   fetchUserGeneralLibraryFromFirestore,
+  fetchUserUsageLogsFromFirestore,
   saveMergedUserProgressToFirestore,
   saveUserGamificationToFirestore,
   saveUserProgressToFirestore,
@@ -36,6 +39,7 @@ import {
   upsertActivityLogInFirestore,
   upsertGeneralDocInFirestore,
   upsertGeneralFolderInFirestore,
+  upsertUsageLogInFirestore,
 } from './firebase';
 import type {
   AccessStatus,
@@ -153,6 +157,17 @@ import {
   type GamificationState,
   type PraiseEvent,
 } from './utils/activityTracker';
+import {
+  MAX_LOCAL_USAGE_LOGS,
+  MIN_USAGE_SESSION_SEC,
+  loadUsageLogs,
+  makeSafeUsageId,
+  mergeUsageLogs,
+  persistUsageLogs,
+  sanitizeUsageLog,
+  type UsageLogEntry,
+  type UsageSectionId,
+} from './utils/usageTracker';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
 
@@ -344,6 +359,10 @@ export default function App() {
   );
   const [praiseEvent, setPraiseEvent] = useState<PraiseEvent | null>(null);
 
+  // Per-Section App Usage History State
+  const [usageLogs, setUsageLogs] = useState<UsageLogEntry[]>(() => loadUsageLogs());
+  const [penWorkspaceMode, setPenWorkspaceMode] = useState<PenWorkspaceMode>('study');
+
   const activeSessionRef = useRef<ActiveSessionHandle | null>(null);
   const timerSecondsLeftRef = useRef<number>(900);
 
@@ -358,6 +377,13 @@ export default function App() {
   const prevGeneralLibraryRef = useRef<GeneralWorkLibraryState>(loadGeneralLibrary());
   const activityLogsRef = useRef<ActivityLogEntry[]>(activityLogs);
   const gamificationRef = useRef<GamificationState>(gamification);
+  const usageLogsRef = useRef<UsageLogEntry[]>(usageLogs);
+  const activeVisitRef = useRef<{
+    section: UsageSectionId;
+    startedAtMs: number;
+    activeStartMs: number | null;
+    accumulatedMs: number;
+  } | null>(null);
   const lastGeneralLogAtRef = useRef<Record<string, number>>({});
   const isFlushingRef = useRef<boolean>(false);
   const hasHydratedIdbRef = useRef<boolean>(false);
@@ -366,6 +392,7 @@ export default function App() {
   cloudQuestionStatesRef.current = cloudQuestionStates;
   activityLogsRef.current = activityLogs;
   gamificationRef.current = gamification;
+  usageLogsRef.current = usageLogs;
 
   if (asyncError) {
     throw asyncError;
@@ -1194,6 +1221,31 @@ export default function App() {
           }
         }
 
+        // Non-destructively sync & merge per-section app usage logs
+        try {
+          const cloudUsage = await fetchUserUsageLogsFromFirestore(activeUid);
+          const cloudUsageMap = new Map(cloudUsage.map((u) => [u.id, u.durationSec]));
+          const mergedUsage = mergeUsageLogs(usageLogsRef.current, cloudUsage);
+
+          usageLogsRef.current = mergedUsage;
+          setUsageLogs(mergedUsage);
+          persistUsageLogs(mergedUsage);
+
+          const usageToPush = mergedUsage
+            .filter((u) => {
+              const cloudDur = cloudUsageMap.get(u.id);
+              return cloudDur === undefined || u.durationSec > cloudDur;
+            })
+            .slice(0, 40);
+          for (const uItem of usageToPush) {
+            await upsertUsageLogInFirestore(activeUid, uItem).catch(() => {});
+          }
+        } catch (uErr) {
+          if (!isOfflineOrTransientError(uErr)) {
+            console.error('Usage logs sync failed:', uErr);
+          }
+        }
+
         // Flush dirty local study progress if still marked dirty
         if (syncMetaRef.current.localProgressDirty) {
           try {
@@ -1433,6 +1485,126 @@ export default function App() {
     },
     [uid, notify]
   );
+
+  // Per-section app usage visit lifecycle (pauses when hidden, flushes on switch/hide/pagehide)
+  const currentUsageSection: UsageSectionId =
+    activeTab === 'pen'
+      ? penWorkspaceMode === 'general'
+        ? 'pen_general'
+        : 'pen_study'
+      : activeTab;
+
+  const commitUsageEntry = useCallback(
+    (entry: UsageLogEntry) => {
+      const clean = sanitizeUsageLog(entry);
+      if (clean.durationSec < MIN_USAGE_SESSION_SEC) return;
+      const next = [clean, ...usageLogsRef.current.filter((u) => u.id !== clean.id)]
+        .sort((a, b) => b.startedAtMs - a.startedAtMs)
+        .slice(0, MAX_LOCAL_USAGE_LOGS);
+      usageLogsRef.current = next;
+      setUsageLogs(next);
+      persistUsageLogs(next);
+
+      if (uid && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void upsertUsageLogInFirestore(uid, clean).catch(() => {});
+      }
+    },
+    [uid]
+  );
+
+  const flushActiveVisit = useCallback(
+    (nowMs: number = Date.now()) => {
+      const visit = activeVisitRef.current;
+      if (!visit) return;
+      const runningMs = visit.activeStartMs !== null ? Math.max(0, nowMs - visit.activeStartMs) : 0;
+      const totalMs = visit.accumulatedMs + runningMs;
+      activeVisitRef.current = null;
+
+      const durationSec = Math.round(totalMs / 1000);
+      if (durationSec >= MIN_USAGE_SESSION_SEC) {
+        commitUsageEntry({
+          id: makeSafeUsageId(visit.section),
+          section: visit.section,
+          startedAtMs: visit.startedAtMs,
+          endedAtMs: Math.max(visit.startedAtMs, nowMs),
+          durationSec,
+        });
+      }
+    },
+    [commitUsageEntry]
+  );
+
+  useEffect(() => {
+    if (tvLaunchMode.mode !== 'none') return;
+    const nowMs = Date.now();
+    const prev = activeVisitRef.current;
+    if (prev && prev.section !== currentUsageSection) {
+      flushActiveVisit(nowMs);
+    }
+    if (!activeVisitRef.current || activeVisitRef.current.section !== currentUsageSection) {
+      const isVisible =
+        typeof document === 'undefined' || document.visibilityState === 'visible';
+      activeVisitRef.current = {
+        section: currentUsageSection,
+        startedAtMs: nowMs,
+        activeStartMs: isVisible ? nowMs : null,
+        accumulatedMs: 0,
+      };
+    }
+  }, [currentUsageSection, tvLaunchMode.mode, flushActiveVisit]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      const nowMs = Date.now();
+      if (document.visibilityState === 'hidden') {
+        flushActiveVisit(nowMs);
+      } else if (tvLaunchMode.mode === 'none') {
+        activeVisitRef.current = {
+          section: currentUsageSection,
+          startedAtMs: nowMs,
+          activeStartMs: nowMs,
+          accumulatedMs: 0,
+        };
+      }
+    };
+    const handlePageHide = () => {
+      flushActiveVisit(Date.now());
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [currentUsageSection, tvLaunchMode.mode, flushActiveVisit]);
+
+  const handleDeleteUsageLog = useCallback(
+    (logId: string) => {
+      const next = usageLogsRef.current.filter((u) => u.id !== logId);
+      usageLogsRef.current = next;
+      setUsageLogs(next);
+      persistUsageLogs(next);
+      notify('បានលុបកំណត់ត្រាការប្រើប្រាស់រួចរាល់', 'info');
+
+      if (uid && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void deleteUsageLogInFirestore(uid, logId).catch(() => {});
+      }
+    },
+    [uid, notify]
+  );
+
+  const handleClearAllUsageLogs = useCallback(() => {
+    const ids = usageLogsRef.current.map((u) => u.id);
+    usageLogsRef.current = [];
+    setUsageLogs([]);
+    persistUsageLogs([]);
+    notify('បានសម្អាតប្រវត្តិការប្រើប្រាស់ទាំងអស់', 'info');
+
+    if (uid && ids.length > 0 && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+      void deleteUsageLogsBatchInFirestore(uid, ids).catch(() => {});
+    }
+  }, [uid, notify]);
 
   const handlePracticeWeakPoints = useCallback(
     (questionIds: string[]) => {
@@ -2092,11 +2264,14 @@ export default function App() {
             logs={activityLogs}
             gamification={gamification}
             questions={appData.questions}
+            usageLogs={usageLogs}
             onAddManualLog={(entry) => {
               recordActivity(entry);
               notify('បានកត់ត្រាសកម្មភាពដោយជោគជ័យ!', 'success');
             }}
             onDeleteLog={handleDeleteActivityLog}
+            onDeleteUsageLog={handleDeleteUsageLog}
+            onClearAllUsageLogs={handleClearAllUsageLogs}
             onPracticeWeakPoints={handlePracticeWeakPoints}
             onTriggerPraise={(event) => {
               setPraiseEvent(event);
@@ -2163,6 +2338,7 @@ export default function App() {
             onPlaySound={playSound}
             onNotify={notify}
             onOpenPdfBookStudio={openPdfBookStudio}
+            onWorkspaceModeChange={setPenWorkspaceMode}
           />
         )}
 

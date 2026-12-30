@@ -52,17 +52,22 @@ import {
   type WeakPointItem,
 } from '../utils/activityTracker';
 import { ActivityBarChart, ProgressLineChart } from './ActivityCharts';
+import { UsageAnalyticsPanel } from './UsageAnalyticsPanel';
 import { MOTIVATION_IMAGES } from './CelebrationModal';
 import type { SoundEffect } from '../utils/sound';
+import type { UsageLogEntry } from '../utils/usageTracker';
 
-type SubTabId = 'analytics' | 'history' | 'medals';
+type SubTabId = 'analytics' | 'history' | 'usage' | 'medals';
 
 interface ProgressAnalyticsViewProps {
   logs: ActivityLogEntry[];
   gamification: GamificationState;
   questions: Question[];
+  usageLogs: UsageLogEntry[];
   onAddManualLog: (entry: ActivityLogEntry) => void;
   onDeleteLog: (id: string) => void;
+  onDeleteUsageLog: (id: string) => void;
+  onClearAllUsageLogs: () => void;
   onPracticeWeakPoints: (questionIds: string[]) => void;
   onTriggerPraise: (event: PraiseEvent) => void;
   onPlaySound: (effect: SoundEffect) => void;
@@ -132,8 +137,11 @@ export const ProgressAnalyticsView: React.FC<ProgressAnalyticsViewProps> = ({
   logs,
   gamification,
   questions,
+  usageLogs,
   onAddManualLog,
   onDeleteLog,
+  onDeleteUsageLog,
+  onClearAllUsageLogs,
   onPracticeWeakPoints,
   onTriggerPraise,
   onPlaySound,
@@ -395,6 +403,7 @@ export const ProgressAnalyticsView: React.FC<ProgressAnalyticsViewProps> = ({
           [
             { id: 'analytics', label: 'ក្រាប & វឌ្ឍនភាព', icon: BarChart3 },
             { id: 'history', label: `ប្រវត្តិ (${logs.length})`, icon: Calendar },
+            { id: 'usage', label: `ការប្រើប្រាស់ (${usageLogs.length})`, icon: Clock },
             { id: 'medals', label: `មេដាយ (${unlockedCount}/${medals.length})`, icon: Award },
           ] as { id: SubTabId; label: string; icon: React.FC<{ className?: string }> }[]
         ).map((tab) => {
@@ -965,29 +974,49 @@ export const ProgressAnalyticsView: React.FC<ProgressAnalyticsViewProps> = ({
         </div>
       )}
 
-      {/* TAB 3: Medals, Celebration Sounds & Motivational Gallery */}
+      {/* TAB 3: App Usage History & Per-Section Breakdown */}
+      {subTab === 'usage' && (
+        <UsageAnalyticsPanel
+          logs={usageLogs}
+          onDeleteLog={onDeleteUsageLog}
+          onClearAllLogs={onClearAllUsageLogs}
+        />
+      )}
+
+      {/* TAB 4: Medals, Studio Sounds & Motivational Gallery */}
       {subTab === 'medals' && (
         <div className="space-y-6">
-          {/* Celebration Soundboard */}
+          {/* Studio Soundboard */}
           <div className="bg-white dark:bg-slate-800 p-5 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
-            <div className="flex items-center gap-2">
-              <Volume2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <h3 className="font-bold text-base">សំឡេងអបអរសាទរ</h3>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Volume2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <h3 className="font-bold text-base">សំឡេង Studio (Reverb & កណ្តឹងស្រទន់)</h3>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                ចុចស្តាប់សាកល្បងសំឡេងនីមួយៗ
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
               {(
                 [
-                  { id: 'celebrate', label: 'សំឡេងអបអរទូទៅ' },
-                  { id: 'medal', label: 'សំឡេងផ្ដល់មេដាយ' },
-                  { id: 'levelup', label: 'សំឡេងឡើងកម្រិត' },
-                  { id: 'applause', label: 'សំឡេងទះដៃលើកទឹកចិត្ត' },
+                  { id: 'celebrate', label: 'អបអរទូទៅ' },
+                  { id: 'medal', label: 'ផ្ដល់មេដាយ' },
+                  { id: 'levelup', label: 'ឡើងកម្រិត' },
+                  { id: 'applause', label: 'ទះដៃលើកទឹកចិត្ត' },
+                  { id: 'correct', label: 'ឆ្លើយត្រូវ' },
+                  { id: 'wrong', label: 'ឆ្លើយខុស' },
+                  { id: 'finish', label: 'បញ្ចប់លំហាត់' },
+                  { id: 'timeup', label: 'អស់ម៉ោង' },
+                  { id: 'click', label: 'ចុចប៊ូតុង' },
                 ] as { id: SoundEffect; label: string }[]
               ).map((s) => (
                 <button
                   key={s.id}
                   type="button"
+                  data-testid={`studio-sound-btn-${s.id}`}
                   onClick={() => onPlaySound(s.id)}
-                  className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-950/50 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-blue-50 dark:bg-slate-700 dark:hover:bg-blue-950/50 text-slate-800 dark:text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
                 >
                   <Volume2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                   <span>{s.label}</span>

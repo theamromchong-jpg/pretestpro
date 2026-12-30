@@ -500,6 +500,42 @@
         "updatedAtMs",
         "updatedAt"
       ]
+    },
+    "UsageLog": {
+      "title": "UsageLog",
+      "description": "Private per-user app section visit duration and timestamp record.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "section": {
+          "type": "string",
+          "enum": ["dashboard", "mcq", "pen_study", "pen_general", "exam", "mistakes", "progress", "bank"]
+        },
+        "startedAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "durationSec": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "section",
+        "startedAtMs",
+        "endedAtMs",
+        "durationSec",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -522,6 +558,10 @@
     "/users/{userId}/gamification/{docId}": {
       "schema": { "$ref": "#/entities/GamificationState" },
       "description": "Private per-user gamification XP, streaks, and unlocked medals state."
+    },
+    "/users/{userId}/usageLogs/{logId}": {
+      "schema": { "$ref": "#/entities/UsageLog" },
+      "description": "Private per-user app usage visit history grouped by section."
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },

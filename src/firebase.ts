@@ -62,6 +62,7 @@ import {
   type ActivityLogEntry,
   type GamificationState,
 } from './utils/activityTracker';
+import { sanitizeUsageLog, type UsageLogEntry } from './utils/usageTracker';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'theam.romchong@gmail.com';
 
@@ -1150,26 +1151,27 @@ export async function fetchUserActivityLogsFromFirestore(
       query(
         collection(db, path),
         where('uid', '==', uid),
-        orderBy('timestampMs', 'desc'),
         limit(250)
       )
     );
-    return snap.docs.map((d) => {
-      const raw = d.data();
-      return sanitizeActivityLog({
-        id: String(raw.id || d.id),
-        type: raw.type as ActivityLogEntry['type'],
-        source: raw.source as ActivityLogEntry['source'],
-        title: String(raw.title || 'សកម្មភាព'),
-        subject: String(raw.subject || 'ទូទៅ'),
-        notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes : undefined,
-        timestampMs: Number(raw.timestampMs) || Date.now(),
-        durationSec: Number(raw.durationSec) || 0,
-        totalItems: Number(raw.totalItems) || 0,
-        correctItems: Number(raw.correctItems) || 0,
-        xpEarned: Number(raw.xpEarned) || 0,
-      });
-    });
+    return snap.docs
+      .map((d) => {
+        const raw = d.data();
+        return sanitizeActivityLog({
+          id: String(raw.id || d.id),
+          type: raw.type as ActivityLogEntry['type'],
+          source: raw.source as ActivityLogEntry['source'],
+          title: String(raw.title || 'សកម្មភាព'),
+          subject: String(raw.subject || 'ទូទៅ'),
+          notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes : undefined,
+          timestampMs: Number(raw.timestampMs) || Date.now(),
+          durationSec: Number(raw.durationSec) || 0,
+          totalItems: Number(raw.totalItems) || 0,
+          correctItems: Number(raw.correctItems) || 0,
+          xpEarned: Number(raw.xpEarned) || 0,
+        });
+      })
+      .sort((a, b) => b.timestampMs - a.timestampMs);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1255,6 +1257,93 @@ export async function saveUserGamificationToFirestore(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchUserUsageLogsFromFirestore(
+  uid: string
+): Promise<UsageLogEntry[]> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return [];
+  const path = `users/${uid}/usageLogs`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('uid', '==', uid),
+        limit(250)
+      )
+    );
+    return snap.docs
+      .map((d) => {
+        const raw = d.data();
+        return sanitizeUsageLog({
+          id: String(raw.id || d.id),
+          section: raw.section as UsageLogEntry['section'],
+          startedAtMs: Number(raw.startedAtMs) || Date.now(),
+          endedAtMs: Number(raw.endedAtMs) || Number(raw.startedAtMs) || Date.now(),
+          durationSec: Number(raw.durationSec) || 0,
+        });
+      })
+      .sort((a, b) => b.startedAtMs - a.startedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertUsageLogInFirestore(
+  uid: string,
+  entry: UsageLogEntry
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return;
+  const clean = sanitizeUsageLog(entry);
+  if (!VALID_FIRESTORE_ID_RE.test(clean.id)) return;
+  const path = `users/${uid}/usageLogs/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'usageLogs', clean.id), {
+      uid,
+      id: clean.id,
+      section: clean.section,
+      startedAtMs: clean.startedAtMs,
+      endedAtMs: clean.endedAtMs,
+      durationSec: clean.durationSec,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteUsageLogInFirestore(
+  uid: string,
+  logId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(logId)) return;
+  const path = `users/${uid}/usageLogs/${logId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'usageLogs', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteUsageLogsBatchInFirestore(
+  uid: string,
+  logIds: string[]
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || logIds.length === 0) return;
+  const safeIds = logIds.filter((id) => VALID_FIRESTORE_ID_RE.test(id));
+  const chunkSize = 400;
+  for (let i = 0; i < safeIds.length; i += chunkSize) {
+    const chunk = safeIds.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.delete(doc(db, 'users', uid, 'usageLogs', id));
+    }
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `users/${uid}/usageLogs`);
+    }
   }
 }
 

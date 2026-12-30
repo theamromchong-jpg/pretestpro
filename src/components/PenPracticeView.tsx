@@ -347,6 +347,7 @@ interface PenPracticeViewProps {
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
   onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
+  onWorkspaceModeChange?: (mode: PenWorkspaceMode) => void;
 }
 
 const COLOR_PRESETS = ['#0f172a', '#2563eb', '#dc2626', '#16a34a', '#eab308'];
@@ -470,10 +471,14 @@ export const PenPracticeView: React.FC<PenPracticeViewProps> = ({
   onPlaySound,
   onNotify,
   onOpenPdfBookStudio,
+  onWorkspaceModeChange,
 }) => {
   // Dual-mode setup state (For Study vs For General Work)
   const [setupMode, setSetupMode] = useState<PenWorkspaceMode>('study');
   const [activeWorkspaceMode, setActiveWorkspaceMode] = useState<PenWorkspaceMode>('study');
+  useEffect(() => {
+    onWorkspaceModeChange?.(activeWorkspaceMode);
+  }, [activeWorkspaceMode, onWorkspaceModeChange]);
   const [subject, setSubject] = useState<string>('all');
   const [gradeLevel, setGradeLevel] = useState<string>('all');
   const [categoryId, setCategoryId] = useState<string>('all');
