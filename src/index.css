@@ -443,6 +443,37 @@ canvas.drawing-surface {
   will-change: transform, opacity;
 }
 
+@keyframes confettiFall {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -10px, 0) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(28px, 105vh, 0) rotate(560deg);
+  }
+}
+
+.confetti-fall-piece {
+  animation: confettiFall 2200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes celebrationPop {
+  0% {
+    opacity: 0;
+    transform: scale3d(0.92, 0.92, 1) translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+}
+
+.celebration-pop {
+  animation: celebrationPop 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

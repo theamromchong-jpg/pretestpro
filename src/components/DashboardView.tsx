@@ -8,6 +8,7 @@ import {
   Briefcase,
   CheckSquare,
   FileSpreadsheet,
+  Flame,
   FolderKanban,
   GraduationCap,
   Layers,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Target,
   Timer,
+  Trophy,
 } from 'lucide-react';
 import type {
   BankSubTabId,
@@ -37,11 +39,18 @@ import {
   calculateProgressByLesson,
   calculateProgressBySubject,
 } from '../utils/examLogic';
+import {
+  EMPTY_GAMIFICATION_STATE,
+  MEDAL_DEFINITIONS,
+  calculateLevelInfo,
+  type GamificationState,
+} from '../utils/activityTracker';
 
 interface DashboardViewProps {
   questions: Question[];
   categories: Category[];
   stats: ExamStats;
+  gamification?: GamificationState;
   onNavigate: (tab: TabId, bankSubTab?: BankSubTabId) => void;
   onOpenPenMode?: (mode: PenWorkspaceMode) => void;
   onExportExcel: () => void;
@@ -60,11 +69,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   questions,
   categories,
   stats,
+  gamification = EMPTY_GAMIFICATION_STATE,
   onNavigate,
   onOpenPenMode,
   onExportExcel,
   onOpenPdfBookStudio,
 }) => {
+  const overallLv = useMemo(
+    () => calculateLevelInfo(gamification.totalXp, 'overall'),
+    [gamification.totalXp]
+  );
+  const studyLv = useMemo(
+    () => calculateLevelInfo(gamification.studyXp, 'study'),
+    [gamification.studyXp]
+  );
+  const examLv = useMemo(
+    () => calculateLevelInfo(gamification.examXp, 'exam'),
+    [gamification.examXp]
+  );
+  const unlockedMedalsCount = gamification.unlockedMedalIds.length;
   const [progressTab, setProgressTab] = useState<DashboardProgressTab>('overall');
 
   const overall = useMemo(() => calculateOverallProgress(questions), [questions]);
@@ -134,6 +157,54 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           className="w-48 h-48 text-white/10 absolute -right-6 -bottom-6 rotate-12 pointer-events-none"
         />
       </div>
+
+      {/* Gamification Level, Streak & Medals Quick Strip */}
+      <button
+        type="button"
+        data-testid="dashboard-gamification-strip"
+        onClick={() => onNavigate('progress')}
+        className="w-full bg-white dark:bg-slate-800 p-4 rounded-2xl border border-slate-200 dark:border-slate-700 hover:border-blue-400 dark:hover:border-blue-500 transition flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left"
+      >
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 min-w-0">
+          <div className="flex items-center gap-2.5">
+            <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <Trophy className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Level {overallLv.level} · {overallLv.title}
+              </p>
+              <div className="flex items-center gap-2 mt-0.5">
+                <div className="w-24 sm:w-32 h-2 bg-slate-100 dark:bg-slate-700 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-600 rounded-full"
+                    style={{ width: `${overallLv.progressPct}%` }}
+                  />
+                </div>
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 tabular-nums">
+                  {overallLv.currentXp} XP
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+            <span>រៀន Lv.{studyLv.level}</span>
+            <span>ប្រឡង Lv.{examLv.level}</span>
+            <span className="inline-flex items-center gap-1 text-orange-600 dark:text-orange-400 font-semibold">
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+              {gamification.streakDays} ថ្ងៃជាប់
+            </span>
+            <span className="font-semibold text-amber-700 dark:text-amber-300">
+              មេដាយ {unlockedMedalsCount}/{MEDAL_DEFINITIONS.length}
+            </span>
+          </div>
+        </div>
+
+        <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap shrink-0">
+          មើលប្រវត្តិ & មេដាយ →
+        </span>
+      </button>
 
       {/* 4 Key Statistics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

@@ -279,6 +279,68 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidActivityLog(data, userId, logId) {
+      return data.keys().hasAll([
+          'uid', 'id', 'type', 'source', 'title', 'subject', 'notes',
+          'timestampMs', 'durationSec', 'totalItems', 'correctItems', 'xpEarned', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'id', 'type', 'source', 'title', 'subject', 'notes',
+          'timestampMs', 'durationSec', 'totalItems', 'correctItems', 'xpEarned', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidId(data.id) &&
+        data.id == logId &&
+        (data.type == 'study' || data.type == 'exam' || data.type == 'work') &&
+        (
+          data.source == 'mcq' ||
+          data.source == 'pen_study' ||
+          data.source == 'pen_general' ||
+          data.source == 'exam' ||
+          data.source == 'mistake_review' ||
+          data.source == 'manual'
+        ) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.notes is string && data.notes.size() <= 400 &&
+        data.timestampMs is int && data.timestampMs >= 0 &&
+        data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
+        data.totalItems is int && data.totalItems >= 0 && data.totalItems <= 5000 &&
+        data.correctItems is int && data.correctItems >= 0 && data.correctItems <= 5000 &&
+        data.xpEarned is int && data.xpEarned >= 0 && data.xpEarned <= 2000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGamificationState(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'totalXp', 'studyXp', 'examXp', 'workXp',
+          'unlockedMedalIds', 'medalUnlockedAt',
+          'streakDays', 'longestStreak', 'lastActiveDate', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'totalXp', 'studyXp', 'examXp', 'workXp',
+          'unlockedMedalIds', 'medalUnlockedAt',
+          'streakDays', 'longestStreak', 'lastActiveDate', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.totalXp is int && data.totalXp >= 0 &&
+        data.studyXp is int && data.studyXp >= 0 &&
+        data.examXp is int && data.examXp >= 0 &&
+        data.workXp is int && data.workXp >= 0 &&
+        data.unlockedMedalIds is list &&
+        data.unlockedMedalIds.size() <= 50 &&
+        (data.unlockedMedalIds.size() == 0 || (data.unlockedMedalIds[0] is string && data.unlockedMedalIds[0].size() <= 64)) &&
+        data.medalUnlockedAt is map &&
+        data.medalUnlockedAt.keys().size() <= 50 &&
+        data.streakDays is int && data.streakDays >= 0 &&
+        data.longestStreak is int && data.longestStreak >= 0 &&
+        data.lastActiveDate is string && data.lastActiveDate.size() <= 10 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Connection test doc
@@ -395,6 +457,65 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(docId) &&
           isOwner(userId);
+      }
+
+      // Owner-Only Study, Exam & Work Activity Logs
+      match /activityLogs/{logId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidActivityLog(incoming(), userId, logId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId) &&
+          isValidActivityLog(incoming(), userId, logId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'source', 'title', 'subject', 'notes',
+            'timestampMs', 'durationSec', 'totalItems', 'correctItems', 'xpEarned', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(logId) &&
+          isOwner(userId);
+      }
+
+      // Owner-Only Gamification XP, Streaks & Medals State
+      match /gamification/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'state' && isOwner(userId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'state' &&
+          isOwner(userId) &&
+          isValidGamificationState(incoming(), userId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          docId == 'state' &&
+          isOwner(userId) &&
+          isValidGamificationState(incoming(), userId) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'totalXp', 'studyXp', 'examXp', 'workXp',
+            'unlockedMedalIds', 'medalUnlockedAt',
+            'streakDays', 'longestStreak', 'lastActiveDate', 'updatedAtMs', 'updatedAt'
+          ]);
+
+        allow delete: if false;
       }
     }
 

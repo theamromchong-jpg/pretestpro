@@ -10,13 +10,17 @@ import {
   batchRenameSubjectInFirestore,
   createCategoryInFirestore,
   createQuestionInFirestore,
+  deleteActivityLogInFirestore,
   deleteCategoryInFirestore,
   deleteGeneralDocInFirestore,
   deleteGeneralFolderInFirestore,
   deleteQuestionInFirestore,
   ensureUserProfile,
+  fetchUserActivityLogsFromFirestore,
+  fetchUserGamificationFromFirestore,
   fetchUserGeneralLibraryFromFirestore,
   saveMergedUserProgressToFirestore,
+  saveUserGamificationToFirestore,
   saveUserProgressToFirestore,
   seedDefaultsToFirestore,
   signInWithGoogle,
@@ -29,6 +33,7 @@ import {
   subscribeUserProgress,
   updateCategoryInFirestore,
   updateQuestionInFirestore,
+  upsertActivityLogInFirestore,
   upsertGeneralDocInFirestore,
   upsertGeneralFolderInFirestore,
 } from './firebase';
@@ -117,6 +122,8 @@ import { McqPracticeView, type ActiveMcqSessionHandle } from './components/McqPr
 import { PenPracticeView, type ActivePenSessionHandle } from './components/PenPracticeView';
 import { TimedExamView, type ActiveExamSessionHandle } from './components/TimedExamView';
 import { MistakesView } from './components/MistakesView';
+import { ProgressAnalyticsView } from './components/ProgressAnalyticsView';
+import { CelebrationModal } from './components/CelebrationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuestionBankView } from './components/QuestionBankView';
 import {
@@ -128,6 +135,24 @@ import {
   parseTvDisplayLaunchFromLocation,
   type TvDisplayLaunchMode,
 } from './utils/tvCast';
+import {
+  MAX_CLOUD_MEDAL_IDS,
+  MAX_LOCAL_ACTIVITY_LOGS,
+  calculateExamXp,
+  calculateStudyXp,
+  calculateWorkXp,
+  loadActivityLogs,
+  loadGamificationState,
+  makeSafeActivityId,
+  mergeActivityLogs,
+  persistActivityLogs,
+  persistGamificationState,
+  recomputeGamificationFromLogs,
+  sanitizeActivityLog,
+  type ActivityLogEntry,
+  type GamificationState,
+  type PraiseEvent,
+} from './utils/activityTracker';
 
 const STORAGE_KEY = 'exam_prep_pro_data_v1';
 
@@ -310,6 +335,15 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatusMode | 'idle'>('idle');
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
 
+  // Activity Tracking & Gamification State
+  const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>(() =>
+    loadActivityLogs()
+  );
+  const [gamification, setGamification] = useState<GamificationState>(() =>
+    loadGamificationState()
+  );
+  const [praiseEvent, setPraiseEvent] = useState<PraiseEvent | null>(null);
+
   const activeSessionRef = useRef<ActiveSessionHandle | null>(null);
   const timerSecondsLeftRef = useRef<number>(900);
 
@@ -322,11 +356,16 @@ export default function App() {
   const appDataRef = useRef<AppDataState>(appData);
   const cloudQuestionStatesRef = useRef<Record<string, QuestionProgressState>>({});
   const prevGeneralLibraryRef = useRef<GeneralWorkLibraryState>(loadGeneralLibrary());
+  const activityLogsRef = useRef<ActivityLogEntry[]>(activityLogs);
+  const gamificationRef = useRef<GamificationState>(gamification);
+  const lastGeneralLogAtRef = useRef<Record<string, number>>({});
   const isFlushingRef = useRef<boolean>(false);
   const hasHydratedIdbRef = useRef<boolean>(false);
 
   appDataRef.current = appData;
   cloudQuestionStatesRef.current = cloudQuestionStates;
+  activityLogsRef.current = activityLogs;
+  gamificationRef.current = gamification;
 
   if (asyncError) {
     throw asyncError;
@@ -1095,6 +1134,66 @@ export default function App() {
           }
         }
 
+        // Non-destructively sync & merge activity history and gamification state
+        try {
+          const [cloudLogs, cloudGam] = await Promise.all([
+            fetchUserActivityLogsFromFirestore(activeUid),
+            fetchUserGamificationFromFirestore(activeUid),
+          ]);
+          const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
+          const mergedLogs = mergeActivityLogs(activityLogsRef.current, cloudLogs);
+
+          const baseLocalGam = gamificationRef.current;
+          const combinedMedalIds = Array.from(
+            new Set([
+              ...baseLocalGam.unlockedMedalIds,
+              ...cloudGam.unlockedMedalIds,
+            ])
+          ).slice(0, MAX_CLOUD_MEDAL_IDS);
+          const combinedUnlockedAt: Record<string, number> = {
+            ...cloudGam.medalUnlockedAt,
+            ...baseLocalGam.medalUnlockedAt,
+          };
+          const seedPrev: GamificationState = {
+            ...baseLocalGam,
+            unlockedMedalIds: combinedMedalIds,
+            medalUnlockedAt: combinedUnlockedAt,
+            longestStreak: Math.max(
+              baseLocalGam.longestStreak,
+              cloudGam.longestStreak
+            ),
+            totalXp: Math.max(baseLocalGam.totalXp, cloudGam.totalXp),
+          };
+          const recomputed = recomputeGamificationFromLogs(mergedLogs, seedPrev);
+
+          activityLogsRef.current = mergedLogs;
+          gamificationRef.current = recomputed.state;
+          setActivityLogs(mergedLogs);
+          setGamification(recomputed.state);
+          persistActivityLogs(mergedLogs);
+          persistGamificationState(recomputed.state);
+
+          const logsToPush = mergedLogs
+            .filter((l) => !cloudLogIds.has(l.id))
+            .slice(0, 40);
+          for (const logItem of logsToPush) {
+            await upsertActivityLogInFirestore(activeUid, logItem).catch(() => {});
+          }
+          if (
+            logsToPush.length > 0 ||
+            recomputed.state.totalXp !== cloudGam.totalXp ||
+            recomputed.state.unlockedMedalIds.length !== cloudGam.unlockedMedalIds.length
+          ) {
+            await saveUserGamificationToFirestore(activeUid, recomputed.state).catch(
+              () => {}
+            );
+          }
+        } catch (actErr) {
+          if (!isOfflineOrTransientError(actErr)) {
+            console.error('Activity/gamification sync failed:', actErr);
+          }
+        }
+
         // Flush dirty local study progress if still marked dirty
         if (syncMetaRef.current.localProgressDirty) {
           try {
@@ -1245,6 +1344,123 @@ export default function App() {
     [appData.settings.soundEnabled]
   );
 
+  const recordActivity = useCallback(
+    (entry: ActivityLogEntry, options?: { celebrateIf?: PraiseEvent }) => {
+      const clean = sanitizeActivityLog(entry);
+      const nextLogs = [
+        clean,
+        ...activityLogsRef.current.filter((l) => l.id !== clean.id),
+      ]
+        .sort((a, b) => b.timestampMs - a.timestampMs)
+        .slice(0, MAX_LOCAL_ACTIVITY_LOGS);
+
+      const rec = recomputeGamificationFromLogs(
+        nextLogs,
+        gamificationRef.current,
+        Date.now()
+      );
+
+      activityLogsRef.current = nextLogs;
+      gamificationRef.current = rec.state;
+      setActivityLogs(nextLogs);
+      setGamification(rec.state);
+      persistActivityLogs(nextLogs);
+      persistGamificationState(rec.state);
+
+      if (uid && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void upsertActivityLogInFirestore(uid, clean).catch(() => {});
+        void saveUserGamificationToFirestore(uid, rec.state).catch(() => {});
+      }
+
+      if (rec.leveledUpTo) {
+        const evt: PraiseEvent = {
+          id: makeSafeActivityId('lvl'),
+          kind: 'levelup',
+          title: `អបអរសាទរ! ឡើងកម្រិត Level ${rec.leveledUpTo}`,
+          subtitle: 'អ្នកកំពុងរីកចម្រើនយ៉ាងអស្ចារ្យ!',
+          message:
+            'ការខិតខំរៀនសូត្រ និងហ្វឹកហាត់ជាប្រចាំរបស់អ្នកបាននាំមកនូវជោគជ័យថ្មី។ បន្តដំណើរទៅមុខទៀត!',
+          imageKey: 'exam',
+          sound: 'levelup',
+          xpEarned: clean.xpEarned,
+          newLevel: rec.leveledUpTo,
+        };
+        setPraiseEvent(evt);
+        playSound('levelup');
+      } else if (rec.newlyUnlockedMedals.length > 0) {
+        const medal = rec.newlyUnlockedMedals[0];
+        const evt: PraiseEvent = {
+          id: makeSafeActivityId('mdl'),
+          kind: 'medal',
+          title: `ទទួលបានមេដាយ: ${medal.title}`,
+          subtitle: medal.description,
+          message: medal.praiseMessage,
+          imageKey: 'trophy',
+          sound: 'medal',
+          xpEarned: clean.xpEarned,
+          medal,
+        };
+        setPraiseEvent(evt);
+        playSound('medal');
+      } else if (options?.celebrateIf) {
+        setPraiseEvent(options.celebrateIf);
+        playSound(options.celebrateIf.sound);
+      }
+    },
+    [uid, playSound]
+  );
+
+  const handleDeleteActivityLog = useCallback(
+    (logId: string) => {
+      const nextLogs = activityLogsRef.current.filter((l) => l.id !== logId);
+      const rec = recomputeGamificationFromLogs(
+        nextLogs,
+        gamificationRef.current,
+        Date.now()
+      );
+      activityLogsRef.current = nextLogs;
+      gamificationRef.current = rec.state;
+      setActivityLogs(nextLogs);
+      setGamification(rec.state);
+      persistActivityLogs(nextLogs);
+      persistGamificationState(rec.state);
+      notify('បានលុបកំណត់ត្រាសកម្មភាពរួចរាល់', 'info');
+
+      if (uid && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void deleteActivityLogInFirestore(uid, logId).catch(() => {});
+        void saveUserGamificationToFirestore(uid, rec.state).catch(() => {});
+      }
+    },
+    [uid, notify]
+  );
+
+  const handlePracticeWeakPoints = useCallback(
+    (questionIds: string[]) => {
+      playSound('click');
+      const idSet = new Set(questionIds);
+      const matched = appDataRef.current.questions.filter((q) => idSet.has(q.id));
+      const mcqList = matched.filter((q) => q.type === 'mcq');
+      const penList = matched.filter((q) => q.type !== 'mcq');
+      if (mcqList.length > 0) {
+        setMcqOverride({
+          questions: mcqList,
+          forceShuffleOptions: true,
+          token: Date.now(),
+        });
+        setActiveTab('mcq');
+      } else if (penList.length > 0) {
+        setPenOverride({
+          questions: penList,
+          token: Date.now(),
+        });
+        setActiveTab('pen');
+      } else {
+        notify('មិនមានសំណួរត្រូវហ្វឹកហាត់ក្នុងចំណុចនេះទេ!', 'info');
+      }
+    },
+    [playSound, notify]
+  );
+
   const openPdfBookStudio = useCallback(
     (preset?: PdfBookInitialPreset) => {
       playSound('click');
@@ -1330,9 +1546,35 @@ export default function App() {
           session: draft,
         });
         persistGeneralLibrary(nextLib);
+
+        const docKey = draft.generalDocId || 'default';
+        const nowMs = Date.now();
+        const lastLogged = lastGeneralLogAtRef.current[docKey] || 0;
+        if (nowMs - lastLogged >= 90_000) {
+          lastGeneralLogAtRef.current[docKey] = nowMs;
+          const totalPages = Math.max(
+            1,
+            Object.values(draft.pageCounts || {}).reduce(
+              (sum, count) => sum + Math.max(1, Number(count) || 1),
+              0
+            )
+          );
+          recordActivity({
+            id: makeSafeActivityId('work'),
+            type: 'work',
+            source: 'pen_general',
+            title: (draft.generalTitle || 'ការងារទូទៅ (សរសេរ)').trim(),
+            subject: 'ការងារទូទៅ',
+            timestampMs: nowMs,
+            durationSec: 180,
+            totalItems: totalPages,
+            correctItems: 0,
+            xpEarned: calculateWorkXp({ pageCount: totalPages, durationSec: 180 }),
+          });
+        }
       }
     },
-    []
+    [recordActivity]
   );
 
   const handleActiveSessionChange = useCallback(
@@ -1455,6 +1697,7 @@ export default function App() {
 
   const handleRecordMcqAnswer = useCallback(
     (questionId: string, isCorrect: boolean) => {
+      const targetQ = appDataRef.current.questions.find((q) => q.id === questionId);
       setAppData((prev) => {
         const next: AppDataState = {
           ...prev,
@@ -1475,12 +1718,25 @@ export default function App() {
         scheduleProgressSync(next);
         return next;
       });
+      recordActivity({
+        id: makeSafeActivityId('mcq'),
+        type: 'study',
+        source: 'mcq',
+        title: targetQ?.question ? targetQ.question.slice(0, 72) : 'ហ្វឹកហាត់ MCQ',
+        subject: targetQ?.subject || 'ចំណេះដឹងទូទៅ',
+        timestampMs: Date.now(),
+        durationSec: 25,
+        totalItems: 1,
+        correctItems: isCorrect ? 1 : 0,
+        xpEarned: calculateStudyXp({ source: 'mcq', isCorrect }),
+      });
     },
-    [scheduleProgressSync]
+    [scheduleProgressSync, recordActivity]
   );
 
   const handleRatePenQuestion = useCallback(
     (questionId: string, isGood: boolean) => {
+      const targetQ = appDataRef.current.questions.find((q) => q.id === questionId);
       setAppData((prev) => {
         const next: AppDataState = {
           ...prev,
@@ -1501,8 +1757,20 @@ export default function App() {
         scheduleProgressSync(next);
         return next;
       });
+      recordActivity({
+        id: makeSafeActivityId('pen'),
+        type: 'study',
+        source: 'pen_study',
+        title: targetQ?.question ? targetQ.question.slice(0, 72) : 'ហ្វឹកហាត់សរសេរ',
+        subject: targetQ?.subject || 'ចំណេះដឹងទូទៅ',
+        timestampMs: Date.now(),
+        durationSec: 60,
+        totalItems: 1,
+        correctItems: isGood ? 1 : 0,
+        xpEarned: calculateStudyXp({ source: 'pen_study', isCorrect: isGood }),
+      });
     },
-    [scheduleProgressSync]
+    [scheduleProgressSync, recordActivity]
   );
 
   const handleCompleteExam = useCallback(
@@ -1534,12 +1802,52 @@ export default function App() {
         scheduleProgressSync(next);
         return next;
       });
+
+      const primarySubject =
+        summary.details[0]?.question?.subject || 'ប្រឡងសាកល្បង';
+      const xpEarned = calculateExamXp({
+        totalQuestions: summary.totalQuestions,
+        correctCount: summary.correctCount,
+        percentage: summary.percentage,
+      });
+      const passed = summary.percentage >= 60;
+      recordActivity(
+        {
+          id: makeSafeActivityId('exam'),
+          type: 'exam',
+          source: 'exam',
+          title: `ប្រឡងសាកល្បង (${summary.correctCount}/${summary.totalQuestions} · ${summary.percentage}%)`,
+          subject: primarySubject,
+          timestampMs: Date.now(),
+          durationSec: Math.max(60, summary.totalQuestions * 45),
+          totalItems: summary.totalQuestions,
+          correctItems: summary.correctCount,
+          xpEarned,
+        },
+        {
+          celebrateIf: {
+            id: makeSafeActivityId('exm_praise'),
+            kind: passed ? 'exam_win' : 'encourage',
+            title: passed
+              ? `ពូកែណាស់! ទទួលបាន ${summary.percentage}%`
+              : `កុំបោះបង់! ទទួលបាន ${summary.percentage}%`,
+            subtitle: `ឆ្លើយត្រូវ ${summary.correctCount} / ${summary.totalQuestions} សំណួរ`,
+            message: passed
+              ? 'អ្នកបានបញ្ចប់ការប្រឡងដោយលទ្ធផលល្អ! សូមបន្តខិតខំដើម្បីឈានដល់ពិន្ទុពេញ ១០០%!'
+              : 'រាល់ការសាកល្បងគឺជាបទពិសោធន៍ដ៏មានតម្លៃ។ សូមពិនិត្យចំណុចខ្សោយ និងព្យាយាមម្តងទៀត!',
+            imageKey: passed ? 'exam' : 'lotus',
+            sound: passed ? 'applause' : 'celebrate',
+            xpEarned,
+          },
+        }
+      );
     },
-    [scheduleProgressSync]
+    [scheduleProgressSync, recordActivity]
   );
 
   const handleResolveMistake = useCallback(
     (questionId: string) => {
+      const targetQ = appDataRef.current.questions.find((q) => q.id === questionId);
       setAppData((prev) => {
         const next: AppDataState = {
           ...prev,
@@ -1550,10 +1858,24 @@ export default function App() {
         scheduleProgressSync(next);
         return next;
       });
+      recordActivity({
+        id: makeSafeActivityId('rev'),
+        type: 'study',
+        source: 'mistake_review',
+        title: targetQ?.question
+          ? `រំលឹកកំហុស: ${targetQ.question.slice(0, 60)}`
+          : 'រំលឹកសំណួរខុស',
+        subject: targetQ?.subject || 'ចំណេះដឹងទូទៅ',
+        timestampMs: Date.now(),
+        durationSec: 30,
+        totalItems: 1,
+        correctItems: 1,
+        xpEarned: calculateStudyXp({ source: 'mistake_review', isCorrect: true }),
+      });
       playSound('correct');
       notify('បានដកសំណួរចេញពីបញ្ជីរំលឹករួចរាល់!', 'success');
     },
-    [playSound, notify, scheduleProgressSync]
+    [playSound, notify, scheduleProgressSync, recordActivity]
   );
 
   const canEditQuestion = useCallback(
@@ -1747,6 +2069,7 @@ export default function App() {
             questions={appData.questions}
             categories={appData.categories}
             stats={appData.stats}
+            gamification={gamification}
             onNavigate={(tab, sub) => {
               playSound('click');
               if (tab === 'bank' && sub) {
@@ -1761,6 +2084,25 @@ export default function App() {
             }}
             onExportExcel={handleExportExcel}
             onOpenPdfBookStudio={() => openPdfBookStudio()}
+          />
+        )}
+
+        {activeTab === 'progress' && (
+          <ProgressAnalyticsView
+            logs={activityLogs}
+            gamification={gamification}
+            questions={appData.questions}
+            onAddManualLog={(entry) => {
+              recordActivity(entry);
+              notify('បានកត់ត្រាសកម្មភាពដោយជោគជ័យ!', 'success');
+            }}
+            onDeleteLog={handleDeleteActivityLog}
+            onPracticeWeakPoints={handlePracticeWeakPoints}
+            onTriggerPraise={(event) => {
+              setPraiseEvent(event);
+              playSound(event.sound);
+            }}
+            onPlaySound={playSound}
           />
         )}
 
@@ -2389,6 +2731,16 @@ export default function App() {
         onClose={() =>
           setConfirmDialog((prev) => ({ ...prev, open: false, onConfirm: null }))
         }
+      />
+
+      <CelebrationModal
+        event={praiseEvent}
+        onClose={() => setPraiseEvent(null)}
+        onPlaySound={playSound}
+        onOpenProgressTab={() => {
+          setPraiseEvent(null);
+          setActiveTab('progress');
+        }}
       />
 
       <ToastContainer

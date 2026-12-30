@@ -25,6 +25,7 @@ export type TabId =
   | 'pen'
   | 'exam'
   | 'mistakes'
+  | 'progress'
   | 'bank';
 
 export type BankSubTabId =

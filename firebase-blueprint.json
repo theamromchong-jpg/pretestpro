@@ -411,6 +411,95 @@
         "updatedAtMs",
         "updatedAt"
       ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Private per-user study, exam, or general work history log entry.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["study", "exam", "work"]
+        },
+        "source": {
+          "type": "string",
+          "enum": ["mcq", "pen_study", "pen_general", "exam", "mistake_review", "manual"]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "timestampMs": { "type": "integer" },
+        "durationSec": { "type": "integer" },
+        "totalItems": { "type": "integer" },
+        "correctItems": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "type",
+        "source",
+        "title",
+        "subject",
+        "notes",
+        "timestampMs",
+        "durationSec",
+        "totalItems",
+        "correctItems",
+        "xpEarned",
+        "updatedAt"
+      ]
+    },
+    "GamificationState": {
+      "title": "GamificationState",
+      "description": "Private per-user XP, study/exam levels, streaks, and unlocked medals.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totalXp": { "type": "integer" },
+        "studyXp": { "type": "integer" },
+        "examXp": { "type": "integer" },
+        "workXp": { "type": "integer" },
+        "unlockedMedalIds": { "type": "array" },
+        "medalUnlockedAt": { "type": "object" },
+        "streakDays": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "lastActiveDate": { "type": "string", "maxLength": 10 },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "totalXp",
+        "studyXp",
+        "examXp",
+        "workXp",
+        "unlockedMedalIds",
+        "medalUnlockedAt",
+        "streakDays",
+        "longestStreak",
+        "lastActiveDate",
+        "updatedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -425,6 +514,14 @@
     "/users/{userId}/generalDocs/{docId}": {
       "schema": { "$ref": "#/entities/GeneralDoc" },
       "description": "Private per-user general workspace documents synced automatically when online."
+    },
+    "/users/{userId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Private per-user study, exam, and general work activity history logs."
+    },
+    "/users/{userId}/gamification/{docId}": {
+      "schema": { "$ref": "#/entities/GamificationState" },
+      "description": "Private per-user gamification XP, streaks, and unlocked medals state."
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },

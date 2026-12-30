@@ -54,6 +54,14 @@ import {
   isValidTvCode,
   type TvCastSessionState,
 } from './utils/tvCast';
+import {
+  EMPTY_GAMIFICATION_STATE,
+  MAX_CLOUD_MEDAL_IDS,
+  sanitizeActivityLog,
+  sanitizeGamificationState,
+  type ActivityLogEntry,
+  type GamificationState,
+} from './utils/activityTracker';
 
 export const BOOTSTRAP_ADMIN_EMAIL = 'theam.romchong@gmail.com';
 
@@ -1131,5 +1139,124 @@ export async function deleteHostPeerDoc(code: string, peerId: string): Promise<v
     // Ignore cleanup errors
   }
 }
+
+export async function fetchUserActivityLogsFromFirestore(
+  uid: string
+): Promise<ActivityLogEntry[]> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return [];
+  const path = `users/${uid}/activityLogs`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('uid', '==', uid),
+        orderBy('timestampMs', 'desc'),
+        limit(250)
+      )
+    );
+    return snap.docs.map((d) => {
+      const raw = d.data();
+      return sanitizeActivityLog({
+        id: String(raw.id || d.id),
+        type: raw.type as ActivityLogEntry['type'],
+        source: raw.source as ActivityLogEntry['source'],
+        title: String(raw.title || 'សកម្មភាព'),
+        subject: String(raw.subject || 'ទូទៅ'),
+        notes: typeof raw.notes === 'string' && raw.notes.trim() ? raw.notes : undefined,
+        timestampMs: Number(raw.timestampMs) || Date.now(),
+        durationSec: Number(raw.durationSec) || 0,
+        totalItems: Number(raw.totalItems) || 0,
+        correctItems: Number(raw.correctItems) || 0,
+        xpEarned: Number(raw.xpEarned) || 0,
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertActivityLogInFirestore(
+  uid: string,
+  entry: ActivityLogEntry
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return;
+  const clean = sanitizeActivityLog(entry);
+  if (!VALID_FIRESTORE_ID_RE.test(clean.id)) return;
+  const path = `users/${uid}/activityLogs/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'activityLogs', clean.id), {
+      uid,
+      id: clean.id,
+      type: clean.type,
+      source: clean.source,
+      title: clean.title,
+      subject: clean.subject,
+      notes: (clean.notes || '').slice(0, 400),
+      timestampMs: clean.timestampMs,
+      durationSec: clean.durationSec,
+      totalItems: clean.totalItems,
+      correctItems: clean.correctItems,
+      xpEarned: clean.xpEarned,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteActivityLogInFirestore(
+  uid: string,
+  logId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(logId)) return;
+  const path = `users/${uid}/activityLogs/${logId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'activityLogs', logId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchUserGamificationFromFirestore(
+  uid: string
+): Promise<GamificationState> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return { ...EMPTY_GAMIFICATION_STATE };
+  const path = `users/${uid}/gamification/state`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'gamification', 'state'));
+    if (!snap.exists()) return { ...EMPTY_GAMIFICATION_STATE };
+    return sanitizeGamificationState(snap.data() as Partial<GamificationState>);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function saveUserGamificationToFirestore(
+  uid: string,
+  state: GamificationState
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return;
+  const clean = sanitizeGamificationState(state);
+  const path = `users/${uid}/gamification/state`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'gamification', 'state'), {
+      uid,
+      totalXp: clean.totalXp,
+      studyXp: clean.studyXp,
+      examXp: clean.examXp,
+      workXp: clean.workXp,
+      unlockedMedalIds: clean.unlockedMedalIds.slice(0, MAX_CLOUD_MEDAL_IDS),
+      medalUnlockedAt: clean.medalUnlockedAt,
+      streakDays: clean.streakDays,
+      longestStreak: clean.longestStreak,
+      lastActiveDate: clean.lastActiveDate.slice(0, 10),
+      updatedAtMs: clean.updatedAtMs || Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 
 

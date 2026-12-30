@@ -13,6 +13,7 @@ import {
   PenTool,
   ShieldCheck,
   Sun,
+  Trophy,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -74,6 +75,12 @@ const DESKTOP_NAV: {
     label: 'រំលឹកសំណួរខុស',
     mobileLabel: 'រំលឹក',
     icon: AlertCircle,
+  },
+  {
+    id: 'progress',
+    label: 'ប្រវត្តិ & មេដាយ',
+    mobileLabel: 'ប្រវត្តិ',
+    icon: Trophy,
   },
   {
     id: 'bank',
