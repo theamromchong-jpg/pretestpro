@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
+  Award,
   BookmarkCheck,
   CheckCircle2,
   Clock,
@@ -10,6 +12,7 @@ import {
   PenTool,
   Play,
   Printer,
+  RotateCcw,
   Send,
   ShieldCheck,
   Shuffle,
@@ -28,6 +31,7 @@ import type {
   SavedExamSession,
   SessionMode,
   ToastKind,
+  UserProfile,
 } from '../types/exam';
 import {
   applySessionOptionOrders,
@@ -57,6 +61,14 @@ import { EditQuestionModal } from './EditQuestionModal';
 import type { PdfBookInitialPreset } from './PdfBookStudioModal';
 import { ExamEssayPaperSection } from './ExamEssayPaperSection';
 import { ExamEssayPaperModal } from './ExamEssayPaperModal';
+import { CompetitionHubView } from './CompetitionHubView';
+import {
+  COMPETITION_TRACKS,
+  buildRoundQuestions,
+  type CompetitionAwardRecord,
+  type CompetitionProgram,
+  type CompetitionUserProgress,
+} from '../utils/competitionEngine';
 
 export interface ActiveExamSessionHandle {
   mode: SessionMode;
@@ -86,6 +98,25 @@ interface TimedExamViewProps {
   onPlaySound: (effect: SoundEffect) => void;
   onNotify: (message: string, kind: ToastKind) => void;
   onOpenPdfBookStudio?: (preset?: PdfBookInitialPreset) => void;
+  // Competition mode integration
+  soloCompetitions?: CompetitionProgram[];
+  officialCompetitions?: CompetitionProgram[];
+  competitionProgressMap?: Record<string, CompetitionUserProgress>;
+  competitionAwards?: CompetitionAwardRecord[];
+  userProfile?: UserProfile | null;
+  isAdmin?: boolean;
+  onSaveCompetition?: (program: CompetitionProgram) => void | Promise<void>;
+  onDeleteCompetition?: (program: CompetitionProgram) => void | Promise<void>;
+  onCompleteCompetitionRound?: (payload: {
+    program: CompetitionProgram;
+    roundIndex: number;
+    percentage: number;
+    correctCount: number;
+    totalQuestions: number;
+    durationSec: number;
+  }) => { passed: boolean; award?: CompetitionAwardRecord };
+  onOpenCertificate?: (award: CompetitionAwardRecord) => void;
+  onRefreshOfficialCompetitions?: () => void;
 }
 
 const KHMER_LABELS = ['ក', 'ខ', 'គ', 'ឃ'];
@@ -107,7 +138,31 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   onPlaySound,
   onNotify,
   onOpenPdfBookStudio,
+  soloCompetitions = [],
+  officialCompetitions = [],
+  competitionProgressMap = {},
+  competitionAwards = [],
+  userProfile = null,
+  isAdmin = false,
+  onSaveCompetition,
+  onDeleteCompetition,
+  onCompleteCompetitionRound,
+  onOpenCertificate,
+  onRefreshOfficialCompetitions,
 }) => {
+  // Mode switcher inside Timed Exam screen
+  const [examHubMode, setExamHubMode] = useState<'normal' | 'competition'>('normal');
+  const [activeCompRun, setActiveCompRun] = useState<{
+    program: CompetitionProgram;
+    roundIndex: number;
+    startedAtMs: number;
+  } | null>(null);
+  const [compRoundOutcome, setCompRoundOutcome] = useState<{
+    passed: boolean;
+    award?: CompetitionAwardRecord;
+    durationSec: number;
+  } | null>(null);
+
   // Setup state
   const [categoryId, setCategoryId] = useState<string>('all');
   const [subject, setSubject] = useState<string>('all');
@@ -166,6 +221,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setFullscreenPaperTarget(null);
     setResult(null);
     setEditingQuestion(null);
+    setActiveCompRun(null);
+    setCompRoundOutcome(null);
   }, [onStopAndHideTimer]);
 
   const isExamActive = Boolean(examQuestions && !result);
@@ -224,7 +281,23 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       const summary = scoreMixedExam(examQuestions, answers, paperAnswers);
       setResult(summary);
       onCompleteExam(summary);
-      onPlaySound('finish');
+      if (activeCompRun && onCompleteCompetitionRound) {
+        const durationSec = Math.max(
+          1,
+          Math.round((Date.now() - activeCompRun.startedAtMs) / 1000)
+        );
+        const outcome = onCompleteCompetitionRound({
+          program: activeCompRun.program,
+          roundIndex: activeCompRun.roundIndex,
+          percentage: summary.percentage,
+          correctCount: summary.correctCount,
+          totalQuestions: summary.totalQuestions,
+          durationSec,
+        });
+        setCompRoundOutcome({ ...outcome, durationSec });
+      } else {
+        onPlaySound('finish');
+      }
       if (isAuto) {
         onNotify(
           'អស់ម៉ោងប្រឡង! ប្រព័ន្ធបានបញ្ជូនសន្លឹកកិច្ចការដោយស្វ័យប្រវត្តិ។',
@@ -236,6 +309,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       examQuestions,
       answers,
       paperAnswers,
+      activeCompRun,
+      onCompleteCompetitionRound,
       onStopAndHideTimer,
       onClearSavedDraft,
       onCompleteExam,
@@ -292,7 +367,42 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setEssayInputModes({});
     setFullscreenPaperTarget(null);
     setResult(null);
+    setActiveCompRun(null);
+    setCompRoundOutcome(null);
     onStartExamTimer(mins);
+  };
+
+  const handleStartCompetitionRound = (
+    program: CompetitionProgram,
+    roundIndex: number
+  ) => {
+    const safeIdx = Math.max(0, Math.min(3, roundIndex));
+    const roundCfg = program.rounds[safeIdx];
+    const chosen = buildRoundQuestions(questions, program, safeIdx);
+    if (chosen.length === 0) {
+      onNotify('មិនទាន់មានសំណួរគ្រប់គ្រាន់សម្រាប់វគ្គនេះនៅឡើយទេ!', 'warning');
+      return;
+    }
+    const useShuffle = Boolean(program.shuffleOptions);
+    const orders = buildSessionOptionOrders(chosen, useShuffle);
+    const prepared = applySessionOptionOrders(chosen, orders);
+    onClearSavedDraft();
+    setSessionShuffled(useShuffle);
+    setSessionOptionOrders(orders);
+    setExamQuestions(prepared);
+    setAnswers({});
+    setPaperAnswers({});
+    setEssayInputModes({});
+    setFullscreenPaperTarget(null);
+    setResult(null);
+    setCompRoundOutcome(null);
+    setExamHubMode('competition');
+    setActiveCompRun({
+      program,
+      roundIndex: safeIdx,
+      startedAtMs: Date.now(),
+    });
+    onStartExamTimer(clampMinutes(roundCfg.durationMinutes, 10, 180));
   };
 
   const handleResumeDraft = () => {
@@ -368,6 +478,8 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
     setFullscreenPaperTarget(null);
     setResult(null);
     setEditingQuestion(null);
+    setActiveCompRun(null);
+    setCompRoundOutcome(null);
   };
 
   const handleOpenEditQuestion = (targetQ: Question) => {
@@ -413,16 +525,52 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
   );
 
   if (result) {
+    const activeRoundCfg = activeCompRun
+      ? activeCompRun.program.rounds[activeCompRun.roundIndex]
+      : null;
+    const isFinalRound = activeCompRun ? activeCompRun.roundIndex === 3 : false;
+    const nextRoundCfg =
+      activeCompRun && activeCompRun.roundIndex < 3
+        ? activeCompRun.program.rounds[activeCompRun.roundIndex + 1]
+        : null;
+    const passedCompRound = Boolean(compRoundOutcome?.passed || isFinalRound);
+
     return (
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 text-center shadow-sm">
           <div className="w-16 h-16 rounded-2xl bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mx-auto mb-4">
             <Trophy className="w-8 h-8" />
           </div>
-          <h2 className="text-2xl font-bold mb-1">លទ្ធផលនៃការប្រឡង</h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
-            ការផ្ទៀងផ្ទាត់ចម្លើយលម្អិតត្រូវបានបង្ហាញខាងក្រោម
-          </p>
+          {activeCompRun && activeRoundCfg ? (
+            <>
+              <p className="text-xs font-bold text-amber-600 dark:text-amber-400 mb-1">
+                {activeCompRun.program.title} · វគ្គទី {activeCompRun.roundIndex + 1}/4
+              </p>
+              <h2 className="text-2xl font-bold mb-1">
+                {isFinalRound
+                  ? compRoundOutcome?.award
+                    ? `អបអរសាទរ! ទទួលបាន ${compRoundOutcome.award.awardLabel}`
+                    : 'បញ្ចប់វគ្គផ្តាច់ព្រ័ត្រ!'
+                  : passedCompRound
+                    ? `ជាប់${activeRoundCfg.title}!`
+                    : `មិនទាន់ជាប់${activeRoundCfg.title}`}
+              </h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                {isFinalRound
+                  ? 'រង្វាន់ និងបណ្ណសរសើរត្រូវបានរក្សាទុកក្នុងប្រវត្តិ និងបន្ទប់មេដាយ'
+                  : passedCompRound
+                    ? `ពិន្ទុលើសលក្ខខណ្ឌជាប់ (${activeRoundCfg.passPercent}%) — អាចបន្តទៅវគ្គបន្ទាប់បាន`
+                    : `ត្រូវការពិន្ទុយ៉ាងតិច ${activeRoundCfg.passPercent}% ដើម្បីឆ្លងទៅវគ្គបន្ទាប់`}
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="text-2xl font-bold mb-1">លទ្ធផលនៃការប្រឡង</h2>
+              <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+                ការផ្ទៀងផ្ទាត់ចម្លើយលម្អិតត្រូវបានបង្ហាញខាងក្រោម
+              </p>
+            </>
+          )}
 
           <div className="grid grid-cols-3 gap-4 max-w-lg mx-auto mb-6">
             <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-700/50">
@@ -445,13 +593,55 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetView}
-            className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition"
-          >
-            ត្រឡប់ទៅផ្ទាំងប្រឡង
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {activeCompRun && compRoundOutcome?.award && onOpenCertificate && (
+              <button
+                type="button"
+                onClick={() => onOpenCertificate(compRoundOutcome.award!)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm inline-flex items-center gap-2 shadow-sm transition"
+              >
+                <Award className="w-4 h-4" />
+                <span>មើលបណ្ណសរសើរ & ទាញយក</span>
+              </button>
+            )}
+            {activeCompRun && nextRoundCfg && passedCompRound && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleStartCompetitionRound(
+                    activeCompRun.program,
+                    activeCompRun.roundIndex + 1
+                  )
+                }
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm inline-flex items-center gap-2 shadow-sm transition"
+              >
+                <span>ទៅ{nextRoundCfg.title}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
+            {activeCompRun && !passedCompRound && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleStartCompetitionRound(
+                    activeCompRun.program,
+                    activeCompRun.roundIndex
+                  )
+                }
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm inline-flex items-center gap-2 shadow-sm transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>ប្រឡងសងឡើងវិញ</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleResetView}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition"
+            >
+              {activeCompRun ? 'ត្រឡប់ទៅកម្មវិធីប្រកួត' : 'ត្រឡប់ទៅផ្ទាំងប្រឡង'}
+            </button>
+          </div>
         </div>
 
         {/* Detailed Review */}
@@ -641,10 +831,15 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
             </button>
             <div className="min-w-0">
               <h3 className="font-bold text-sm sm:text-base truncate">
-                វិញ្ញាសាប្រឡងកំពុងដំណើរការ
+                {activeCompRun
+                  ? `${activeCompRun.program.rounds[activeCompRun.roundIndex].title} — ${activeCompRun.program.title}`
+                  : 'វិញ្ញាសាប្រឡងកំពុងដំណើរការ'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 បានឆ្លើយ {answeredCount} / {examQuestions.length} សំណួរ
+                {activeCompRun
+                  ? ` · វគ្គទី ${activeCompRun.roundIndex + 1}/4 · ${COMPETITION_TRACKS[activeCompRun.program.track].shortTitle}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -953,8 +1148,75 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
       ).length
     : 0;
 
+  const modeToggleElement = (
+    <div
+      role="tablist"
+      aria-label="ជម្រើសទម្រង់ប្រឡង"
+      data-testid="exam-mode-toggle"
+      className="max-w-3xl mx-auto mb-5 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 grid grid-cols-2 gap-1"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={examHubMode === 'normal'}
+        data-testid="exam-mode-normal-btn"
+        onClick={() => setExamHubMode('normal')}
+        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition ${
+          examHubMode === 'normal'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <FileClock className="w-4 h-4 shrink-0" />
+        <span>ប្រឡងធម្មតា</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={examHubMode === 'competition'}
+        data-testid="exam-mode-competition-btn"
+        onClick={() => setExamHubMode('competition')}
+        className={`min-h-[44px] px-3 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition ${
+          examHubMode === 'competition'
+            ? 'bg-white dark:bg-slate-900 text-amber-600 dark:text-amber-400 shadow-sm'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <Trophy className="w-4 h-4 shrink-0" />
+        <span>កម្មវិធីប្រឡងប្រជែង</span>
+      </button>
+    </div>
+  );
+
+  if (examHubMode === 'competition' && onSaveCompetition && onDeleteCompetition && onOpenCertificate) {
+    return (
+      <div className="max-w-5xl mx-auto">
+        {modeToggleElement}
+        <CompetitionHubView
+          questions={questions}
+          categories={categories}
+          soloCompetitions={soloCompetitions}
+          officialCompetitions={officialCompetitions}
+          progressMap={competitionProgressMap}
+          awards={competitionAwards}
+          userProfile={userProfile}
+          isAdmin={isAdmin}
+          onSaveCompetition={onSaveCompetition}
+          onDeleteCompetition={onDeleteCompetition}
+          onStartRound={handleStartCompetitionRound}
+          onOpenCertificate={onOpenCertificate}
+          onRefreshOfficial={onRefreshOfficialCompetitions}
+          onRequestConfirm={onRequestConfirm}
+          onNotify={onNotify}
+        />
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
+    <div>
+      {modeToggleElement}
+      <div className="bg-white dark:bg-slate-800 p-6 sm:p-8 rounded-3xl border border-slate-200 dark:border-slate-700 shadow-sm max-w-3xl mx-auto">
       {savedDraft && resolvedDraftQuestions.length > 0 && (
         <div className="mb-6 p-4 rounded-2xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -1222,6 +1484,7 @@ export const TimedExamView: React.FC<TimedExamViewProps> = ({
           </button>
         )}
       </div>
+    </div>
     </div>
   );
 };

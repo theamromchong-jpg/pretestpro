@@ -98,7 +98,7 @@ service cloud.firestore {
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'type', 'subject', 'lesson', 'gradeLevel', 'categoryId', 'question',
+          'id', 'type', 'subject', 'lesson', 'gradeLevel', 'difficulty', 'categoryId', 'question',
           'options', 'correctIndex', 'explanation', 'visibility',
           'createdBy', 'createdAt', 'updatedAt'
         ]) &&
@@ -108,6 +108,7 @@ service cloud.firestore {
         data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
         (!('lesson' in data) || (data.lesson is string && data.lesson.size() <= 150)) &&
         (!('gradeLevel' in data) || (data.gradeLevel is string && data.gradeLevel.size() <= 80)) &&
+        (!('difficulty' in data) || (data.difficulty == 'easy' || data.difficulty == 'medium' || data.difficulty == 'hard')) &&
         isValidId(data.categoryId) &&
         data.question is string && data.question.size() >= 1 && data.question.size() <= 3000 &&
         data.options is list &&
@@ -368,6 +369,114 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCompetition(data, compId) {
+      return data.keys().hasAll([
+          'id', 'title', 'description', 'track', 'scope', 'subject', 'gradeLevel',
+          'categoryId', 'questionType', 'shuffleOptions', 'rounds', 'thresholds',
+          'visibility', 'createdBy', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'title', 'description', 'track', 'scope', 'subject', 'gradeLevel',
+          'categoryId', 'questionType', 'shuffleOptions', 'rounds', 'thresholds',
+          'visibility', 'createdBy', 'createdAtMs', 'updatedAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == compId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() <= 400 &&
+        (
+          data.track == 'medals' ||
+          data.track == 'grades' ||
+          data.track == 'ranks' ||
+          data.track == 'trophies'
+        ) &&
+        data.scope == 'official' &&
+        data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100 &&
+        data.gradeLevel is string && data.gradeLevel.size() >= 1 && data.gradeLevel.size() <= 80 &&
+        isValidId(data.categoryId) &&
+        (data.questionType == 'mixed' || data.questionType == 'mcq' || data.questionType == 'essay') &&
+        data.shuffleOptions is bool &&
+        data.rounds is list &&
+        data.rounds.size() == 4 &&
+        data.rounds[0] is map &&
+        data.rounds[1] is map &&
+        data.rounds[2] is map &&
+        data.rounds[3] is map &&
+        data.thresholds is map &&
+        data.thresholds.keys().size() <= 6 &&
+        data.visibility == 'public' &&
+        isValidId(data.createdBy) &&
+        data.createdAtMs is int && data.createdAtMs >= 0 &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitionEntry(data, compId, entryUid) {
+      return data.keys().hasAll([
+          'uid', 'competitionId', 'displayName', 'photoURL',
+          'highestRoundIndex', 'finalScorePercent', 'totalDurationSec',
+          'awardTier', 'awardLabel', 'completed', 'visibility', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'competitionId', 'displayName', 'photoURL',
+          'highestRoundIndex', 'finalScorePercent', 'totalDurationSec',
+          'awardTier', 'awardLabel', 'completed', 'visibility', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == entryUid &&
+        isValidId(data.competitionId) &&
+        data.competitionId == compId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.highestRoundIndex is int && data.highestRoundIndex >= 0 && data.highestRoundIndex <= 3 &&
+        data.finalScorePercent is int && data.finalScorePercent >= 0 && data.finalScorePercent <= 100 &&
+        data.totalDurationSec is int && data.totalDurationSec >= 0 && data.totalDurationSec <= 86400 &&
+        data.awardTier is string && data.awardTier.size() <= 40 &&
+        data.awardLabel is string && data.awardLabel.size() <= 80 &&
+        data.completed is bool &&
+        data.visibility == 'public' &&
+        data.updatedAtMs is int && data.updatedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitionAward(data, userId, awardId) {
+      return data.keys().hasAll([
+          'uid', 'id', 'competitionId', 'competitionTitle', 'track',
+          'awardTier', 'awardLabel', 'overallPercentage', 'roundScores',
+          'totalDurationSec', 'recipientName', 'certificateCode', 'awardedAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'id', 'competitionId', 'competitionTitle', 'track',
+          'awardTier', 'awardLabel', 'rankNumber', 'overallPercentage', 'roundScores',
+          'totalDurationSec', 'recipientName', 'certificateCode', 'awardedAtMs', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        isValidId(data.id) &&
+        data.id == awardId &&
+        isValidId(data.competitionId) &&
+        data.competitionTitle is string && data.competitionTitle.size() >= 1 && data.competitionTitle.size() <= 140 &&
+        (
+          data.track == 'medals' ||
+          data.track == 'grades' ||
+          data.track == 'ranks' ||
+          data.track == 'trophies'
+        ) &&
+        data.awardTier is string && data.awardTier.size() >= 1 && data.awardTier.size() <= 40 &&
+        data.awardLabel is string && data.awardLabel.size() >= 1 && data.awardLabel.size() <= 80 &&
+        (!('rankNumber' in data) || (data.rankNumber is int && data.rankNumber >= 1 && data.rankNumber <= 5)) &&
+        data.overallPercentage is int && data.overallPercentage >= 0 && data.overallPercentage <= 100 &&
+        data.roundScores is list &&
+        data.roundScores.size() == 4 &&
+        data.roundScores[0] is int && data.roundScores[0] >= 0 && data.roundScores[0] <= 100 &&
+        data.totalDurationSec is int && data.totalDurationSec >= 0 && data.totalDurationSec <= 86400 &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 120 &&
+        data.certificateCode is string && data.certificateCode.size() >= 1 && data.certificateCode.size() <= 40 &&
+        data.awardedAtMs is int && data.awardedAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION RULES ====================
 
     // Connection test doc
@@ -574,6 +683,101 @@ service cloud.firestore {
           isValidId(logId) &&
           isOwner(userId);
       }
+
+      // Owner-Only Earned Competition Awards & Certificates
+      match /competitionAwards/{awardId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(awardId) && isOwner(userId);
+        allow list: if isSignedIn() && isOwner(userId) && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(awardId) &&
+          isOwner(userId) &&
+          isValidCompetitionAward(incoming(), userId, awardId) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(awardId) &&
+          isOwner(userId) &&
+          isValidCompetitionAward(incoming(), userId, awardId) &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'awardTier', 'awardLabel', 'rankNumber', 'overallPercentage',
+            'roundScores', 'totalDurationSec', 'recipientName', 'certificateCode',
+            'awardedAtMs', 'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(awardId) &&
+          isOwner(userId);
+      }
+    }
+
+    // Official Admin-Created Competition Programs
+    match /competitions/{compId} {
+      allow get: if isSignedIn() && isValidId(compId) && resource.data.visibility == 'public';
+      allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+      allow create: if isVerifiedUser() &&
+        isValidId(compId) &&
+        isValidCompetition(incoming(), compId) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerifiedUser() &&
+        isValidId(compId) &&
+        isValidCompetition(incoming(), compId) &&
+        incoming().id == existing().id &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'track', 'subject', 'gradeLevel', 'categoryId',
+          'questionType', 'shuffleOptions', 'rounds', 'thresholds', 'updatedAtMs', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(compId) &&
+        isAdmin();
+
+      // Public Competition Leaderboard Entries (no PII)
+      match /entries/{entryUid} {
+        allow get: if isSignedIn() && isValidId(compId) && isValidId(entryUid) && resource.data.visibility == 'public';
+        allow list: if isSignedIn() && resource.data.visibility == 'public';
+
+        allow create: if isVerifiedUser() &&
+          isValidId(compId) &&
+          isValidId(entryUid) &&
+          isOwner(entryUid) &&
+          isValidCompetitionEntry(incoming(), compId, entryUid) &&
+          exists(/databases/$(database)/documents/competitions/$(compId)) &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser() &&
+          isValidId(compId) &&
+          isValidId(entryUid) &&
+          isValidCompetitionEntry(incoming(), compId, entryUid) &&
+          incoming().uid == existing().uid &&
+          incoming().competitionId == existing().competitionId &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'photoURL', 'highestRoundIndex', 'finalScorePercent',
+            'totalDurationSec', 'awardTier', 'awardLabel', 'completed', 'updatedAtMs', 'updatedAt'
+          ]) &&
+          (isOwner(entryUid) || isAdmin());
+
+        allow delete: if isVerifiedUser() &&
+          isValidId(compId) &&
+          isValidId(entryUid) &&
+          (isOwner(entryUid) || isAdmin());
+      }
     }
 
     // Shared Exam Categories
@@ -633,7 +837,7 @@ service cloud.firestore {
           existsAfter(/databases/$(database)/documents/categories/$(incoming().categoryId))
         ) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'type', 'subject', 'lesson', 'gradeLevel', 'categoryId', 'question', 'options', 'correctIndex', 'explanation', 'updatedAt'
+          'type', 'subject', 'lesson', 'gradeLevel', 'difficulty', 'categoryId', 'question', 'options', 'correctIndex', 'explanation', 'updatedAt'
         ]) &&
         (isAdmin() || (isApprovedUser() && existing().createdBy == request.auth.uid));
 

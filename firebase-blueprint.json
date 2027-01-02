@@ -127,6 +127,10 @@
           "type": "string",
           "maxLength": 80
         },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
         "categoryId": {
           "type": "string",
           "minLength": 1,
@@ -536,6 +540,124 @@
         "durationSec",
         "updatedAt"
       ]
+    },
+    "Competition": {
+      "title": "Competition",
+      "description": "Official Admin-created 4-round competition program with award track, round settings, and thresholds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "track": { "type": "string", "enum": ["medals", "grades", "ranks", "trophies"] },
+        "scope": { "type": "string", "enum": ["official"] },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "gradeLevel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionType": { "type": "string", "enum": ["mixed", "mcq", "essay"] },
+        "shuffleOptions": { "type": "boolean" },
+        "rounds": { "type": "array", "description": "Exactly 4 round config maps (qualifying, quarterfinal, semifinal, final)." },
+        "thresholds": { "type": "object", "description": "Score thresholds for award tiers." },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "track",
+        "scope",
+        "subject",
+        "gradeLevel",
+        "categoryId",
+        "questionType",
+        "shuffleOptions",
+        "rounds",
+        "thresholds",
+        "visibility",
+        "createdBy",
+        "createdAtMs",
+        "updatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CompetitionEntry": {
+      "title": "CompetitionEntry",
+      "description": "Public leaderboard entry (no PII/email) for an official competition program.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "competitionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "highestRoundIndex": { "type": "integer" },
+        "finalScorePercent": { "type": "integer" },
+        "totalDurationSec": { "type": "integer" },
+        "awardTier": { "type": "string", "maxLength": 40 },
+        "awardLabel": { "type": "string", "maxLength": 80 },
+        "completed": { "type": "boolean" },
+        "visibility": { "type": "string", "enum": ["public"] },
+        "updatedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "competitionId",
+        "displayName",
+        "photoURL",
+        "highestRoundIndex",
+        "finalScorePercent",
+        "totalDurationSec",
+        "awardTier",
+        "awardLabel",
+        "completed",
+        "visibility",
+        "updatedAtMs",
+        "updatedAt"
+      ]
+    },
+    "CompetitionAward": {
+      "title": "CompetitionAward",
+      "description": "Private per-user earned competition award and certificate record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "competitionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "competitionTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "track": { "type": "string", "enum": ["medals", "grades", "ranks", "trophies"] },
+        "awardTier": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "awardLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "rankNumber": { "type": "integer" },
+        "overallPercentage": { "type": "integer" },
+        "roundScores": { "type": "array", "description": "4 integer percentages for rounds 0..3." },
+        "totalDurationSec": { "type": "integer" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "certificateCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "awardedAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "id",
+        "competitionId",
+        "competitionTitle",
+        "track",
+        "awardTier",
+        "awardLabel",
+        "overallPercentage",
+        "roundScores",
+        "totalDurationSec",
+        "recipientName",
+        "certificateCode",
+        "awardedAtMs",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -562,6 +684,18 @@
     "/users/{userId}/usageLogs/{logId}": {
       "schema": { "$ref": "#/entities/UsageLog" },
       "description": "Private per-user app usage visit history grouped by section."
+    },
+    "/users/{userId}/competitionAwards/{awardId}": {
+      "schema": { "$ref": "#/entities/CompetitionAward" },
+      "description": "Private per-user earned competition awards and certificates."
+    },
+    "/competitions/{compId}": {
+      "schema": { "$ref": "#/entities/Competition" },
+      "description": "Official 4-round competition programs created by Admins and readable by signed-in users."
+    },
+    "/competitions/{compId}/entries/{entryUid}": {
+      "schema": { "$ref": "#/entities/CompetitionEntry" },
+      "description": "Public leaderboard entries per official competition (no PII/email)."
     },
     "/categories/{categoryId}": {
       "schema": { "$ref": "#/entities/Category" },

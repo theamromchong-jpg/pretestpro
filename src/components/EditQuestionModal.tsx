@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
-import type { Category, Question, QuestionType, ToastKind } from '../types/exam';
+import type { Category, Question, QuestionDifficulty, QuestionType, ToastKind } from '../types/exam';
 import {
   getUniqueGradeLevels,
   isDuplicateQuestion,
@@ -38,6 +38,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
   const [options, setOptions] = useState<[string, string, string, string]>(['', '', '', '']);
   const [correctIndex, setCorrectIndex] = useState(0);
   const [explanation, setExplanation] = useState('');
+  const [difficulty, setDifficulty] = useState<'' | QuestionDifficulty>('');
 
   useEffect(() => {
     if (!question) return;
@@ -59,6 +60,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
     ]);
     setCorrectIndex(question.type === 'mcq' ? Math.max(0, question.correctIndex) : 0);
     setExplanation(question.explanation || '');
+    setDifficulty(question.difficulty || '');
   }, [question, categories]);
 
   useEffect(() => {
@@ -116,6 +118,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
       options: effectiveType === 'mcq' ? options.map((o) => o.trim()) : [],
       correctIndex: effectiveType === 'mcq' ? correctIndex : -1,
       explanation: explanation.trim(),
+      difficulty: difficulty || undefined,
     });
   };
 
@@ -206,7 +209,7 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
               className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
             />
           </div>
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor="edit-q-category" className="block text-xs font-semibold mb-1">
               ប្រភេទវិញ្ញាសា
             </label>
@@ -221,6 +224,22 @@ export const EditQuestionModal: React.FC<EditQuestionModalProps> = ({
                   {cat.name}
                 </option>
               ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="edit-q-difficulty" className="block text-xs font-semibold mb-1">
+              កម្រិតលំបាក (ប្រឡងប្រជែង)
+            </label>
+            <select
+              id="edit-q-difficulty"
+              value={difficulty}
+              onChange={(e) => setDifficulty(e.target.value as '' | QuestionDifficulty)}
+              className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-sm outline-none"
+            >
+              <option value="">ស្វ័យប្រវត្តិ (តាមស្ថិតិឆ្លើយ)</option>
+              <option value="easy">ងាយ (វគ្គជម្រុះ)</option>
+              <option value="medium">មធ្យម (៨ នាក់ចុងក្រោយ)</option>
+              <option value="hard">ពិបាក (ពាក់កណ្តាល / ផ្តាច់ព្រ័ត្រ)</option>
             </select>
           </div>
         </div>

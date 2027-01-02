@@ -208,12 +208,15 @@ export interface Category {
   createdBy?: string;
 }
 
+export type QuestionDifficulty = 'easy' | 'medium' | 'hard';
+
 export interface Question {
   id: string;
   type: QuestionType;
   subject: string;
   lesson?: string;
   gradeLevel?: string;
+  difficulty?: QuestionDifficulty;
   categoryId: string;
   question: string;
   options: string[];

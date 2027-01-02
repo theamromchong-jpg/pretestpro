@@ -9,6 +9,7 @@ import {
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromServer,
@@ -54,6 +55,14 @@ import {
   isValidTvCode,
   type TvCastSessionState,
 } from './utils/tvCast';
+import {
+  sanitizeCompetitionAward,
+  sanitizeCompetitionProgram,
+  sortCompetitionEntries,
+  type CompetitionAwardRecord,
+  type CompetitionLeaderboardEntry,
+  type CompetitionProgram,
+} from './utils/competitionEngine';
 import {
   EMPTY_GAMIFICATION_STATE,
   MAX_CLOUD_MEDAL_IDS,
@@ -367,6 +376,12 @@ export function subscribePublicQuestions(
             typeof raw.gradeLevel === 'string' && raw.gradeLevel.trim()
               ? raw.gradeLevel.trim()
               : undefined,
+          difficulty:
+            raw.difficulty === 'easy' ||
+            raw.difficulty === 'medium' ||
+            raw.difficulty === 'hard'
+              ? raw.difficulty
+              : undefined,
           categoryId: String(raw.categoryId || 'cat_1'),
           question: String(raw.question || ''),
           options: Array.isArray(raw.options) ? raw.options.map((o) => String(o)) : [],
@@ -615,6 +630,7 @@ export async function createQuestionInFirestore(
     subject: q.subject.trim().slice(0, 100),
     lesson: (q.lesson || '').trim().slice(0, 150),
     gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
+    ...(q.difficulty ? { difficulty: q.difficulty } : {}),
     categoryId: q.categoryId,
     question: q.question.trim().slice(0, 3000),
     options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -681,6 +697,7 @@ export async function updateQuestionInFirestore(q: Question): Promise<void> {
       subject: q.subject.trim().slice(0, 100),
       lesson: (q.lesson || '').trim().slice(0, 150),
       gradeLevel: (q.gradeLevel || '').trim().slice(0, 80),
+      ...(q.difficulty ? { difficulty: q.difficulty } : { difficulty: deleteField() }),
       categoryId: q.categoryId,
       question: q.question.trim().slice(0, 3000),
       options: q.type === 'mcq' ? q.options.slice(0, 4).map((o) => o.trim().slice(0, 500)) : [],
@@ -1347,6 +1364,273 @@ export async function deleteUsageLogsBatchInFirestore(
     }
   }
 }
+
+export async function fetchOfficialCompetitionsFromFirestore(): Promise<
+  CompetitionProgram[]
+> {
+  const path = 'competitions';
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('visibility', '==', 'public'),
+        limit(60)
+      )
+    );
+    return snap.docs
+      .map((d) => {
+        const raw = d.data();
+        return sanitizeCompetitionProgram({
+          id: String(raw.id || d.id),
+          title: typeof raw.title === 'string' ? raw.title : '',
+          description: typeof raw.description === 'string' ? raw.description : undefined,
+          track: raw.track as CompetitionProgram['track'],
+          scope: 'official',
+          subject: typeof raw.subject === 'string' ? raw.subject : 'all',
+          gradeLevel: typeof raw.gradeLevel === 'string' ? raw.gradeLevel : 'all',
+          categoryId: typeof raw.categoryId === 'string' ? raw.categoryId : 'all',
+          questionType: raw.questionType as CompetitionProgram['questionType'],
+          shuffleOptions: raw.shuffleOptions !== false,
+          rounds: Array.isArray(raw.rounds) ? (raw.rounds as CompetitionProgram['rounds']) : undefined,
+          thresholds:
+            raw.thresholds && typeof raw.thresholds === 'object'
+              ? (raw.thresholds as CompetitionProgram['thresholds'])
+              : undefined,
+          createdBy: typeof raw.createdBy === 'string' ? raw.createdBy : undefined,
+          createdAtMs: Number(raw.createdAtMs) || 0,
+          updatedAtMs: Number(raw.updatedAtMs) || 0,
+        });
+      })
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertOfficialCompetitionInFirestore(
+  program: CompetitionProgram,
+  uid: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return;
+  const clean = sanitizeCompetitionProgram({ ...program, scope: 'official', createdBy: uid });
+  if (!VALID_FIRESTORE_ID_RE.test(clean.id)) return;
+  const path = `competitions/${clean.id}`;
+  const docRef = doc(db, 'competitions', clean.id);
+  const safeCategoryId = VALID_FIRESTORE_ID_RE.test(clean.categoryId)
+    ? clean.categoryId
+    : 'all';
+  const payloadRounds = clean.rounds.map((r) => ({
+    id: r.id,
+    index: r.index,
+    title: r.title.slice(0, 80),
+    shortTitle: r.shortTitle.slice(0, 40),
+    subtitle: r.subtitle.slice(0, 120),
+    difficultyFocus: r.difficultyFocus,
+    questionCount: r.questionCount,
+    durationMinutes: r.durationMinutes,
+    passPercent: r.passPercent,
+    ...(r.manualQuestionIds && r.manualQuestionIds.length > 0
+      ? { manualQuestionIds: r.manualQuestionIds.slice(0, 50) }
+      : {}),
+  }));
+  const payloadThresholds: Record<string, number> = {
+    tier1: clean.thresholds.tier1,
+    tier2: clean.thresholds.tier2,
+    tier3: clean.thresholds.tier3,
+    ...(typeof clean.thresholds.tier4 === 'number'
+      ? { tier4: clean.thresholds.tier4 }
+      : {}),
+  };
+  try {
+    const existingSnap = await getDoc(docRef);
+    if (existingSnap.exists()) {
+      await updateDoc(docRef, {
+        title: clean.title,
+        description: (clean.description || '').slice(0, 400),
+        track: clean.track,
+        subject: clean.subject,
+        gradeLevel: clean.gradeLevel,
+        categoryId: safeCategoryId,
+        questionType: clean.questionType,
+        shuffleOptions: clean.shuffleOptions,
+        rounds: payloadRounds,
+        thresholds: payloadThresholds,
+        updatedAtMs: Date.now(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(docRef, {
+        id: clean.id,
+        title: clean.title,
+        description: (clean.description || '').slice(0, 400),
+        track: clean.track,
+        scope: 'official',
+        subject: clean.subject,
+        gradeLevel: clean.gradeLevel,
+        categoryId: safeCategoryId,
+        questionType: clean.questionType,
+        shuffleOptions: clean.shuffleOptions,
+        rounds: payloadRounds,
+        thresholds: payloadThresholds,
+        visibility: 'public',
+        createdBy: uid,
+        createdAtMs: clean.createdAtMs,
+        updatedAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteOfficialCompetitionInFirestore(
+  compId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(compId)) return;
+  const path = `competitions/${compId}`;
+  try {
+    await deleteDoc(doc(db, 'competitions', compId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchCompetitionLeaderboardFromFirestore(
+  compId: string
+): Promise<CompetitionLeaderboardEntry[]> {
+  if (!VALID_FIRESTORE_ID_RE.test(compId)) return [];
+  const path = `competitions/${compId}/entries`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('visibility', '==', 'public'),
+        limit(100)
+      )
+    );
+    const items: CompetitionLeaderboardEntry[] = snap.docs.map((d) => {
+      const raw = d.data();
+      return {
+        uid: String(raw.uid || d.id),
+        competitionId: String(raw.competitionId || compId),
+        displayName: String(raw.displayName || 'អ្នកសិក្សា').slice(0, 120),
+        photoURL: typeof raw.photoURL === 'string' ? raw.photoURL.slice(0, 500) : '',
+        highestRoundIndex: Math.max(0, Math.min(3, Math.round(Number(raw.highestRoundIndex) || 0))),
+        finalScorePercent: Math.max(0, Math.min(100, Math.round(Number(raw.finalScorePercent) || 0))),
+        totalDurationSec: Math.max(0, Math.min(86400, Math.round(Number(raw.totalDurationSec) || 0))),
+        awardTier: typeof raw.awardTier === 'string' ? raw.awardTier.slice(0, 40) : '',
+        awardLabel: typeof raw.awardLabel === 'string' ? raw.awardLabel.slice(0, 80) : '',
+        completed: Boolean(raw.completed),
+        updatedAtMs: Number(raw.updatedAtMs) || 0,
+      };
+    });
+    return sortCompetitionEntries(items);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertCompetitionEntryInFirestore(
+  entry: CompetitionLeaderboardEntry
+): Promise<void> {
+  if (
+    !VALID_FIRESTORE_ID_RE.test(entry.competitionId) ||
+    !VALID_FIRESTORE_ID_RE.test(entry.uid)
+  ) {
+    return;
+  }
+  const path = `competitions/${entry.competitionId}/entries/${entry.uid}`;
+  try {
+    await setDoc(doc(db, 'competitions', entry.competitionId, 'entries', entry.uid), {
+      uid: entry.uid,
+      competitionId: entry.competitionId,
+      displayName: (entry.displayName || 'អ្នកសិក្សា').trim().slice(0, 120) || 'អ្នកសិក្សា',
+      photoURL: (entry.photoURL || '').slice(0, 500),
+      highestRoundIndex: Math.max(0, Math.min(3, Math.round(entry.highestRoundIndex))),
+      finalScorePercent: Math.max(0, Math.min(100, Math.round(entry.finalScorePercent))),
+      totalDurationSec: Math.max(0, Math.min(86400, Math.round(entry.totalDurationSec))),
+      awardTier: (entry.awardTier || '').slice(0, 40),
+      awardLabel: (entry.awardLabel || '').slice(0, 80),
+      completed: Boolean(entry.completed),
+      visibility: 'public',
+      updatedAtMs: Math.max(0, Math.floor(entry.updatedAtMs || Date.now())),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchUserCompetitionAwardsFromFirestore(
+  uid: string
+): Promise<CompetitionAwardRecord[]> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return [];
+  const path = `users/${uid}/competitionAwards`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('uid', '==', uid),
+        limit(120)
+      )
+    );
+    return snap.docs
+      .map((d) => sanitizeCompetitionAward({ ...d.data(), id: String(d.data().id || d.id) }))
+      .sort((a, b) => b.awardedAtMs - a.awardedAtMs);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function upsertCompetitionAwardInFirestore(
+  uid: string,
+  award: CompetitionAwardRecord
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid)) return;
+  const clean = sanitizeCompetitionAward({ ...award, uid });
+  if (!VALID_FIRESTORE_ID_RE.test(clean.id)) return;
+  const safeCompId = VALID_FIRESTORE_ID_RE.test(clean.competitionId)
+    ? clean.competitionId
+    : 'solo';
+  const path = `users/${uid}/competitionAwards/${clean.id}`;
+  try {
+    await setDoc(doc(db, 'users', uid, 'competitionAwards', clean.id), {
+      uid,
+      id: clean.id,
+      competitionId: safeCompId,
+      competitionTitle: clean.competitionTitle,
+      track: clean.track,
+      awardTier: clean.awardTier,
+      awardLabel: clean.awardLabel,
+      ...(typeof clean.rankNumber === 'number' ? { rankNumber: clean.rankNumber } : {}),
+      overallPercentage: clean.overallPercentage,
+      roundScores: clean.roundScores,
+      totalDurationSec: clean.totalDurationSec,
+      recipientName: clean.recipientName,
+      certificateCode: clean.certificateCode,
+      awardedAtMs: clean.awardedAtMs,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteCompetitionAwardInFirestore(
+  uid: string,
+  awardId: string
+): Promise<void> {
+  if (!VALID_FIRESTORE_ID_RE.test(uid) || !VALID_FIRESTORE_ID_RE.test(awardId)) return;
+  const path = `users/${uid}/competitionAwards/${awardId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'competitionAwards', awardId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 
 
 

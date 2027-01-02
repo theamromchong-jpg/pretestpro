@@ -40,6 +40,13 @@ import {
   upsertGeneralDocInFirestore,
   upsertGeneralFolderInFirestore,
   upsertUsageLogInFirestore,
+  fetchOfficialCompetitionsFromFirestore,
+  upsertOfficialCompetitionInFirestore,
+  deleteOfficialCompetitionInFirestore,
+  upsertCompetitionEntryInFirestore,
+  fetchUserCompetitionAwardsFromFirestore,
+  upsertCompetitionAwardInFirestore,
+  deleteCompetitionAwardInFirestore,
 } from './firebase';
 import type {
   AccessStatus,
@@ -128,6 +135,7 @@ import { TimedExamView, type ActiveExamSessionHandle } from './components/TimedE
 import { MistakesView } from './components/MistakesView';
 import { ProgressAnalyticsView } from './components/ProgressAnalyticsView';
 import { CelebrationModal } from './components/CelebrationModal';
+import { CertificateModal } from './components/CertificateModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuestionBankView } from './components/QuestionBankView';
 import {
@@ -157,6 +165,21 @@ import {
   type GamificationState,
   type PraiseEvent,
 } from './utils/activityTracker';
+import {
+  buildCertificateCode,
+  evaluateCompetitionAward,
+  loadLocalCompetitionAwards,
+  loadLocalCompetitionProgressMap,
+  loadLocalSoloCompetitions,
+  makeSafeCompetitionId,
+  mergeCompetitionAwards,
+  saveLocalCompetitionAwards,
+  saveLocalCompetitionProgressMap,
+  saveLocalSoloCompetitions,
+  type CompetitionAwardRecord,
+  type CompetitionProgram,
+  type CompetitionUserProgress,
+} from './utils/competitionEngine';
 import {
   MAX_LOCAL_USAGE_LOGS,
   MIN_USAGE_SESSION_SEC,
@@ -358,6 +381,25 @@ export default function App() {
     loadGamificationState()
   );
   const [praiseEvent, setPraiseEvent] = useState<PraiseEvent | null>(null);
+
+  // Competition Mode State (solo local + official Admin Cloud + awards/certificates)
+  const [soloCompetitions, setSoloCompetitions] = useState<CompetitionProgram[]>(() =>
+    loadLocalSoloCompetitions()
+  );
+  const [officialCompetitions, setOfficialCompetitions] = useState<CompetitionProgram[]>([]);
+  const [competitionProgressMap, setCompetitionProgressMap] = useState<
+    Record<string, CompetitionUserProgress>
+  >(() => loadLocalCompetitionProgressMap());
+  const [competitionAwards, setCompetitionAwards] = useState<CompetitionAwardRecord[]>(() =>
+    loadLocalCompetitionAwards()
+  );
+  const [certificateTarget, setCertificateTarget] = useState<CompetitionAwardRecord | null>(
+    null
+  );
+  const competitionAwardsRef = useRef(competitionAwards);
+  competitionAwardsRef.current = competitionAwards;
+  const competitionProgressRef = useRef(competitionProgressMap);
+  competitionProgressRef.current = competitionProgressMap;
 
   // Per-Section App Usage History State
   const [usageLogs, setUsageLogs] = useState<UsageLogEntry[]>(() => loadUsageLogs());
@@ -1221,6 +1263,26 @@ export default function App() {
           }
         }
 
+        // Sync official Admin competitions & user competition awards
+        try {
+          const [offComps, cloudAwards] = await Promise.all([
+            fetchOfficialCompetitionsFromFirestore(),
+            fetchUserCompetitionAwardsFromFirestore(activeUid),
+          ]);
+          setOfficialCompetitions(offComps);
+          const mergedAwards = mergeCompetitionAwards(
+            competitionAwardsRef.current,
+            cloudAwards
+          );
+          competitionAwardsRef.current = mergedAwards;
+          setCompetitionAwards(mergedAwards);
+          saveLocalCompetitionAwards(mergedAwards);
+        } catch (compErr) {
+          if (!isOfflineOrTransientError(compErr)) {
+            console.error('Competition sync failed:', compErr);
+          }
+        }
+
         // Non-destructively sync & merge per-section app usage logs
         try {
           const cloudUsage = await fetchUserUsageLogsFromFirestore(activeUid);
@@ -2061,6 +2123,246 @@ export default function App() {
     [uid, isAdmin, hasBankAccess, cloudQuestionIdSet]
   );
 
+  const handleRefreshOfficialCompetitions = useCallback(() => {
+    if (!uid) return;
+    void fetchOfficialCompetitionsFromFirestore()
+      .then((items) => {
+        setOfficialCompetitions(items);
+        notify(`បានទាញកម្មវិធីផ្លូវការចំនួន ${items.length} រួចរាល់!`, 'success');
+      })
+      .catch(() => {
+        notify('មិនអាចទាញកម្មវិធីផ្លូវការបានទេ។ សូមពិនិត្យអ៊ីនធឺណិត។', 'warning');
+      });
+  }, [uid, notify]);
+
+  const handleSaveCompetition = useCallback(
+    async (program: CompetitionProgram) => {
+      if (program.scope === 'official' && isAdmin && uid) {
+        try {
+          await upsertOfficialCompetitionInFirestore(program, uid);
+          const updated = await fetchOfficialCompetitionsFromFirestore();
+          setOfficialCompetitions(updated);
+          playSound('correct');
+          notify('បានផ្សព្វផ្សាយកម្មវិធីប្រឡងផ្លូវការទៅ Cloud!', 'success');
+        } catch {
+          notify('មិនអាចរក្សាទុកកម្មវិធីផ្លូវការទៅ Cloud បានទេ។', 'error');
+        }
+        return;
+      }
+
+      setSoloCompetitions((prev) => {
+        const idx = prev.findIndex((p) => p.id === program.id);
+        const next =
+          idx >= 0
+            ? prev.map((p, i) => (i === idx ? program : p))
+            : [program, ...prev];
+        saveLocalSoloCompetitions(next);
+        return next;
+      });
+      playSound('correct');
+      notify('បានរក្សាទុកកម្មវិធីប្រកួតផ្ទាល់ខ្លួន!', 'success');
+    },
+    [isAdmin, uid, playSound, notify]
+  );
+
+  const handleDeleteCompetition = useCallback(
+    async (program: CompetitionProgram) => {
+      if (program.scope === 'official') {
+        if (!isAdmin || !uid) return;
+        try {
+          await deleteOfficialCompetitionInFirestore(program.id);
+          setOfficialCompetitions((prev) => prev.filter((p) => p.id !== program.id));
+          notify('បានលុបកម្មវិធីផ្លូវការរួចរាល់!', 'info');
+        } catch {
+          notify('មិនអាចលុបកម្មវិធីផ្លូវការបានទេ។', 'error');
+        }
+        return;
+      }
+      setSoloCompetitions((prev) => {
+        const next = prev.filter((p) => p.id !== program.id);
+        saveLocalSoloCompetitions(next);
+        return next;
+      });
+      notify('បានលុបកម្មវិធីប្រកួតផ្ទាល់ខ្លួនរួចរាល់!', 'info');
+    },
+    [isAdmin, uid, notify]
+  );
+
+  const handleDeleteCompetitionAward = useCallback(
+    (awardId: string) => {
+      setCompetitionAwards((prev) => {
+        const next = prev.filter((a) => a.id !== awardId);
+        competitionAwardsRef.current = next;
+        saveLocalCompetitionAwards(next);
+        return next;
+      });
+      if (uid) {
+        void deleteCompetitionAwardInFirestore(uid, awardId).catch(() => {});
+      }
+      notify('បានលុបបណ្ណសរសើររួចរាល់!', 'info');
+    },
+    [uid, notify]
+  );
+
+  const handleCompleteCompetitionRound = useCallback(
+    (payload: {
+      program: CompetitionProgram;
+      roundIndex: number;
+      percentage: number;
+      correctCount: number;
+      totalQuestions: number;
+      durationSec: number;
+    }): { passed: boolean; award?: CompetitionAwardRecord } => {
+      const { program, roundIndex, percentage, correctCount, totalQuestions, durationSec } =
+        payload;
+      const safeIdx = Math.max(0, Math.min(3, roundIndex));
+      const roundCfg = program.rounds[safeIdx];
+      const passed = safeIdx === 3 ? true : percentage >= (roundCfg?.passPercent ?? 50);
+      const now = Date.now();
+
+      const prevMap = competitionProgressRef.current;
+      const existing: CompetitionUserProgress = prevMap[program.id] || {
+        competitionId: program.id,
+        unlockedRoundIndex: 0,
+        completed: false,
+        bestAttempts: {},
+        updatedAtMs: now,
+      };
+      const prevAttempt = existing.bestAttempts[roundCfg.id];
+      const shouldReplaceBest =
+        !prevAttempt ||
+        percentage > prevAttempt.percentage ||
+        (percentage === prevAttempt.percentage && durationSec < prevAttempt.durationSec);
+
+      const nextBestAttempts = {
+        ...existing.bestAttempts,
+        ...(shouldReplaceBest
+          ? {
+              [roundCfg.id]: {
+                roundId: roundCfg.id,
+                roundIndex: safeIdx,
+                percentage,
+                correctCount,
+                totalQuestions,
+                durationSec,
+                passed,
+                completedAtMs: now,
+              },
+            }
+          : {}),
+      };
+
+      const nextUnlocked = passed
+        ? Math.min(3, Math.max(existing.unlockedRoundIndex, safeIdx + 1))
+        : existing.unlockedRoundIndex;
+      const completedAll = safeIdx === 3 || existing.completed;
+
+      let awarded: CompetitionAwardRecord | undefined;
+      if (safeIdx === 3) {
+        const roundScores = program.rounds.map((r) => nextBestAttempts[r.id]?.percentage ?? 0);
+        const totalDurationSec = program.rounds.reduce(
+          (acc, r) => acc + (nextBestAttempts[r.id]?.durationSec ?? 0),
+          0
+        );
+        const overallPct = Math.round(
+          roundScores.reduce((sum, s) => sum + s, 0) / Math.max(1, roundScores.length)
+        );
+        const evaluated = evaluateCompetitionAward({
+          track: program.track,
+          overallPercentage: overallPct,
+          thresholds: program.thresholds,
+        });
+        const awardId = makeSafeCompetitionId('award');
+        awarded = {
+          id: awardId,
+          uid: uid || 'local',
+          competitionId: program.id,
+          competitionTitle: program.title,
+          track: program.track,
+          awardTier: evaluated.awardTier,
+          awardLabel: evaluated.awardLabel,
+          ...(typeof evaluated.rankNumber === 'number'
+            ? { rankNumber: evaluated.rankNumber }
+            : {}),
+          overallPercentage: overallPct,
+          roundScores,
+          totalDurationSec,
+          recipientName: userProfile?.displayName || 'អ្នកសិក្សាឆ្នើម',
+          certificateCode: buildCertificateCode(program.id, now),
+          awardedAtMs: now,
+        };
+
+        setCompetitionAwards((prev) => {
+          const next = [awarded!, ...prev];
+          competitionAwardsRef.current = next;
+          saveLocalCompetitionAwards(next);
+          return next;
+        });
+
+        if (uid) {
+          void upsertCompetitionAwardInFirestore(uid, awarded).catch(() => {});
+        }
+
+        setPraiseEvent({
+          id: `comp_award_${awardId}`,
+          kind: 'medal',
+          title: `អបអរសាទរ! ${evaluated.awardLabel}`,
+          subtitle: `${program.title} · មធ្យមភាគ ${overallPct}%`,
+          message:
+            'អ្នកបានបញ្ចប់ទាំង ៤ វគ្គដោយជោគជ័យ! បណ្ណសរសើរ និងពានរបស់អ្នកត្រូវបានរក្សាទុកក្នុងបន្ទប់មេដាយ។',
+          imageKey: 'trophy',
+          sound: 'medal',
+        });
+        playSound('medal');
+      } else if (passed) {
+        playSound('applause');
+      } else {
+        playSound('finish');
+      }
+
+      const nextProg: CompetitionUserProgress = {
+        ...existing,
+        unlockedRoundIndex: nextUnlocked,
+        completed: completedAll,
+        bestAttempts: nextBestAttempts,
+        latestAwardId: awarded?.id || existing.latestAwardId,
+        updatedAtMs: now,
+      };
+      const nextMap = { ...prevMap, [program.id]: nextProg };
+      competitionProgressRef.current = nextMap;
+      setCompetitionProgressMap(nextMap);
+      saveLocalCompetitionProgressMap(nextMap);
+
+      // Update official Cloud leaderboard entry
+      if (program.scope === 'official' && uid && userProfile) {
+        const roundScores = program.rounds.map((r) => nextBestAttempts[r.id]?.percentage ?? 0);
+        const avgPct = Math.round(
+          roundScores.reduce((s, v) => s + v, 0) / Math.max(1, safeIdx === 3 ? 4 : safeIdx + 1)
+        );
+        const totalDur = program.rounds.reduce(
+          (acc, r) => acc + (nextBestAttempts[r.id]?.durationSec ?? 0),
+          0
+        );
+        void upsertCompetitionEntryInFirestore({
+          uid,
+          competitionId: program.id,
+          displayName: userProfile.displayName || 'អ្នកសិក្សា',
+          photoURL: userProfile.photoURL || '',
+          highestRoundIndex: nextUnlocked,
+          finalScorePercent: awarded ? awarded.overallPercentage : avgPct,
+          totalDurationSec: totalDur,
+          awardTier: awarded?.awardTier || '',
+          awardLabel: awarded?.awardLabel || '',
+          completed: completedAll,
+          updatedAtMs: now,
+        }).catch(() => {});
+      }
+
+      return { passed, award: awarded };
+    },
+    [uid, userProfile, playSound]
+  );
+
   const handleEditQuestion = useCallback(
     (updated: Question) => {
       if (!canEditQuestion(updated)) {
@@ -2278,6 +2580,9 @@ export default function App() {
               playSound(event.sound);
             }}
             onPlaySound={playSound}
+            competitionAwards={competitionAwards}
+            onOpenCertificate={(award) => setCertificateTarget(award)}
+            onDeleteCompetitionAward={handleDeleteCompetitionAward}
           />
         )}
 
@@ -2364,6 +2669,17 @@ export default function App() {
             onPlaySound={playSound}
             onNotify={notify}
             onOpenPdfBookStudio={openPdfBookStudio}
+            soloCompetitions={soloCompetitions}
+            officialCompetitions={officialCompetitions}
+            competitionProgressMap={competitionProgressMap}
+            competitionAwards={competitionAwards}
+            userProfile={userProfile}
+            isAdmin={isAdmin}
+            onSaveCompetition={handleSaveCompetition}
+            onDeleteCompetition={handleDeleteCompetition}
+            onCompleteCompetitionRound={handleCompleteCompetitionRound}
+            onOpenCertificate={(award) => setCertificateTarget(award)}
+            onRefreshOfficialCompetitions={handleRefreshOfficialCompetitions}
           />
         )}
 
@@ -2917,6 +3233,12 @@ export default function App() {
           setPraiseEvent(null);
           setActiveTab('progress');
         }}
+      />
+
+      <CertificateModal
+        award={certificateTarget}
+        onClose={() => setCertificateTarget(null)}
+        onNotify={notify}
       />
 
       <ToastContainer

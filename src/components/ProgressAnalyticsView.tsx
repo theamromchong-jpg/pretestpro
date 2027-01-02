@@ -9,6 +9,7 @@ import {
   Clock,
   Compass,
   Crown,
+  Download,
   Flame,
   LineChart,
   Lock,
@@ -56,6 +57,11 @@ import { UsageAnalyticsPanel } from './UsageAnalyticsPanel';
 import { MOTIVATION_IMAGES } from './CelebrationModal';
 import type { SoundEffect } from '../utils/sound';
 import type { UsageLogEntry } from '../utils/usageTracker';
+import {
+  COMPETITION_TRACKS,
+  getAwardToneClasses,
+  type CompetitionAwardRecord,
+} from '../utils/competitionEngine';
 
 type SubTabId = 'analytics' | 'history' | 'usage' | 'medals';
 
@@ -71,6 +77,9 @@ interface ProgressAnalyticsViewProps {
   onPracticeWeakPoints: (questionIds: string[]) => void;
   onTriggerPraise: (event: PraiseEvent) => void;
   onPlaySound: (effect: SoundEffect) => void;
+  competitionAwards?: CompetitionAwardRecord[];
+  onOpenCertificate?: (award: CompetitionAwardRecord) => void;
+  onDeleteCompetitionAward?: (id: string) => void;
 }
 
 const MEDAL_ICON_MAP: Record<MedalDefinition['icon'], React.FC<{ className?: string }>> = {
@@ -145,6 +154,9 @@ export const ProgressAnalyticsView: React.FC<ProgressAnalyticsViewProps> = ({
   onPracticeWeakPoints,
   onTriggerPraise,
   onPlaySound,
+  competitionAwards = [],
+  onOpenCertificate,
+  onDeleteCompetitionAward,
 }) => {
   const [subTab, setSubTab] = useState<SubTabId>('analytics');
   const [filter, setFilter] = useState<ActivityFilterState>(DEFAULT_ACTIVITY_FILTER);
@@ -1023,6 +1035,69 @@ export const ProgressAnalyticsView: React.FC<ProgressAnalyticsViewProps> = ({
                 </button>
               ))}
             </div>
+          </div>
+
+          {/* Competition Trophies & Certificates Vault */}
+          <div className="space-y-3" data-testid="competition-awards-vault">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-bold text-base flex items-center gap-2">
+                <Trophy className="w-5 h-5 text-amber-500 shrink-0" />
+                <span>ពាន & បណ្ណសរសើរប្រកួតប្រជែង ({competitionAwards.length})</span>
+              </h3>
+            </div>
+            {competitionAwards.length === 0 ? (
+              <div className="p-5 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+                មិនទាន់មានពាន ឬបណ្ណសរសើរពីកម្មវិធីប្រឡងប្រជែងនៅឡើយទេ។ សូមចូលផ្ទាំង «ប្រឡង» → «កម្មវិធីប្រឡងប្រជែង» ដើម្បីចាប់ផ្តើម!
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {competitionAwards.map((award) => {
+                  const tone = getAwardToneClasses(award.awardTier);
+                  const trackMeta = COMPETITION_TRACKS[award.track];
+                  return (
+                    <div
+                      key={award.id}
+                      className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${tone.bg} ${tone.border}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 space-y-1">
+                          <p className={`text-xs font-bold ${tone.text}`}>
+                            {award.awardLabel} · {trackMeta.shortTitle}
+                          </p>
+                          <p className="font-bold text-sm text-slate-900 dark:text-white leading-snug line-clamp-2">
+                            {award.competitionTitle}
+                          </p>
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                            មធ្យមភាគ {award.overallPercentage}% · {award.certificateCode}
+                          </p>
+                        </div>
+                        {onDeleteCompetitionAward && (
+                          <button
+                            type="button"
+                            aria-label="លុបបណ្ណសរសើរ"
+                            onClick={() => onDeleteCompetitionAward(award.id)}
+                            className="min-h-[36px] min-w-[36px] rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-white/60 dark:hover:bg-slate-800/60 shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {onOpenCertificate && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenCertificate(award)}
+                          className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-900 dark:text-white text-xs font-bold inline-flex items-center justify-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                        >
+                          <Download className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                          <span>មើល & ទាញយកបណ្ណសរសើរ (PNG / PDF)</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* Medals Grid */}
